@@ -1,0 +1,330 @@
+import type {PerspectiveCamera} from 'three/webgpu'
+import {Vector3} from 'three/webgpu'
+import {type Drive,testAreas} from '../race/drive'
+import type {Entry} from '../render/fleet'
+import type {Car} from '../drive/physics'
+import type {Controls} from '../input'
+import {categories} from '../race/events'
+import type {Atlas} from './atlas'
+import {project} from '../race/line'
+import {Directions} from '../race/directions'
+import {timeText,type SkyPlan} from '../world/conditions'
+import {weatherMark} from './forecast'
+import {airfield} from '../world/airfield'
+import {Dynamics} from './dynamics'
+import {pacePlan} from '../race/pace'
+import {sat,clamp,formatTime,credits,distance,TAU} from '../math'
+import {$,el,setText,kbd,bars,icon,jumpDistance,optDistance,optSpeed,tool} from './elements'
+
+class Tach {
+  private cache=document.createElement('canvas')
+  private lastLine=0
+  private start=.784*Math.PI
+  private end=2.2*Math.PI
+  private a(n:number){return this.start+(this.end-this.start)*n}
+  private marks(line:number){
+    const c=this.cache.getContext('2d')!
+    this.cache.width=this.cache.height=500
+    c.translate(250,250)
+    const b=c.createRadialGradient(0,0,45,0,0,247)
+    b.addColorStop(0,'rgba(8,21,32,.48)');b.addColorStop(.63,'rgba(7,21,31,.56)');b.addColorStop(.88,'rgba(5,14,24,.34)');b.addColorStop(1,'rgba(5,15,28,0)')
+    c.fillStyle=b;c.fillRect(-250,-250,500,500)
+    c.lineCap='butt'
+    c.beginPath();c.arc(0,0,192,this.start,this.end);c.strokeStyle='#f9f1dc66';c.lineWidth=11;c.stroke()
+    c.beginPath();c.arc(0,0,192,this.a(.915),this.end);c.strokeStyle='#f74222';c.lineWidth=12;c.stroke()
+    c.textAlign='center';c.textBaseline='middle'
+    c.font='italic 900 23px Montserrat'
+    const limit=line*1.065
+    for(let i=0;i<limit/200;i++){
+      const n=i*200/limit
+      const a=this.a(n),co=Math.cos(a),si=Math.sin(a)
+      const main=i%5===0
+      const outer=main?221:209
+      c.beginPath();c.moveTo(co*201,si*201);c.lineTo(co*outer,si*outer)
+      c.lineWidth=main?4:2;c.strokeStyle=n>.9?'#ff633b':main?'#fff6df':'#fff6dfac';c.stroke()
+      if(main){
+        c.fillStyle=n>.91?'#ff633b':'#fff7e2'
+        c.fillText(String(i/5),co*239,si*239)
+      }
+    }
+    this.lastLine=line
+  }
+  draw(canvas:HTMLCanvasElement,car:Car){
+    const line=car.spec.redline
+    if(line!==this.lastLine)this.marks(line)
+    const c=canvas.getContext('2d')!
+    c.clearRect(0,0,500,500);c.drawImage(this.cache,0,0)
+    const rpm=this.a(sat(car.rpm/(line*1.065)))
+    c.save();c.translate(250,250)
+    c.lineCap='butt';c.lineWidth=13
+    c.beginPath();c.arc(0,0,192,this.start,rpm)
+    c.strokeStyle=car.rpm>line*.93?'#ff643a':'#ffe6a0'
+    c.shadowBlur=10;c.shadowColor='#ffbe49';c.stroke();c.shadowBlur=0
+    c.rotate(rpm)
+    c.fillStyle='#ff4b29';c.fill(new Path2D('M150 -5 L228 -2 228 3 150 6Z'))
+    c.restore()
+  }
+}
+export class Hud {
+  readonly dynamics=new Dynamics()
+  private tach=new Tach()
+  private root=el('hud')
+  private vector=new Vector3()
+  private node:Record<string,HTMLElement>={}
+  private promptId=''
+  private clock=0
+  private lastRadar=-1
+  private lastTach=-1
+  private race=false
+  private intro=0
+  private positionTick=0
+  private directions=new Directions()
+  constructor(private drive:Drive,private atlas:Atlas,private controls:Controls){
+    this.root.innerHTML=`
+    <div class="top-shade"></div>
+    <div id="statistics" hidden></div>
+    <div class="hud-top">
+      <div id="area" class="location"><div class="hud-title">${bars}<b id="town"></b></div><div id="roadname"></div></div>
+      <div id="timing" class="timing"><div id="rank"><strong id="place"></strong><small id="field"></small></div>
+        <div class="race-progress"><div class="race-row"><b id="progress"></b><span id="race-time"></span></div>
+        <div class="race-strip"><i id="travelled"></i></div><div class="race-row"><span id="lap"></span><span id="splits"></span></div></div>
+      </div>
+      <div class="hud-buttons"><div class="bank" id="cash"></div>
+        <button id="sky-readout" class="tool" data-action="forecast" aria-label="Time and weather" title="Time and weather"></button>
+        ${tool('nextZone','travel','Change test area','K')}${tool('map','map','Island map','M')}${tool('garage','garage','Garage','G')}
+        ${tool('camera','cameraView','Change camera','C')}${tool('pause','pause','Pause','Esc')}
+      </div>
+    </div>
+    <div class="nav" id="nav"></div>
+    <div id="marker"></div><div id="checkpoint"></div>
+    <div class="radar"><canvas width="380" height="380" id="radar"></canvas></div>
+    <div class="dash"><canvas width="500" height="500" id="tach"></canvas>
+      <div id="dial-gear"></div><span id="speed">0</span><small id="units">km/h</small>
+      <span class="surface" id="surface"></span>
+    </div>
+    <div class="assist"><div id="instruction"></div><button id="invitation" data-action="race"></button>
+      <div class="hints" id="hints"></div></div>
+    <div class="banner" id="announcement" role="status"><div id="note"></div><span id="detail"></span></div>
+    <div id="jump" hidden><div class="jump-mark"><small id="jump-caption"></small><b id="jump-length"></b></div>
+      <span id="jump-time"></span><strong id="jump-bonus"></strong></div>
+    <div id="countdown"></div><div id="alert"></div>
+    <div class="touch-controls">
+      <div class="touch-steer" data-wheel>${icon('left')}<i></i>${icon('right')}</div>
+      <div class="pedals"><button data-pedal="handbrake">Slide</button><button data-pedal="brake">Brake</button><button data-pedal="throttle">Gas</button></div>
+      <div class="mobile-fns"><button class="tool" aria-label="Shift down" data-action="gearDown">−</button><button class="tool" aria-label="Shift up" data-action="gearUp">+</button>${tool('reset','reset','Reset car')}<button class="tool" aria-label="Look behind" data-pedal="back">${icon('eye')}</button></div>
+    </div>`
+    for(const n of this.root.querySelectorAll<HTMLElement>('[id]'))this.node[n.id]=n
+    this.root.appendChild(this.dynamics.canvas)
+    controls.bindTouch(this.root)
+  }
+  toggleStats(){
+    this.node.statistics.hidden=!this.node.statistics.hidden
+  }
+  stats(backend:string,fps:number,quality:string){
+    this.text('statistics',backend+'   ·   '+Math.round(fps)+' FPS   ·   '+quality)
+  }
+  get showStats(){return !this.node.statistics.hidden}
+  enter(){
+    const d=this.drive,r=d.session
+    this.race=!!r
+    this.root.classList.toggle('race',this.race)
+    this.root.classList.toggle('trying',!!d.trial)
+    this.root.classList.toggle('manual',d.career.options.manual)
+    this.node.area.hidden=!!r;this.node.timing.hidden=!r
+    this.node.nav.hidden=true
+    this.node.cash.hidden=!!r||!!d.trial
+    if(r){
+      this.node.field.textContent='/ '+r.entrants.length
+      this.node.lap.textContent=r.event.name
+    }
+    if(!this.intro&&d.career.data.mileage<550)this.intro=this.clock+.001
+    this.promptId=''
+    this.node.units.textContent=d.career.options.units
+    this.root.hidden=false
+  }
+  leave(){this.root.hidden=true}
+  private text(id:string,s:string){setText(this.node[id],s)}
+  private target(camera:PerspectiveCamera){
+    const d=this.drive,r=d.session
+    const a=this.node.marker
+    const dist=distance(d.car,d.closest.marker)
+    const event=dist<285&&!r&&!d.trial&&!d.nearby?d.closest:null
+    const point=r?.gate??event?.marker
+    a.hidden=!point
+    if(!point)return
+    const x=point.x,z=point.z
+    this.vector.set(x,d.island.height(x,z)+6.7,z).project(camera)
+    const v=this.vector
+    const gap=distance(d.car,point)
+    if(v.z>1||v.z<0||Math.abs(v.x)>.97||gap<13){a.hidden=true;return}
+    // A checkpoint behind the harbour frontage should not invite the
+    // driver to cut through a building. Cast to the base of its flag.
+    const eye=camera.position,dx=x-eye.x,dz=z-eye.z,dy=d.island.height(x,z)+3-eye.y
+    const steps=Math.ceil(Math.hypot(dx,dz)/2.1)
+    for(let i=1;i<steps;i++){
+      const u=i/steps,px=eye.x+dx*u,pz=eye.z+dz*u,h=eye.y+dy*u
+      const obstacle=d.obstacles.at(px,pz,.04,true)
+      if(d.island.height(px,pz)>.1+h||obstacle&&obstacle.top>h&&obstacle.y<h){
+        a.hidden=true
+        return
+      }
+    }
+    const left=clamp((v.x+1)*50,8,92)
+    const top=clamp((1-v.y)*50,25,48)
+    a.style.left=left.toFixed(2)+'%'
+    a.style.top=top.toFixed(2)+'%'
+    a.style.opacity=String(Math.min(sat((gap-13)/16),1-sat((Math.abs(v.x)-.81)/.16)))
+    const label=event?event.name:r?.gate.finish?'Finish':'Checkpoint'
+    const c=event?categories[event.kind].color:r?.gate.finish?'#fff3d4':'#e2fe5f'
+    const html=`<span style="color:${c}">${label}</span>${optDistance(gap,d.career)}<i style="border-top-color:${c}"></i>`
+    if(a.dataset.html!==html){a.innerHTML=html;a.dataset.html=html}
+  }
+  private arrows(){
+    const d=this.drive,g=d.guide,r=d.session
+    const nav=this.node.nav
+    nav.hidden=true
+    // The first coastal bend tightens behind the houses. Give a new
+    // driver the same braking reference in free roam as in First Light.
+    const intro=!g&&!r&&!d.trial&&d.career.options.racingLine&&d.career.data.mileage<3000&&
+      d.closest.id==='fyr'&&d.car.speed>10&&distance(d.car,d.closest.marker)<225
+    const line=r?.event.line??g?.line??(intro?d.closest.line:null)
+    if(!line||line.length<2||r?.grid||r?.go)return
+    const nearby=intro?project(line,d.car.x,d.car.z,100,202):null
+    if(nearby&&(nearby.s>198||nearby.distance>8||Math.cos(nearby.heading-d.car.heading)<.64))return
+    const s=r?.player.s??g?.s??nearby!.s
+    if(g&&g.remaining<14)return
+    if((r||intro)&&d.career.options.racingLine){
+      if(r&&(r.wrongWay>.35||r.missed))return
+      const plan=pacePlan(line,d.island.damp,d.island.rain),v=d.car.speed
+      const bend=plan.next(s,v)
+      if(!bend)return
+      const away=Math.round((bend.s-s)/5)*5
+      const limit=Math.round(optSpeed(bend.speed,d.career)/5)*5
+      const urgent=v>1.026*plan.limit(s+v*.32)&&v>bend.speed*1.03
+      const direction=bend.direction<0?(bend.angle>1.8?'hairLeft':'bendLeft'):(bend.angle>1.8?'hairRight':'bendRight')
+      const turn=bend.angle>1.8?'Hairpin':bend.direction<0?'Left':'Right'
+      const html=`${icon(direction)}<div><small>${urgent?'Brake':turn}</small><b>${limit} ${d.career.options.units}</b></div><strong>${away<=0?'Apex':optDistance(away,d.career)}</strong>`
+      if(nav.dataset.html!==html){nav.innerHTML=html;nav.dataset.html=html}
+      nav.className=urgent?'nav pace brake':'nav pace'
+      nav.hidden=false
+      return
+    }
+    nav.className='nav'
+    if(!g){
+      const bend=pacePlan(line,d.island.damp,d.island.rain).next(s,d.car.speed)
+      if(!bend||bend.angle<.65||r?.missed||r&&r.wrongWay>.35)return
+      const html=`${icon(bend.direction<0?'left':'right')}<span>${bend.angle>1.25?'Sharp bend':'Bend'}</span>`
+      if(nav.dataset.html!==html){nav.innerHTML=html;nav.dataset.html=html}
+      nav.hidden=false
+      return
+    }
+    const {wrongWay,bend,brake,relative,s:along,remaining}=this.directions.update(g,d.car,this.positionTick,d.island.damp,d.island.rain)
+    let html:string
+    if(wrongWay)html=`${icon('reset')}<span>Turn around</span>`
+    else if(bend){
+      const left=bend.direction<0,sharp=bend.angle>1.91
+      const symbol=left?(sharp?'hairLeft':'bendLeft'):(sharp?'hairRight':'bendRight')
+      const ahead=Math.round((bend.s-along)/5)*5
+      const warn=brake&&d.career.options.racingLine
+      const instruction=(warn?'Brake · ':'')+(left?'Left':'Right')+(ahead>0?' · '+optDistance(ahead,d.career):' now')
+      nav.className=warn?'nav pace touring brake':'nav pace touring'
+      html=`${icon(symbol)}<div><small>${instruction}</small><b>${g.target.name}</b></div><strong>${optDistance(remaining,d.career)}</strong>`
+    }else{
+      html=`${icon('guide')}<span>${g.target.name}</span><strong>${optDistance(remaining,d.career)}</strong>`
+    }
+    if(nav.dataset.html!==html){nav.innerHTML=html;nav.dataset.html=html}
+    if(!wrongWay&&!bend)nav.querySelector('svg')!.style.transform='rotate('+relative.toFixed(2)+'rad)'
+    nav.hidden=false
+  }
+  readout(p:SkyPlan){
+    const button=this.node['sky-readout']
+    const tick=timeText(p.hour),shape=weatherMark(p),key=tick+shape
+    if(button.dataset.at===key)return
+    button.dataset.at=key
+    button.innerHTML=icon(shape)+'<span>'+tick+'</span>'+kbd('J')
+  }
+  update(dt:number,camera:PerspectiveCamera,runners:readonly Entry[]){
+    this.clock+=dt
+    const d=this.drive,r=d.session,c=d.car,n=this.node
+    const pad=this.controls.gamepad
+    const manual=d.career.options.manual
+    const up=pad?'A':this.controls.touch?'Tap':manual?'Enter':'E'
+    if(this.lastTach+1/50<this.clock){
+      this.tach.draw(n.tach as HTMLCanvasElement,c)
+      this.lastTach=this.clock
+    }
+    if(this.lastRadar+1/30<this.clock){
+      this.atlas.radar(n.radar as HTMLCanvasElement,runners)
+      this.lastRadar=this.clock
+    }
+    this.dynamics.update(c,d.career.options.handling,dt)
+    this.text('speed',String(optSpeed(c.speed,d.career)))
+    this.text('dial-gear',c.gear<0?'R':(manual?'M':'')+String(c.gear))
+    n['dial-gear'].classList.toggle('redline',c.rpm>c.spec.redline*.94)
+    this.text('surface',c.airTime>.13?'Airborne':c.surface==='asphalt'?'':c.surface)
+    if(r){
+      this.text('place',String(r.position))
+      const pct=sat(r.player.s/r.event.length)
+      n.travelled.style.transform='scaleX('+pct+')'
+      const laps=r.event.laps??1
+      this.text('progress',laps>1?'Lap '+r.lap+' / '+laps:Math.floor(pct*100)+'%')
+      this.text('race-time',formatTime(Math.max(0,r.elapsed)))
+      this.text('splits',optDistance(r.remaining,d.career))
+      const count=r.grid?String(Math.min(3,Math.ceil(-r.elapsed))):r.go?'GO!':''
+      if(count!==n.countdown.textContent){
+        this.text('countdown',count)
+        n.countdown.classList.remove('pop')
+        if(count){void n.countdown.offsetWidth;n.countdown.classList.add('pop')}
+      }
+      n.countdown.classList.toggle('go',r.go)
+      const delta=r.checkpointDelta
+      const split=delta!==null?'  +'+delta.toFixed(2)+' s':r.position===1?'   Leading':''
+      this.text('checkpoint',r.gateFlash>0?'✓   '+r.player.next+' / '+r.event.gates.length+split:'')
+      this.text('alert',r.missed?'Missed checkpoint':r.wrongWay>.68?'Wrong way':r.offCourse>.76?'Off course':'')
+      this.text('instruction',r.grid?(pad?'Hold RT to launch':this.controls.touch?'Hold gas to launch':'Hold W to launch'):r.wrongWay>.68||r.offCourse>.76?(pad?'X to reset':'R to reset'):'')
+      n.invitation.hidden=n.hints.hidden=true
+    }else{
+      for(const k of ['countdown','alert','checkpoint'])this.text(k,'')
+      this.text('town',d.trial?'Test drive  ·  '+testAreas[d.trial.area].name:d.town)
+      this.text('roadname',d.trial?Math.floor(Math.ceil(d.trial.time)/60)+':'+String(Math.ceil(d.trial.time)%60).padStart(2,'0')+'   /   '+(pad?'View    Next area':'K    Next area'):d.atAirfield?(d.atJumps?'Dirt jumps':distance(c,airfield.pad)<156?'Skidpad':'Runway 11 / 29'):d.snap.distance>d.snap.road.width*.5+4?'Off road':d.snap.road.name)
+      this.text('cash',credits(d.career.data.cash)+' kr')
+      const e=d.nearby
+      n.invitation.hidden=!e||c.speed>19.5
+      const key=e?.id+up
+      if(e&&key!==this.promptId){
+        this.promptId=key
+        const category=categories[e.kind]
+        n.invitation.style.setProperty('--cat',category.color)
+        n.invitation.innerHTML=`<i>${icon(e.kind)}</i><div><small>${category.name} &nbsp; / &nbsp; ${optDistance(e.length,d.career)}</small><b>${e.name}</b></div>${kbd(up)}<em>${manual?'Race':'Enter'}</em>`
+      }
+      const show=!d.trial&&!d.atAirfield&&this.intro>0&&this.clock<this.intro+18&&!this.controls.touch&&d.career.data.mileage<420
+      n.hints.hidden=!show
+      if(show&&n.hints.dataset.pad!==String(pad)){
+        n.hints.dataset.pad=String(pad)
+        n.hints.innerHTML=pad?'RT &nbsp; Gas &nbsp; • &nbsp; LT &nbsp; Brake / reverse &nbsp; • &nbsp; RB &nbsp; Handbrake':
+          `${kbd('W')} Gas ${kbd('S')} Brake / reverse ${kbd('A D')} Steer ${kbd('Space')} Handbrake`
+      }
+      this.text('instruction',d.atJumps&&c.speed<3&&!this.controls.touch?(pad?'RT    Launch     /     Left for the high jump':'W   Launch     /     Take the left split for height'):d.trial?(this.controls.touch?'Garage to return':pad?'B    Return to garage     /     X    Reset':'Esc   Return to garage     /     R   Reset'):d.atAirfield&&c.speed<3&&!this.controls.touch?(c.spec.drive==='RWD'&&d.career.options.handling===1&&distance(c,airfield.pad)<156?(pad?'Donut    ·    Hold RT and steer hard':'Donut   ·   Hold W + A or D     /     T  Telemetry'):(pad?'X   Restart':'R  Restart     ·     T  Telemetry')):d.snap.distance>19&&c.speed<1.6&&!this.controls.touch?(pad?'X to reset':'R to reset'):'')
+    }
+    this.target(camera)
+    if((this.positionTick+=dt)>.1){this.arrows();this.positionTick=0}
+    const note=d.notice
+    const j=d.jumps
+    n.jump.hidden=!!r||!!note||j.visible<=0
+    if(!n.jump.hidden){
+      const inAir=j.status==='flight'||j.status==='landing'
+      const label=inAir?'Airborne':j.status==='best'?'Personal best':j.status==='car'?'Car best':j.status==='test'?'Test jump':'Jump'
+      this.text('jump-caption',label)
+      this.text('jump-length',jumpDistance(j.metres,d.career))
+      this.text('jump-time',j.seconds.toFixed(2)+' s')
+      this.text('jump-bonus',j.bonus?'+'+credits(j.bonus)+' kr':'')
+      n.jump.classList.toggle('scored',j.status==='best'||j.status==='car')
+      n.jump.style.opacity=String(sat(j.visible*5))
+    }
+    n.announcement.hidden=!note
+    if(note){
+      this.text('note',note.label);this.text('detail',note.detail)
+      n.announcement.style.opacity=String(sat(note.time*3))
+    }
+  }
+}

@@ -1,2 +1,93 @@
-# bornholm-rundt-76
-Bornholm Rundt ’76 • A retro open-world racing game on the Danish island of Bornholm. Built with Three.js and WebGPU.
+# Bornholm Rundt ’76
+
+**[Play in your browser](https://iamdavidsen.github.io/bornholm-rundt-76/)** · [Vehicle comparison](research/Vehicle-judge.md) · [Driving physics](Driving-model.md) · [Builds](https://github.com/iamdavidsen/bornholm-rundt-76/actions/workflows/pages.yml)
+
+A single-player, open-world driving game based on the original short film. Start at Svaneke Fyr in a rear-drive Sund Vind 6. Take a road to an event, race the other drivers on the same island, or head into the dunes, woods and fields.
+
+The island uses about a quarter of the real horizontal distances. Its **203 connected road sections cover 127.16 km**, including 32.55 km of gravel. There are **19 race starts** and **19 discoverable places**. The longest event puts 20 cars from ten two-driver teams on a 29.57 km lap. Teammates have their own skill, grid position, steering and pace.
+
+## Play
+
+Open the game in a hardware-accelerated browser. Allow time for the island and sound to load on your first visit. The web and offline versions keep separate local saves.
+
+For offline play, use the [local launch instructions](packaging/Read%20me.txt) in the game ZIP. The compiled edition needs a recent browser with WebGPU or WebGL 2 and a local HTTP server. The included launcher uses Python 3 and binds only to 127.0.0.1. All game assets are local.
+
+- Press **Enter**, then **E** at the flags and **Enter** again for First Light. Use **WASD** or the arrow keys, **Space** for the handbrake, **R** to recover and **Esc** to pause.
+- Press **M** for the map. Select an event to set a route, or click open terrain to place a waypoint. **L** shows the illustrated landmark cards. Each discovery earns 450 kr and unlocks fast travel. A first race finish adds 1,200 kr to your payout.
+- Press **G** for the garage. Use **← →** for cars and **↑ ↓** for liveries. **X** starts a free two-minute test. **K** changes the test area, **R** resets and **Esc** returns. Your cash, records, route and position are preserved.
+- In your own car, **K** opens Rønne Airfield. Choose the runway, skidpad or dirt jumps. Hold **W** to hit the ramps. Tap **A** on the approach for the taller left split. In free roam, clean landings at 10, 20 and 40 metres pay 250, 500 and 850 kr once each, anywhere on Bornholm.
+- Press **J** for the weather and clock. You can set an independent forecast from a race briefing. **I** cycles time presets. **H** switches headlights. **C** changes cameras, **Shift** looks back and **V** opens photo mode.
+- **O** opens settings. Choose Raw, Sport or Assisted handling. With the manual gearbox, use **Q / E** to shift and **Enter** to join an event. **T** displays wheel loads and slip. **N** mutes audio. **F** toggles full screen. Standard gamepads and on-screen touch controls are supported.
+
+The garage reports performance measured in Sport with keyboard controls. Road grip is lateral acceleration during a dry turn entered at 165 km/h. The grass climb is a 300 m standing start up a meadow with 22 m of elevation gain. See [the complete test results](research/Vehicle-judge.md) for all ten cars.
+
+The first profile starts with **3,500 kr**. An owned model includes every livery for that chassis. Saves live in the current browser profile at the current hostname and port. Use the same address each time. Reloading restores scenery. Cars, purchases, best results and exploration are saved separately from the transient landscape.
+
+## Pick a car
+
+| Model | Drive | Price | Where it comes alive |
+|---|---|---:|---|
+| Sund Vind 6 | Rear | Starter | Hold W+A in Sport on the skidpad for a tight donut |
+| Klint Sandpil 1600 | Rear | 3,200 kr | Soft springs and a light nose for the dunes and jumps |
+| Lærke S12 | Front | 2,600 kr | Lift into the tight streets above Gudhjem harbour |
+| Varde Kile R4 | All | 5,900 kr | Short ratios on the forest roads |
+| Brok 4800 V8 | All | 8,600 kr | Long suspension travel and weight for rough crossings |
+| Skarv RS | Front | 9,200 kr | Precise turn-in and front traction on the coastal loop |
+| Braddock 430 R | Rear | 11,700 kr | Strong throttle oversteer. Feather the pedal on grass |
+| Bastion 5X | All | 13,800 kr | Turbo boost and rear-biased drive on gravel |
+| Islev Vild 8 | Rear | 15,500 kr | Mid-engine response on fast, smooth roads |
+| Nattergal P12 | Rear | 24,800 kr | High-speed braking and downforce on the runway |
+
+There are 32 individual racing numbers from 16 fictional teams. The [keyboard assessment](research/Vehicle-judge.md) compares acceleration, braking, lift-off response, power slides and rough-ground performance. See [Driving model](Driving-model.md) for what the solver measures. Low-speed throttle can push a sapling or a small stone aside. Large trunks demand momentum and the rock face itself stays solid.
+
+## Graphics and weather
+
+**F3** reports the active renderer, frame rate, graphics preset and actual render size. WebGPU enables the full processing path, with temporal reconstruction, wet-road reflections, screen-space lighting, bloom, speed blur and the film colour transform. The renderer can fall back to WebGL 2. A browser exposing an interface called WebGPU does not guarantee a usable adapter.
+
+Auto with Adaptive starts at native resolution. If the measured frame times stay high the game can reduce quality or internal resolution, targeting 60 FPS. **Native** locks the resolution. Choose a fixed preset and Native to disable both adjustments. Use Lamp bloom and Camera motion in Settings to tune glow and movement. First runs, big scene changes, dense traffic and rain can affect frame times.
+
+Rain, surface moisture, mist, clouds, wind, sunlight and night lighting share one simulation clock. Tyres sample the current surface under each wheel. A race has its own clock and weather sequence. Leaving it restores your free-roam forecast. Photo mode provides a temporary preview. Audio is a spatially panned stereo mix with dynamic engine load, wind, tyres, suspension, traffic, weather, breakaway objects and a separate cockpit perspective.
+
+## Develop
+
+Use Node.js 22.12 or newer and npm in this directory.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open [the development server](http://127.0.0.1:5173/). To build and serve the release on [the normal game port](http://127.0.0.1:4173/), use the commands below.
+
+```sh
+npm run build
+npm run preview
+```
+
+The checked-in `public` assets are sufficient for both builds. The runtime has no third-party service or network data requirement. Serve the contents of `dist` over HTTP on loopback or HTTPS. Leave the precompressed world data as ordinary `.gz` files. The loader handles decompression. Once built, `python3 packaging/package.py` creates ZIPs under `release` for the game and source.
+
+## Publish to GitHub Pages
+
+[The Pages workflow](.github/workflows/pages.yml) installs the locked dependencies on Node.js 22, runs the test suite, type checks the project and builds the game. It validates links from a project subdirectory and checks the packed terrain and car assets. Pull requests run these checks. A successful push to `main` deploys only `dist/` to [the game URL](https://iamdavidsen.github.io/bornholm-rundt-76/). The workflow can also be started manually on `main`. Select **GitHub Actions** as the Pages source when hosting a fork.
+
+## Verify
+
+```sh
+npm run check
+npm test
+npm run build
+npm run check:pages
+npm run test:drive
+node --import tsx tests/expert-drive.ts --verify
+node --import tsx tests/race-season.ts
+```
+
+The full season check uses the shipped surface and weather, and keeps the simulated player slow enough for every AI entry to cross the finish. Browser checks use Playwright Chromium with an isolated profile. On a machine with the test browser installed, run `node tests/garage.mjs` against the preview server for purchase, reload and test-drive checks, or `node tests/career.mjs` against the development server for a full rendered race. Browser test switches apply to that temporary process alone. The extra instrumentation at `?test` exists only in development.
+
+## Files
+
+- `src/drive` holds the 120 Hz vehicle simulation with 480 Hz wheel and body integration. `src/race` contains route logic, rivals, records, traffic and weather.
+- `src/world` builds the terrain, network, towns, landmarks and collisions. `src/render` holds the Three.js renderer, cars and effects. `src/audio` and `src/ui` supply the mix and controls.
+- `public` contains the prepared models, materials, map data, fonts, sound and [source credits](public/credits.html). Geographical and architectural features have been adapted for driving. The map is fictionalised and unsuitable for real navigation.
+- `tools` contains authoring scripts. Some require the original Blender film project, the private sound session or geographical source material to regenerate assets. Those inputs and scratch directories are outside the source ZIP. The compiled assets needed to play, edit, test and build the game are included.
+

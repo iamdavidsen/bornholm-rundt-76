@@ -1,0 +1,721 @@
+import type {Stage} from './render/stage'
+import {Quality} from './render/quality'
+import {Director} from './render/camera'
+import {RenderPoses} from './render/poses'
+import {FramePacer} from './render/pacing'
+import {Fleet} from './render/fleet'
+import {Course} from './render/course'
+import {TyreEffects} from './render/tyres'
+import {VEHICLES,type VehicleVisual} from './render/vehicles'
+import {Drive,testAreas} from './race/drive'
+import {Cruise} from './race/cruise'
+import {sample} from './race/line'
+import type {Event as RaceEvent} from './race/events'
+import {Car,FIXED_DT,type DriveInput} from './drive/physics'
+import type {Body} from './drive/spec'
+import {Controls,type Action} from './input'
+import {Career,catalog,showroom,difficulty,cameraNames,handlingModes,qualityNames,scaleNames} from './profile'
+import {GameAudio} from './audio'
+import {Hud} from './ui/hud'
+import {destination} from './race/sights'
+import {Atlas,PAD_ID} from './ui/atlas'
+import {airfield} from './world/airfield'
+import {type Screen,$,el,bars} from './ui/elements'
+import * as panels from './ui/panels'
+import {mod,clamp,sat,distance} from './math'
+import type {Network} from './world/network'
+import type {Island} from './world/terrain'
+import {updateWind,windPhase} from './render/wind'
+import {IslandClock} from './race/sky'
+import {conditionsSheet,clockFace} from './ui/forecast'
+import {modes, timeText, type Weather} from './world/conditions'
+
+type Menu=Screen|'controls'
+const noInput:DriveInput={steer:0,throttle:0,brake:0,handbrake:0}
+export class Game {
+  readonly drive:Drive
+  readonly clock:IslandClock
+  readonly cruise:Cruise
+  readonly controls:Controls
+  readonly camera:Director
+  readonly fleet:Fleet
+  readonly quality:Quality
+  readonly effects:TyreEffects
+  readonly course:Course
+  readonly atlas:Atlas
+  readonly hud:Hud
+  readonly root=el('menu')
+  screen:Menu='wait'
+  event:RaceEvent
+  mode:Menu[]=[]
+  private trialBack:Menu[]=[]
+  private preview:Car
+  private shopping=0
+  private buying=false
+  private garagePose=-1
+  private time=0
+  private showroomTime=0
+  private lastTime=0
+  private readonly pacer=new FramePacer()
+  private accumulator=0
+  private focused=-1
+  private effectStamp=0
+  private capturing=false
+  private inProgress=false
+  private onError:(e:unknown)=>void
+  private readonly poses:RenderPoses
+  private frameCounter=0
+  private inputOverride:((d:Drive)=>DriveInput)|null=null
+  constructor(readonly stage:Stage,readonly island:Island,readonly net:Network,readonly career:Career,
+    readonly audio:GameAudio,hero:VehicleVisual,fail:(e:unknown)=>void){
+    this.onError=fail
+    this.poses=new RenderPoses(island)
+    this.clock=new IslandClock(career)
+    island.setConditions(this.clock.frame)
+    this.drive=new Drive(island,net,stage.obstacles,career)
+    this.cruise=new Cruise(island,net,stage.obstacles)
+    this.quality=new Quality(stage,career)
+    this.camera=new Director(stage.camera,island,stage.obstacles)
+    this.controls=new Controls(stage.renderer.domElement)
+    this.fleet=new Fleet(stage.scene,hero)
+    this.course=new Course(stage.scene,island)
+    this.effects=new TyreEffects(stage.scene,island)
+    this.atlas=new Atlas(this.drive)
+    this.hud=new Hud(this.drive,this.atlas,this.controls)
+    this.event=this.drive.nearby??this.drive.closest
+    this.preview=new Car()
+    this.audio.setRoadside(stage.roadside.survey)
+    this.syncAudio()
+    this.controls.onAction=(key,pad)=>this.action(key,pad)
+    this.controls.onTouch=()=>document.documentElement.classList.add('touch')
+    if(this.controls.touch)this.controls.onTouch()
+    this.controls.onWake=()=>{void this.audio.resume()}
+    this.controls.onBlur=()=>{if(this.screen==='play')this.action('pause',false);this.drive.save()}
+    document.addEventListener('click',e=>{
+      const b=(e.target as Element).closest<HTMLElement>('[data-action]')
+      if(!b||b.hidden||b.closest('[hidden]'))return
+      this.focused=-1
+      this.action(b.dataset.action!,false,true)
+      b.blur()
+    })
+    document.addEventListener('input',e=>{
+      const b=e.target as HTMLInputElement
+      if(b.id==='sky-hour'){
+        this.clock.changeTime(b.valueAsNumber/60)
+        b.setAttribute('aria-valuetext',timeText(this.clock.shown.hour))
+        el('clock-face').innerHTML=clockFace(this.clock.shown)
+        return
+      }
+      const key=b.dataset.slider as 'motion'|'volume'|'bloom'|undefined
+      if(!key)return
+      career.options[key]=b.valueAsNumber/100
+      this.syncAudio()
+      career.save()
+    })
+    window.addEventListener('wheel',e=>{
+      if(this.screen==='photo'){
+        e.preventDefault()
+        this.zoomPhoto(Math.exp(e.deltaY*.0012))
+      }
+    },{passive:false})
+    window.addEventListener('resize',()=>{if(this.screen==='map')this.drawMap();if(this.screen==='garage')this.centreCar()})
+    window.addEventListener('pagehide',()=>this.drive.save())
+    window.addEventListener('pointermove',()=>{
+      if(this.focused>=0){this.root.querySelector('.focus-ring')?.classList.remove('focus-ring');this.focused=-1}
+    })
+    const test=import.meta.env.DEV&&new URLSearchParams(location.search).has('test')
+    if(test)Object.assign(window,{game:this})
+  }
+  private syncAudio(){
+    const o=this.career.options
+    this.audio.setVolume(o.volume)
+    this.audio.setMuted(o.muted)
+    this.audio.setPaused(this.screen!=='play')
+  }
+  private get display(){return this.screen==='home'||this.screen==='garage'||this.mode.includes('home')||this.mode.includes('garage')}
+  private get showId(){return this.screen==='garage'||this.mode.includes('garage')?this.shopping:this.career.data.current}
+  private setPreview(){
+    const id=this.showId
+    if(this.garagePose===id)return
+    this.garagePose=id
+    const location=sample(this.drive.events[0].line,135)
+    this.preview=new Car(VEHICLES[id].body).reset(location.x,location.z,location.heading,this.island.ground)
+    this.preview.wheels[0].steer=this.preview.wheels[1].steer=-.19
+  }
+  private drawMap(){
+    if(this.screen!=='map')return
+    const canvas=$<HTMLCanvasElement>('#island-map')
+    this.atlas.render(canvas)
+  }
+  private selectEvent(){
+    el('map-event').innerHTML=panels.mapCard(this.drive,this.atlas)
+    const sight=this.atlas.exploring
+    const action=$<HTMLButtonElement>('[data-action="explore"]')
+    action.setAttribute('aria-pressed',String(sight))
+    action.querySelector('span')!.textContent=sight?'Races':'Explore'
+    el('map-legend').innerHTML=panels.legend(sight)
+    this.drawMap()
+    this.focused=-1
+  }
+  private initMap(){
+    const canvas=$<HTMLCanvasElement>('#island-map')
+    let finger=-1,startX=0,startY=0,lastX=0,lastY=0,moved=false
+    const coords=(e:PointerEvent|WheelEvent)=>{
+      const r=canvas.getBoundingClientRect()
+      return [e.clientX-r.left,e.clientY-r.top]
+    }
+    canvas.onwheel=e=>{
+      e.preventDefault()
+      const [x,y]=coords(e)
+      this.atlas.scale(Math.exp(-e.deltaY*.0015),x,y)
+      this.drawMap()
+    }
+    canvas.onpointerdown=e=>{
+      finger=e.pointerId
+      startX=lastX=e.clientX;startY=lastY=e.clientY
+      moved=false;canvas.setPointerCapture(finger)
+    }
+    canvas.onpointermove=e=>{
+      if(finger!==e.pointerId){
+        const [x,y]=coords(e)
+        const i=this.atlas.hit(x,y)
+        canvas.style.cursor=i===undefined?'crosshair':'pointer'
+        canvas.title=i===undefined?'':i===PAD_ID?airfield.name:i>=0?this.drive.events[i].name:this.drive.places[-i-1].name
+        return
+      }
+      if(Math.hypot(e.clientX-startX,e.clientY-startY)>5)moved=true
+      if(moved){
+        canvas.style.cursor='grabbing'
+        this.atlas.move(e.clientX-lastX,e.clientY-lastY)
+        lastX=e.clientX;lastY=e.clientY
+        this.drawMap()
+      }
+    }
+    canvas.onpointerup=e=>{
+      if(e.pointerId===finger&&!moved){
+        const [x,y]=coords(e)
+        if(this.atlas.choose(x,y)){
+          this.audio.cue('click')
+          this.selectEvent()
+        }
+      }
+      finger=-1;canvas.style.cursor='crosshair'
+    }
+    this.selectEvent()
+  }
+  private paint(){
+    let html=''
+    const c=this.career,d=this.drive
+    switch(this.screen){
+      case 'home':html=panels.home(c);break
+      case 'garage':html=panels.garage(c,this.shopping,this.buying);break
+      case 'brief':html=panels.brief(d,this.event);break
+      case 'map':html=panels.mapView(d);break
+      case 'photo':html=panels.photo(this.clock);break
+      case 'forecast':html=conditionsSheet(this.clock,this.clock.editing?this.event.name:d.session?.event.name??d.town);break
+      case 'options':html=panels.settings(d,this.stage.backend,this.quality.label,this.clock);break
+      case 'controls':html=panels.pause(d,this.controls.gamepad,true);break
+      case 'pause':html=panels.pause(d,this.controls.gamepad);break
+      case 'credits':html=panels.creditsView();break
+      case 'results':html=panels.finish(d);break
+      case 'wait':html='<div class="wait"><div>'+bars+'Lining up</div></div>';break
+    }
+    this.root.innerHTML=html
+    this.focused=-1
+    if(this.screen==='garage')this.centreCar()
+    if(this.screen==='map')this.initMap()
+    if(this.screen==='results'){
+      const you=$('.result-row.you',this.root)
+      if(you)you.scrollIntoView({block:'nearest'})
+    }
+  }
+  private centreCar(){
+    const row=this.root.querySelector<HTMLElement>('.model-track')
+    const card=row?.querySelector<HTMLElement>('.chosen')
+    if(row&&card)row.scrollLeft=card.offsetLeft-(row.clientWidth-card.offsetWidth)/2
+  }
+  private screenTo(screen:Menu,root=false,push=true){
+    if(root){
+      this.mode=[]
+      if(this.clock.draft)this.clock.cancel()
+      if(this.clock.photography)this.clock.photograph(false)
+    }
+    else if(push&&this.screen!==screen)this.mode.push(this.screen)
+    const keepPose=(this.screen==='photo'&&screen==='forecast'||this.screen==='forecast'&&screen==='photo')
+    if(this.screen==='photo'&&!keepPose)this.clock.photograph(false)
+    if(screen==='photo'&&!keepPose)this.clock.photograph(true)
+    this.screen=screen
+    this.controls.setPointer(['garage','photo','play'].includes(screen))
+    this.controls.lookX=this.controls.lookY=0
+    if(!keepPose)this.camera.reset()
+    this.accumulator=0
+    this.lastTime=0
+    this.pacer.reset()
+    document.body.dataset.screen=screen
+    this.syncAudio()
+    if(screen==='play'){
+      this.hud.enter()
+      if(document.activeElement instanceof HTMLElement)document.activeElement.blur()
+    }else{
+      this.hud.leave()
+      if(screen==='garage'&&push){
+        this.shopping=this.career.data.current
+        this.buying=false
+      }
+      if(screen==='map'){
+        this.atlas.centre()
+        const i=this.drive.events.findIndex(e=>this.drive.guide?.target.id===e.id)
+        this.atlas.select(i>=0?i:this.drive.events.indexOf(this.drive.closest))
+        const target=this.drive.guide?.target
+        if(target?.name===airfield.name||(!target&&this.drive.atAirfield))this.atlas.selectPractice()
+        else if(target?.spot)this.atlas.selectSpot(this.drive.places.findIndex(s=>s.id===target.spot))
+        else if(target&&!target.id)this.atlas.custom=target
+      }
+      if(screen==='photo'&&!keepPose){this.camera.orbit=-.67}
+    }
+    if(this.display&&this.fleet.hero.spec.id===this.showId)this.setPreview()
+    this.paint()
+  }
+  private closePanel(){
+    if(this.screen==='home')return
+    if(this.screen==='results'){this.leave();return}
+    if(this.screen==='forecast'&&this.clock.draft)this.clock.cancel()
+    if(this.screen==='garage'&&this.buying){this.buying=false;this.paint();return}
+    const back=()=>this.screenTo(this.mode.pop()??'play',false,false)
+    if(this.screen==='garage')void this.withCar(this.career.data.current,back)
+    else back()
+  }
+  private traffic(){
+    this.cruise.reset(this.drive.car,this.drive.trial?.id??this.career.data.current)
+    void this.fleet.prepare(this.cruise.entrants.map(e=>e.id)).catch(this.onError)
+  }
+  private play(){
+    if(this.drive.session===null&&!this.cruise.entrants.length)this.traffic()
+    this.screenTo('play',true)
+  }
+  private async begin(){
+    if(this.inProgress)return
+    this.island.setConditions(this.clock.start(this.event.id))
+    if(!this.drive.begin(this.event)){
+      this.island.setConditions(this.clock.finish())
+      return
+    }
+    this.inProgress=true
+    this.screenTo('wait',true)
+    this.effects.clear()
+    this.fleet.clear()
+    await Promise.all([this.fleet.use(this.career.data.current),
+      this.fleet.prepare(this.drive.session!.ids.filter(id=>id!==this.career.data.current))])
+    this.inProgress=false
+    this.play()
+  }
+  private leave(garage=false){
+    this.island.setConditions(this.clock.finish())
+    this.drive.end()
+    this.fleet.clear()
+    this.effects.clear()
+    this.traffic()
+    this.play()
+    if(garage)this.screenTo('garage')
+  }
+  private shop(id:number){
+    this.buying=false;this.shopping=id
+    this.paint()
+    void this.fleet.use(id).then(used=>{if(used&&this.display)this.setPreview()}).catch(this.onError)
+  }
+  // A fast confirm or cancel can beat a pending livery decode. Keep
+  // the garage open until the visual and the physical car can swap together.
+  private async withCar(id:number,ready:()=>void){
+    this.inProgress=true
+    try{
+      if(await this.fleet.use(id))ready()
+    }catch(e){this.onError(e)}
+    finally{this.inProgress=false}
+  }
+  private tryCar(){
+    if(this.screen!=='garage'||this.inProgress)return
+    const id=this.shopping
+    void this.withCar(id,()=>{
+      const car=VEHICLES[id].body
+      const start=(car==='dune'||car==='pickup')&&testAreas.length>2?2:
+        car==='arrow'||car==='wedge'||car==='estate'?1:0
+      if(!this.drive.tryVehicle(id,start))return
+      this.traffic()
+      this.buying=false
+      this.trialBack=this.mode
+      this.mode=[]
+      this.screenTo('play',false,false)
+    })
+  }
+  private returnCar(){
+    const id=this.drive.returnVehicle()
+    if(id===undefined)return
+    this.traffic()
+    this.mode=this.trialBack
+    this.trialBack=[]
+    this.screenTo('garage',false,false)
+    this.shop(id)
+  }
+  private selectCar(){
+    const id=this.shopping,v=VEHICLES[id],c=this.career
+    if(!c.data.owned.includes(v.body)){
+      if(c.data.cash<catalog[v.body].price){this.audio.cue('error');return}
+      if(!this.buying){this.buying=true;this.paint();return}
+    }
+    void this.withCar(id,()=>{
+      if(!this.drive.switchVehicle(id))return
+      this.buying=false
+      this.audio.cue('confirm')
+      this.traffic()
+      this.drive.message(v.model,v.team+'  /  Nº '+v.number,2.1)
+      if(this.mode.at(-1)==='brief')this.screenTo(this.mode.pop()!,false,false)
+      else this.play()
+    })
+  }
+  private route(){
+    const a=this.atlas,d=this.drive
+    if(a.custom){
+      const name=a.practice?airfield.name:a.selectedSpot<0?'Waypoint':d.places[a.selectedSpot].name
+      d.setDestination(a.exploring?destination(d.places[a.selectedSpot]):{x:a.custom.x,z:a.custom.z,name})
+    }else d.routeTo(d.events[a.selected])
+    this.play()
+  }
+  private cycleOption(key:string){
+    const c=this.career,o=c.options
+    const delta=key.endsWith('Next')?1:-1
+    const kind=key.replace(/(Prev|Next)$/,'')
+    switch(kind){
+      case 'sound':o.muted=!o.muted;this.syncAudio();break
+      case 'guide':o.racingLine=!o.racingLine;break
+      case 'gearbox':o.manual=!o.manual;break
+      case 'assist':o.handling=mod(o.handling+delta,handlingModes.length);break
+      case 'view':o.view=mod(o.view+delta,cameraNames.length);break
+      case 'units':o.units=o.units==='km/h'?'mph':'km/h';break
+      case 'quality':o.quality=mod(o.quality+delta,qualityNames.length);this.quality.apply();break
+      case 'resolution':o.resolution=mod(o.resolution+delta,scaleNames.length);this.quality.apply();break
+      default:return false
+    }
+    this.career.save()
+    const old=this.focused,y=this.root.firstElementChild?.nextElementSibling?.scrollTop??0
+    this.paint()
+    if(old>=0)this.focus(old)
+    if(y)$('.dialog',this.root).scrollTop=y
+    return true
+  }
+  private adjustForecast(key:string,pad=false){
+    const c=this.clock
+    if(key==='weatherApply'){
+      this.island.setConditions(c.apply())
+      this.closePanel();this.audio.cue('confirm');return true
+    }
+    const plan=c.draft
+    if(!plan||c.locked)return false
+    const list=this.focusables(),old=this.focused,y=$('.forecast-pane').scrollTop
+    if(key==='earlier'||key==='later')c.changeTime(plan.hour+(key==='earlier'?-.5:.5))
+    else if(key==='originalWeather')c.reset()
+    else if(key==='islandWeather')c.reset(false)
+    else if(key.startsWith('sky-'))c.changeWeather(key.slice(4) as Weather)
+    else if(key.startsWith('cycle-'))c.changeCycle(+key.slice(6))
+    else if(key==='sun')c.step()
+    else if(!pad&&old===-1&&(key==='next'||key==='previous'))c.changeTime(plan.hour+(key==='next'?.5:-.5))
+    else if(!pad&&old===-1&&(key==='up'||key==='down'))c.changeWeather(modes[mod(modes.indexOf(plan.weather)+(key==='up'?-1:1),modes.length)])
+    else return false
+    this.paint();this.audio.cue('click')
+    if(old>=0&&old<list.length)this.focus(old)
+    if(y)$('.forecast-pane').scrollTop=y
+    return true
+  }
+  private zoomPhoto(scale:number){
+    this.camera.radius=clamp(this.camera.radius*scale,2.4,34)
+  }
+  private fullscreen(){
+    if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{})
+    else if(document.documentElement.requestFullscreen)void document.documentElement.requestFullscreen().catch(()=>{this.drive.message('Full screen unavailable')})
+  }
+  private focusables(){
+    return Array.from(this.root.querySelectorAll<HTMLButtonElement>('button:not(:disabled),input[type=range]')).filter(n=>n.offsetWidth>0)
+  }
+  private focus(i:number){
+    const list=this.focusables()
+    if(!list.length)return
+    for(const n of list)n.classList.remove('focus-ring')
+    this.focused=mod(i,list.length)
+    const b=list[this.focused]
+    b.classList.add('focus-ring')
+    b.scrollIntoView({block:'nearest'})
+  }
+  action(key:string,pad=false,clicked=false){
+    if(this.screen==='wait'||this.inProgress)return
+    const d=this.drive,c=this.career,r=d.session,sc=this.screen
+    const play=sc==='play',prev=key==='previous',next=key==='next'
+    const dir=prev?-1:1
+    if(play&&d.trial){
+      if(['cancel','pause','garage','tryCar'].includes(key)){this.returnCar();return}
+      if(['practice','map','nextZone','confirm'].includes(key)){
+        d.testStart((d.trial.area+1)%testAreas.length)
+        this.traffic()
+        return
+      }
+      if(key==='explore'||key==='race')return
+    }
+    if(play&&c.options.manual){
+      const increase=key==='gearUp'||(pad&&key==='up')
+      const decrease=key==='gearDown'||(pad&&key==='down')
+      if(increase||decrease){
+        if(!r?.grid&&!d.car.transmission.shift(increase?1:-1,d.car.forwardSpeed))this.audio.cue('error')
+        return
+      }
+    }
+    if(key==='gearUp')key='confirm'
+    if(key==='fullscreen'){this.fullscreen();return}
+    if(key==='forecast'){
+      if(sc==='forecast'){this.closePanel();return}
+      if(sc==='results'||sc==='map'||sc==='credits'||sc==='controls')return
+      this.clock.edit(sc==='brief'?this.event.id:undefined)
+      this.screenTo('forecast');this.audio.cue('click');return
+    }
+    if(sc==='forecast'){
+      if(this.adjustForecast(key,pad))return
+      if(!['confirm','back','cancel','pause','mute','up','down','next','previous'].includes(key))return
+    }
+    if(key==='mute'){
+      c.options.muted=!c.options.muted
+      c.save();this.syncAudio()
+      if(play)d.message(c.options.muted?'Sound off':'Sound on','',1.1)
+      else this.paint()
+      return
+    }
+    if(key==='sun'){
+      const label=this.clock.step(1,sc==='brief'?this.event.id:undefined)
+      if(play)d.message(label??'Event forecast','',1.2)
+      if(sc==='options'||sc==='photo'||sc==='brief')this.paint()
+      return
+    }
+    if(key==='explore'&&!r&&(sc==='map'||play||sc==='home')){
+      if(sc!=='map'){
+        this.screenTo('map')
+        if(!this.atlas.exploring)this.atlas.browse()
+      }else this.atlas.browse()
+      this.selectEvent();this.audio.cue('click');return
+    }
+    if(key==='practice'&&!r&&(sc==='map'||play||sc==='home')){
+      if(sc!=='map')this.screenTo('map')
+      this.atlas.selectPractice();this.selectEvent()
+      return
+    }
+    if(play){
+      switch(key){
+        case 'telemetry':this.hud.dynamics.toggle();break
+        case 'statistics':this.hud.toggleStats();break
+        case 'camera':
+          c.options.view=mod(c.options.view+1,cameraNames.length)
+          c.save()
+          d.message(cameraNames[c.options.view],'',1.35);break
+        case 'reset':d.reset();this.camera.reset();this.effects.clear();break
+        case 'pause':case 'cancel':this.screenTo('pause');break
+        case 'settings':this.screenTo('options');break
+        case 'map':case 'garage':if(!r)this.screenTo(key);break
+        case 'lights':this.fleet.lights=!this.fleet.lights;d.message('Headlights '+(this.fleet.lights?'on':'off'),'',1.28);break
+        case 'photo':this.screenTo('photo');break
+        case 'race':case 'confirm':
+          if(!r&&d.nearby){this.event=d.nearby;this.screenTo('brief')}
+          else if(!r&&key==='confirm')d.message('Drive to the flags',pad?'View opens the map':'M opens the island map',2.4)
+          break
+      }
+      return
+    }
+    if(key==='back'||key==='cancel'||key==='pause'||key==='map'&&sc==='map'||key==='garage'&&sc==='garage'||
+        key==='photo'&&sc==='photo'||key==='settings'&&sc==='options'){
+      this.audio.cue('back')
+      this.closePanel()
+      return
+    }
+    if((key==='drive'||key==='up')&&sc==='home'&&!pad){this.play();return}
+    if(key==='confirm'){
+      if(this.focused>=0){
+        const selected=this.focusables()[this.focused]
+        if(selected){selected.click();return}
+      }
+      if(sc==='home'){this.play();return}
+      if(sc==='pause'||sc==='options'||sc==='controls'||sc==='credits'){this.closePanel();return}
+      if(sc==='map')key=this.atlas.practice?'skidpad':!this.atlas.custom&&distance(d.car,d.events[this.atlas.selected].marker)<39?'race':'route'
+      if(sc==='forecast'){this.adjustForecast('weatherApply');return}
+      if(sc==='brief')key='start'
+      if(sc==='garage')key='selectCar'
+      if(sc==='results')key='finish'
+      if(sc==='photo')key='capture'
+    }
+    if(!clicked&&(prev||next||key==='up'||key==='down')){
+      const list=this.focusables()
+      if(sc==='garage'&&(key==='up'||key==='down')&&!pad){
+        const colours=VEHICLES.filter(v=>v.body===VEHICLES[this.shopping].body)
+        const n=colours.findIndex(v=>v.id===this.shopping)
+        this.shop(colours[mod(n+(key==='up'?-1:1),colours.length)].id)
+        return
+      }
+      if((prev||next)&&(sc==='options'||sc==='forecast')&&list[this.focused] instanceof HTMLInputElement){
+        const input=list[this.focused] as unknown as HTMLInputElement
+        input.valueAsNumber+=dir*(sc==='forecast'?15:5)
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+        return
+      }
+      if(!((sc==='map'||sc==='garage'||sc==='brief')&&(prev||next))){
+        const primary=list.findIndex(n=>n.classList.contains('primary'))
+        const i=this.focused<0?(primary<0?-1:primary):this.focused
+        this.focus(i+(prev||key==='up'?-1:1));this.audio.cue('click');return
+      }
+    }
+    if(key==='drive'||key==='lights'||key==='reset'||key==='camera')return
+    this.audio.cue('click')
+    if(this.cycleOption(key))return
+    if(key.startsWith('difficulty-')||sc==='brief'&&(prev||next)){
+      if(!r)c.options.difficulty=key.startsWith('difficulty-')?+key.slice(11):mod(c.options.difficulty+dir,difficulty.length)
+      c.save();this.paint();return
+    }
+    if(sc==='garage'){
+      if(key==='tryCar'){void this.tryCar();return}
+      if(key.startsWith('colour-')){this.shop(+key.slice(7));return}
+      if(prev||next||key.startsWith('model-')){
+        const cur=VEHICLES[this.shopping].body
+        const body=key.startsWith('model-')?key.slice(6) as Body:showroom[mod(showroom.indexOf(cur)+dir,showroom.length)]
+        this.shop(body===c.car.body?c.data.current:VEHICLES.find(v=>v.body===body)!.id)
+        return
+      }
+    }
+    if(sc==='map'){
+      switch(key){
+        case 'previous':case 'next':
+          if(this.atlas.exploring)this.atlas.selectSpot(this.atlas.selectedSpot+dir)
+          else this.atlas.select(this.atlas.selected+dir)
+          this.selectEvent();return
+        case 'zoomIn':case 'zoomOut':this.atlas.scale(key==='zoomIn'?1.5:1/1.5);this.drawMap();return
+        case 'locate':case 'fit':this.atlas.centre(key==='locate');this.drawMap();return
+        case 'route':this.route();return
+        case 'clear':d.setDestination(null);this.play();return
+        case 'skidpad':case 'runway':case 'jumps':if(d.practice(key==='jumps'?'jumps':key==='runway')){this.traffic();this.play()}return
+        case 'visit':if(d.visit(d.places[this.atlas.selectedSpot])){this.traffic();this.play()}return
+        case 'travel':if(d.travel(d.events[this.atlas.selected])){this.traffic();this.play()}return
+        case 'race':this.event=d.events[this.atlas.selected];this.screenTo('brief');return
+      }
+    }
+    switch(key){
+      case 'home':d.save();this.screenTo('home',true);break
+      case 'play':this.play();break
+      case 'map':if(!r&&sc!=='garage'&&sc!=='brief')this.screenTo('map');break
+      case 'garage':if(sc==='results')this.leave(true);else if(!r)this.screenTo('garage');break
+      case 'settings':this.screenTo('options');break
+      case 'controls':case 'credits':this.screenTo(key);break
+      case 'photo':if(sc==='pause')this.screenTo('photo');break
+      case 'selectCar':this.selectCar();break
+      case 'finish':case 'leave':this.leave();break
+      case 'replay':case 'start':void this.begin().catch(this.onError);break
+      case 'capture':this.capturing=true;break
+      case 'photoOut':case 'photoIn':this.zoomPhoto(key==='photoIn'?.84:1.18);break
+    }
+  }
+  private saveImage(){
+    this.capturing=false
+    this.audio.cue('photo')
+    this.stage.renderer.domElement.toBlob(blob=>{
+      if(!blob)return
+      const link=document.createElement('a')
+      link.download='Bornholm-76-'+this.drive.town+'-'+Date.now()+'.png'
+      link.href=URL.createObjectURL(blob)
+      link.click()
+      setTimeout(()=>URL.revokeObjectURL(link.href),2000)
+    },'image/png')
+  }
+  private simulation(dt:number,command:DriveInput){
+    this.accumulator+=Math.min(.167,dt)
+    const aids=handlingModes[this.career.options.handling]
+    command.cornerHelp=aids.cornerHelp
+    command.stability=aids.stability
+    command.manual=this.career.options.manual
+    const d=this.drive
+    for(;this.accumulator>=FIXED_DT;this.accumulator-=FIXED_DT){
+      if(this.accumulator<2*FIXED_DT)this.poses.remember(d.car,d.session?.entrants??this.cruise.entrants,d.playerChanged)
+      this.island.setConditions(this.clock.tick(FIXED_DT))
+      const motion=this.inputOverride?.(d)??command
+      const prize=d.jumps.bonus
+      d.tick(motion)
+      if(!prize&&d.jumps.bonus)this.audio.cue('gate')
+      if(!d.session)this.cruise.tick(d.car,FIXED_DT)
+      else for(const event of d.session.signals.splice(0)){
+        this.audio.cue(event)
+        if(event==='return'){this.effects.clear();this.camera.reset()}
+      }
+      if(d.trial?.time===0){this.returnCar();break}
+      if(d.session?.result){this.screenTo('results',true);break}
+    }
+  }
+  private render(dt:number){
+    const opt=this.career.options,d=this.drive
+    const show=this.display,playing=this.screen==='play',photo=this.clock.photography
+    if(show||playing)this.time+=dt
+    const sky=this.clock.sample()
+    // Menus can show real wind and rain without advancing a race or forecast.
+    sky.time=this.time
+    this.stage.sky.setConditions(sky)
+    this.stage.film.setWet(sky.damp)
+    this.stage.film.setBloom(opt.bloom)
+    this.island.setConditions(sky)
+    if(show&&this.fleet.hero.spec.id===this.showId)this.setPreview()
+    const runs=show?[]:d.session?.entrants??this.cruise.entrants
+    const {film,camera,shadows,probe}=this.stage
+    if(show)this.showroomTime+=dt
+    if(playing)this.poses.present(this.accumulator/FIXED_DT,d.playerChanged)
+    this.fleet.update(show?this.preview:d.car,runs,this.time,show,this.poses)
+    const car=this.fleet.cars[0]
+    const hero=this.fleet.hero
+    if(show){
+      hero.setCockpit(false)
+      this.camera.showroom(car,this.showroomTime,dt,this.controls,this.screen==='garage')
+    }else if(photo)this.camera.photo(car,hero,dt,this.controls)
+    else this.camera.drive(car,hero,opt.view,this.controls,playing?dt:0,opt.motion,d.playerChanged)
+    this.stage.grove.sightline(camera,!show&&!photo&&(opt.view<2||this.controls.rear)?car:undefined)
+    updateWind(this.time,sky.wind)
+    this.course.update(d,windPhase.value,!show&&!photo)
+    if(this.effectStamp!==d.playerChanged){this.effects.clear();this.effectStamp=d.playerChanged}
+    this.effects.setConditions(sky,hero.cockpit,show?{rig:hero,car}:undefined)
+    this.effects.update(playing?dt:0,camera,show?[]:this.fleet.visible,film.distance,d.obstacles.breakables.active)
+    if(playing)this.stage.wake.update(this.fleet.cars,this.time,d.playerChanged)
+    shadows.update(this.fleet.cars,camera)
+    probe.update(hero,this.fleet.visible,this.time,film.distance)
+    this.stage.headlights.update(camera,this.fleet.visible,show||this.fleet.lights,opt.light,film.distance,sky)
+    this.stage.mirror.watch(hero,this.fleet.visible,this.time,this.quality.tier,playing,d.playerChanged)
+    const shutter=playing?opt.motion*.73*sat(car.speed/17)*clamp(.0167/Math.max(.009,dt),.34,1.7):0
+    this.stage.render(this.time,film.distance,shutter)
+    if(this.capturing)this.saveImage()
+    if(playing){
+      const land=this.island.land(car.x,car.z)
+      this.audio.update(car,this.fleet.cars,{view:cameraNames[opt.view],heading:this.camera.heading,
+        strikes:d.obstacles.breakables.active,wet:sky.damp,rain:sky.rain,wind:sky.wind,night:sky.night,wiperPhase:this.effects.wiperPhase,town:land==='town'?.9:.05,coast:sat((8-car.y)/6)})
+      this.hud.update(dt,camera,runs)
+      this.hud.readout(this.clock.live)
+      if(this.hud.showStats)this.hud.stats(this.stage.backend,this.quality.fps,this.quality.label)
+    }
+  }
+  run(){
+    this.screenTo('home',true)
+    this.render(0)
+    this.traffic()
+    requestAnimationFrame(this.frame)
+  }
+  private frame=(now:number)=>{
+    try{
+      const input=this.controls.sample()
+      if(document.hidden){this.lastTime=0;this.pacer.reset();requestAnimationFrame(this.frame);return}
+      const real=this.lastTime?(now-this.lastTime)*.001:1/60
+      const playing=this.screen==='play'
+      const live=playing||this.screen==='forecast'||this.screen==='photo'||this.screen==='garage'||this.screen==='home'
+      if(!this.pacer.draw(now,live)){requestAnimationFrame(this.frame);return}
+      this.lastTime=now
+      const dt=clamp(real,0,.17)
+      if(playing)this.simulation(dt,input)
+      if(this.screen!=='map'&&this.screen!=='wait')this.render(dt)
+      this.quality.check(real,playing)
+      this.frameCounter++
+      requestAnimationFrame(this.frame)
+    }catch(error){this.onError(error)}
+  }
+}

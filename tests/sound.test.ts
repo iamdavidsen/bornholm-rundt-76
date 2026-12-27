@@ -1,0 +1,142 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { Car } from '../src/drive/physics'
+import { bearing, weights } from '../src/audio/motor'
+import { rainLevels, surfaceMix } from '../src/audio/driving'
+import { passTime } from '../src/audio/roadside'
+import { motors, dryClips, stereoClips } from '../src/audio/bank'
+import { showers } from '../src/audio/showers'
+import { GameAudio } from '../src/audio'
+
+test('engine bandwidth crossfades conserve power in each open and closed intake pair', () => {
+  for (const profile of Object.values(motors)) {
+    for (let rpm=650;rpm<=8550;rpm+=17) {
+      const voices = profile.map((_,i) => weights(rpm,i,profile))
+      for (const layer of [voices.slice(0,6),voices.slice(6)]) {
+        const energy = layer.reduce((n,x) => n+x*x,0)
+        assert.ok(Math.abs(energy-1) < 1e-8)
+        assert.ok(layer.filter(x=>x>.001).length<=2)
+      }
+    }
+    for (const [name,rpm] of profile) {
+      const cycles = dryClips[name][1] / 32000 * rpm / 120
+      assert.ok(Math.abs(cycles-Math.round(cycles)) < 1e-6)
+      assert.ok(Number.isInteger(dryClips[name][1]*441/320))
+    }
+  }
+})
+
+test('local audio slices are in bounds, independently padded and under 16 MB for ten distinct engines', () => {
+  let total = 0
+  for (const [bank,channels,hz,table] of [
+    ['paddock',1,32000,dryClips],['island',2,24000,stereoClips]
+  ] as const) {
+    const wav=readFileSync(new URL('../public/sound/'+bank+'.wav',import.meta.url))
+    total+=wav.length
+    assert.equal(wav.toString('ascii',0,4),'RIFF')
+    assert.equal(wav.toString('ascii',8,12),'WAVE')
+    assert.equal(wav.readUInt16LE(22),channels)
+    assert.equal(wav.readUInt32LE(24),hz)
+    assert.equal(wav.readUInt16LE(34),16)
+    const length=wav.readUInt32LE(40)/(channels*2)
+    assert.equal(length*channels*2+44,wav.length)
+    let end=0
+    for (const [start,count] of Object.values(table)) {
+      assert.ok(start>end && count>0 && start+count<length)
+      end=start+count
+    }
+  }
+  const storm=readFileSync(new URL('../public/sound/rain.ogg',import.meta.url))
+  total+=storm.length
+  assert.equal(storm.toString('ascii',0,4),'OggS')
+  const head=storm.indexOf('OpusHead')
+  assert.ok(head>0)
+  assert.equal(storm[head+9],2)
+  const preSkip=storm.readUInt16LE(head+10)
+  const frames=Number(storm.readBigUInt64LE(storm.lastIndexOf('OggS')+6))-preSkip
+  let end=0
+  for(const [key,[start,count]] of Object.entries(showers)){
+    const loop=['downfall','glass','roof'].includes(key)
+    assert.ok(start-end>=4800 && count>(loop?15:.45)*48000)
+    if(!loop)assert.ok(count<1.6*48000)
+    end=start+count
+  }
+  assert.ok(frames-end>=4800)
+  assert.equal(Object.keys(motors).length,10)
+  assert.ok(total>5e6 && total<16e6)
+})
+
+test('fall, roof and screen impacts vary independently of the wet road',()=>{
+  const parked=rainLevels(1,0,1,false,0)
+  const chase=rainLevels(1,0,0,false,0)
+  const running=rainLevels(1,45,1,false,0)
+  const behind=rainLevels(0,40,1,false,1)
+  assert.ok(parked.roof>chase.roof*4 && parked.wash<chase.wash*.3)
+  assert.equal(parked.roof,running.roof)
+  assert.ok(running.glass>parked.glass*1.6)
+  assert.ok(rainLevels(1,0,0,true,0).roof>chase.roof)
+  assert.deepEqual(rainLevels(1,-12,1,false,0),parked)
+  assert.deepEqual(rainLevels(0,45,1,false,0),{wash:0,roof:0,glass:0})
+  assert.ok(behind.wash===0 && behind.roof===0 && behind.glass>0)
+})
+
+test('right-hand direction follows the camera and Doppler reverses on passage', () => {
+  const listener=new Car(), other=new Car('rs')
+  other.x=4
+  assert.ok(bearing(listener,other,0).right>.99)
+  assert.ok(bearing(listener,other,Math.PI).right<-.99)
+  other.x=0; other.z=4
+  assert.ok(bearing(listener,other,Math.PI/2).right>.99)
+  other.vz=-40
+  assert.ok(bearing(listener,other,0).factor>1.1)
+  other.z=-4
+  assert.ok(bearing(listener,other,0).factor<.9)
+  listener.vz=-40
+  assert.equal(bearing(listener,other,0).factor,1)
+  const coincident=bearing(listener,listener,0)
+  assert.ok(Object.values(coincident).every(Number.isFinite))
+})
+
+test('one wheel on a gravel shoulder localizes the spray and flight removes contact', () => {
+  const driver=new Car()
+  const tarmac=surfaceMix(driver)
+  assert.equal(tarmac.paved,1)
+  assert.equal(tarmac.gravel,0)
+  driver.wheels[0].surface='gravel'
+  const shoulder=surfaceMix(driver)
+  assert.ok(shoulder.stonePan<-.7)
+  assert.equal(shoulder.gravel,.25)
+  assert.equal(shoulder.paved,.75)
+  driver.wheels[1].surface='gravel'
+  assert.equal(surfaceMix(driver).stonePan,0)
+  driver.grounded=false
+  const flight=surfaceMix(driver)
+  assert.equal(flight.paved+flight.loose+flight.gravel,0)
+})
+
+test('pressure peaks coincide with the closest pass and never fire for a parallel car', () => {
+  const approach = passTime(-4,-6,0,50)
+  assert.ok(approach)
+  assert.equal(approach.distance,4)
+  assert.equal(approach.time,.12)
+  assert.equal(passTime(-4,-6,0,-50),undefined)
+  assert.equal(passTime(-4,-6,0,0),undefined)
+  assert.equal(passTime(-42,-6,0,50),undefined)
+})
+
+test('the game stays playable with audio unavailable or after disposal', async () => {
+  const sound=new GameAudio()
+  sound.setMuted(true)
+  sound.setPaused(true)
+  sound.setVolume(.48)
+  await sound.resume()
+  sound.setMuted(false)
+  sound.setPaused(false)
+  sound.cue('count')
+  sound.update(new Car())
+  sound.dispose()
+  sound.dispose()
+  await sound.preload()
+  await sound.resume()
+})

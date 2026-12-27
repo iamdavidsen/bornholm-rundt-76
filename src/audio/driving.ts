@@ -1,0 +1,358 @@
+import type { Strike } from '../world/breakaway'
+import type { Car } from '../drive/physics'
+import { clamp, ease, random, sat } from '../math'
+import { Motor } from './motor'
+import { Roadside } from './roadside'
+import { Layer, filter, gain, move, pan, shot, type Banks, type Stage } from './voices'
+
+export interface Listening {
+  /** Radians clockwise from north (-Z), normally the current camera bearing. */
+  heading?: number
+  /** Cockpit attenuates the exterior and brings in the dash, drivetrain and sheet metal. */
+  view?: string
+  wet?: number | boolean
+  rain?: number
+  /** 0 parked, 1 fully extended, 2 returned. Driven by the visible windscreen rig. */
+  wiperPhase?: number
+  wind?: number
+  night?: number
+  coast?: number | boolean
+  town?: number | boolean
+  strikes?: readonly Strike[]
+}
+
+const chips = ['chip0','chip1','chip2','chip3','chip4','chip5'] as const
+const bumps = ['bump0','bump1','bump2','bump3'] as const
+
+/** Individual contact patches let a pair of wheels touch the shoulder first. */
+export function surfaceMix(car: Car) {
+  let paved = 0, gravel = 0, loose = 0, stonePan = 0, gripPan = 0, slip = 0, bump = 0
+  let drySlip = 0, water = 0, waterPan = 0
+  for (const w of car.wheels) {
+    if (!w.grounded || !car.grounded) continue
+    const contact = .25 * clamp(w.load / (car.spec.mass * 9.81 * w.weight), .25, 1.32)**.34
+    const side = Math.sign(w.right)
+    const pressure = w.load / (car.spec.mass * 9.81 * w.weight)
+    bump = Math.max(bump, pressure)
+    if(w.wet){
+      const film = (w.surface==='asphalt'?1:w.surface==='gravel'?.34:w.surface==='rock'?.14:0)*contact
+      water+=film;waterPan+=side*film
+    }
+    if (w.surface === 'asphalt') {
+      paved += contact
+      gripPan += w.slip * side
+      slip += w.slip
+      drySlip = Math.max(drySlip,w.slip)
+    } else {
+      const grit = w.surface === 'gravel' ? 1 : w.surface === 'rock' ? .77 : w.surface === 'sand' ? .23 : .084
+      gravel += contact * grit
+      loose += contact * (1 - grit)
+      stonePan += contact * side * grit
+    }
+  }
+  return {
+    paved: sat(paved), gravel: sat(gravel), loose: sat(loose),
+    stonePan: .78 * stonePan / Math.max(.18, gravel),
+    gripPan: .59 * gripPan / Math.max(.15, slip),
+    drySlip, bump, water:sat(water), waterPan:.57*waterPan/Math.max(.16,water),
+  }
+}
+
+/** Sound reaching the glass while following another car after a shower.
+ * A plume widens behind the rear axle, following velocity as the car slides. */
+export function sprayOnGlass(player:Car,others:readonly Car[]){
+  let spray=0
+  for(const other of others){
+    if(other===player||other.speed<5||!other.grounded)continue
+    const x=other.x-player.x,z=other.z-player.z
+    if(x*x+z*z>32*32)continue
+    const along=(x*other.vx+z*other.vz)/other.speed
+    if(along<1)continue
+    const lateral=Math.abs(x*other.vz-z*other.vx)/other.speed
+    const width=1.84+.105*along
+    if(lateral>=width)continue
+    let water=0
+    for(const w of other.wheels)if(w.grounded&&w.wet)water+=w.surface==='asphalt'?.25:w.surface==='gravel'?.066:0
+    const damp=water*sat((other.speed-5)*.043)
+    const mist=damp*ease(1-lateral/width)*(1-ease((along-4)/26))
+    spray=Math.max(spray,mist)
+  }
+  return spray
+}
+
+/** Rainfall strikes the roof from above. Forward motion intercepts more drops
+ * on the windscreen, but never changes their pitch. A rival's wake can wet
+ * the glass after the rain has stopped. All speeds are metres per second. */
+export function rainLevels(rain:number, forward:number, cabin:number, bonnet:boolean, plume:number) {
+  const approach = ease(sat(Math.max(0,forward)/38))
+  const fall = rain**.72
+  const near = bonnet ? .6 : 0
+  return {
+    wash:fall*(.149-.121*cabin-.037*near),
+    roof:fall*(.018+.099*cabin+.089*near),
+    glass:fall*(.019+.077*cabin+.056*near+approach*(.042+.076*cabin+.057*near))+
+      plume*(.072+.102*cabin+.077*near)
+  }
+}
+
+class Road {
+  private readonly stoneSide: StereoPannerNode
+  private readonly spraySide: StereoPannerNode
+  private readonly slipSide: StereoPannerNode
+  private readonly layers
+  private readonly shell: BiquadFilterNode
+  private readonly blade: StereoPannerNode
+  private readonly wheels: GainNode
+  private readonly air: GainNode
+  private readonly rand = random(76076)
+  private lastLanding = 0
+  private lastLoad = 1
+  private nextLanding = 0
+  private nextChip = 0
+  private nextBird = 0
+  private nextBump = 0
+  private previous = 0
+  private roadDistance = 0
+  private nextJoint = 18
+  private blend = 0
+
+  constructor(stage: Stage, private banks: Banks, at: number) {
+    this.wheels = gain(stage.motor, 1)
+    this.air = gain(stage.world, 1)
+    this.shell = filter(this.air, 12500)
+    this.blade = pan(filter(this.air,1040,'bandpass',.58))
+    this.stoneSide = pan(this.wheels)
+    this.spraySide = pan(this.wheels)
+    this.slipSide = pan(this.wheels)
+    this.previous = at
+    this.nextBird = at + 2.2 + this.rand()*5
+    this.layers = {
+      paving: new Layer(banks,'paving',this.wheels,at),
+      gravel: new Layer(banks,'gravel',this.stoneSide,at),
+      loose: new Layer(banks,'loose',this.wheels,at),
+      water: new Layer(banks,'spray',this.spraySide,at),
+      rubber: new Layer(banks,'rubber',this.slipSide,at),
+      squeal: new Layer(banks,'squeal',this.slipSide,at),
+      wind: new Layer(banks,'wind',this.air,at),
+      cabin: new Layer(banks,'cabin',this.air,at),
+      rain: new Layer(banks,'downfall',this.shell,at,banks[2]?1:.81,.17),
+      roof: new Layer(banks,'roof',this.air,at,1,.43),
+      sweep: new Layer(banks,'spray',this.blade,at,.76,.53),
+      glass: new Layer(banks,'glass',this.air,at,1,.82),
+      tide: new Layer(banks,'tide',this.air,at,1,this.rand()),
+      field: new Layer(banks,'meadow',this.air,at,1,this.rand()),
+    }
+  }
+
+  update(at: number, car: Car, view: string, wet: number, coast: number, town: number, plume: number, rain=0, wind=0, night=0, wiperPhase=0) {
+    const cabin = view==='cockpit'
+    const dt = clamp(at-this.previous, .001, .14)
+    this.previous = at
+    const contact = surfaceMix(car)
+    const n = sat(car.speed/54), travel = sat(car.speed/28)**.72
+    const touchdown = car.landing
+    const skid = car.grounded ? sat(car.skid) : 0
+    const x = this.layers
+    move(this.stoneSide.pan, contact.stonePan, at, .039)
+    move(this.slipSide.pan, contact.gripPan, at, .035)
+    const roll = .41 + car.speed / 42
+    const dry = contact.paved > .91 ? skid : Math.min(skid,contact.drySlip + .042)
+    const wear = (car.brake * .32 + .75 * dry) * ease(car.speed/8)
+    const grip = Math.min(1, .77 * dry + wear * .5)
+    x.paving.set(at, contact.paved * .172 * n**.76 * (1+.29*town) * (1-.42*wet), roll)
+    x.gravel.set(at, Math.sqrt(contact.gravel) * (.278*travel + .203*skid + .066*n),
+                   .43 + car.speed / 34 + skid*.29, .018)
+    x.loose.set(at, Math.sqrt(contact.loose) * (.281*travel + .165*skid + .085*n),
+                  .65 + car.speed / 48, .021)
+    move(this.spraySide.pan,contact.waterPan,at,.049)
+    x.water.set(at, contact.water * wet * (.144*travel + .127*n + .052*skid), .82 + .41*n)
+    const pitch = .81 + .19*grip + .1*car.brake + .092*n + .016*Math.sin(19*at)
+    x.rubber.set(at, Math.sqrt(contact.paved) * grip**.72 * (.254 - .084*wet), pitch, .017)
+    x.squeal.set(at, Math.sqrt(contact.paved) * ease((grip-.11)/.66) * (.353 - .115*wet), pitch*1.03, .019)
+
+    if (touchdown > Math.max(1.43, this.lastLanding * 1.1) && at > this.nextLanding) {
+      this.nextLanding = at + .277
+      this.nextBump = at + .19
+      const hard = sat((touchdown - 1.4) / 8.2)
+      const amp = .166 + hard * .64
+      const side = clamp(car.rollRate*.19, -.46, .46)
+      shot(this.wheels, this.banks, hard>.52 ? 'land0' : 'land1', at, amp, 1.08 - .19*hard, side)
+      shot(this.wheels, this.banks, 'bump1', at+car.spec.wheelbase/Math.max(14,car.speed),
+        amp*.51, .87+this.rand()*.23, -side)
+    }
+    this.lastLanding = touchdown
+
+    // Stones and double axle strikes follow terrain and wheelbase, never the render fps.
+    if (at >= this.nextChip && contact.gravel > .031 && car.speed + skid*10 > 2.2) {
+      const strength = Math.sqrt(contact.gravel) * (travel + skid*.72)
+      const side = clamp(contact.stonePan + (this.rand()-.5)*1.12,-.97,.97)
+      const key = chips[Math.floor(chips.length * this.rand())]
+      shot(this.wheels, this.banks, key, at, strength*(.045 + .131 * this.rand()), .85 + .8*this.rand(), side)
+      this.nextChip = at + (.046 + .146*this.rand()) / Math.max(.116,strength)
+    }
+    this.roadDistance += car.speed * dt
+    const soil = contact.loose+contact.gravel, seam = this.roadDistance > this.nextJoint
+    const compression = contact.bump > 2.85 && contact.bump > this.lastLoad * 1.24
+    if (car.grounded && car.speed > 5 && at >= this.nextBump && (seam || compression)) {
+      const key = bumps[Math.floor(bumps.length*this.rand())]
+      const level = Math.max(compression ? .064 + .17*sat((contact.bump-3)/7) : 0,
+        (.038 + .041*town + .095*soil) * (.47 + this.rand()*.5) * travel)
+      const side = this.rand()-.5
+      shot(this.wheels, this.banks, key, at, level, .88 + this.rand()*.34, side)
+      if (seam) shot(this.wheels, this.banks, key, at+car.spec.wheelbase/car.speed, level*.63, 1.17, side*.77)
+      this.nextBump = at+.114
+      this.nextJoint = this.roadDistance+(22 + this.rand()*71)/(1+town*1.76+soil*7.9)
+    }
+    this.lastLoad = contact.bump
+
+    // A helmet shields the moving air. Cabin pressure and transmission take over.
+    this.blend += ((cabin ? 1 : 0) - this.blend) * (1 - Math.exp(-dt*13))
+    const outside = 1 - this.blend*.68
+    const gust = .81 + .19*Math.sin(at*.836 + .62*Math.sin(at*.631))
+    const breeze = (.197*n**1.53 + .074*n + .099*wind**1.65*gust) * outside
+    x.wind.set(at, breeze, .82 + n*.39 + wind*.09, .134)
+    x.cabin.set(at, (.039 + .113*n + .05*car.throttle) * this.blend, .92 + n*.23, .102)
+    const levels = rainLevels(rain,car.forwardSpeed,this.blend,view==='bonnet'||view==='hood',plume)
+    // The closed cabin filters the outdoor wash, leaving taps on the body
+    // and fine hits on the glass in the foreground. All three bed lengths differ.
+    move(this.shell.frequency, Math.min(this.shell.context.sampleRate*.44,12500-10300*this.blend), at,.08)
+    x.rain.set(at, (this.banks[2] ? levels.wash : .10*rain+.063*plume)*(.91+.09*gust), undefined,.106)
+    if(this.banks[2]){
+      x.roof.set(at, levels.roof, 1,.078)
+      x.glass.set(at, levels.glass, 1,plume>.02?.042:.081)
+    }
+    // The blades run intermittently in a shower. Their actual stroke drives
+    // both the speed of the water being swept aside and its stereo position.
+    const sweep = Math.abs(Math.sin(Math.PI*wiperPhase))
+    const pressure = this.blend*(wiperPhase>1?.067:.092)
+    x.sweep.set(at, pressure*sweep**1.4,undefined,.024)
+    if(sweep>0&&this.blend>.01)move(this.blade.pan,.24*Math.cos(Math.PI*wiperPhase),at,.027)
+    x.tide.set(at, (.076-.049*n+.039*wind) * coast * outside, .92+.17*wind, .41)
+    x.field.set(at, (.045-.021*n) * (1-.74*coast) * outside * (1-.65*night), 1, .43)
+    if (at >= this.nextBird && car.speed < 17 && wet < .41 && night < .53 && rain < .21) {
+      const gull = coast > .36 && this.rand() < .84
+      shot(this.air, this.banks, gull ? 'gull' : 'birds', at, .039*outside,
+           .858 + this.rand()*.244, (this.rand()-.5)*1.52)
+      this.nextBird = at + 15 + this.rand()*31
+    }
+  }
+
+  stop(at: number) {
+    move(this.wheels.gain, 0, at, .015)
+    move(this.air.gain, 0, at, .015)
+    for (const layer of Object.values(this.layers)) layer.stop(at+.145)
+  }
+}
+
+const fieldSize = 5
+type Candidate = { car: Car, rank: number }
+const amount = (arg?: number | boolean) => sat(Number(arg ?? 0))
+
+/** One shared clock drives both normal playback and offline browser QA. */
+export class DrivingMix {
+  private driver?: Motor
+  private road?: Road
+  private field = new Map<Car, Motor>()
+  private candidates: Candidate[] = []
+  private selectionTime = 0
+  private count = 0
+  private serial = 0
+  private readonly cracks = new WeakSet<Strike>()
+  private readonly drops = new WeakSet<Strike>()
+  private lastClatter = -1
+
+  /** Listen at the collision point, then at the branch or boulder when it
+   * lands. A car that has already gone by hears the tail over its shoulder. */
+  private loose(at:number,player:Car,h:number,cabin:boolean,m:Strike,land:boolean){
+    const first=land?this.drops:this.cracks
+    if(first.has(m)||land&&!m.landed)return
+    first.add(m)
+    if(m.age-(land?m.landed:0)>.18||at-this.lastClatter<.052)return
+    const radius=land&&m.tree?.86*m.radius:0
+    const x=(land?m.x+m.dx*radius:m.hitX)-player.x,z=(land?m.z+m.dz*radius:m.hitZ)-player.z
+    const d=Math.hypot(x,z)
+    if(d>57)return
+    const side=clamp((x*Math.cos(h)+z*Math.sin(h))/Math.max(1.45,d)*.82,-.82,.82)
+    const power=(.57+.43*sat(m.speed/24))*sat(m.size*(m.tree?2.45:1.55))
+    const dry=power*(cabin?.78:1)/(1+(d/(land?14:10))**1.48)
+    if(dry<.034)return
+    const bank=this.banks,bus=this.stage.motor,rate=(.91+.18*(m.number*.618034%1))*(m.size>.65?.89:1.02)
+    const on=at+Math.min(.113,d/343)
+    if(land){
+      if(bank[2])shot(bus,bank,m.tree?'branches':'tumble',on,dry*(m.tree?.59:.32),rate,side)
+      else shot(bus,bank,'land1',on,dry*.32,rate,side)
+      return
+    }
+    this.lastClatter=at
+    const clip=m.tree?(m.number%2?'snap':'split'):'clout'
+    shot(bus,bank,bank[2]?clip:m.tree?'bump0':'chip2',on,dry*.68,rate,side)
+    shot(bus,bank,m.tree?'land1':'bump3',on+.008,dry*.49,.84*rate,side*.69)
+  }
+
+  constructor(readonly stage: Stage, readonly banks: Banks, readonly roadside = new Roadside()) {}
+
+  private select(at: number, player: Car, others: readonly Car[]) {
+    let count = 0
+    for (const car of others) {
+      if (car === player) continue
+      const x = car.x - player.x, z = car.z - player.z
+      const d2 = x*x + z*z + (car.y - player.y)**2
+      if (d2 > 140**2) continue
+      // Give existing sources a small margin so cars running side by side
+      // at the cutoff never chatter in and out of the mix.
+      const rank = d2 * (this.field.has(car) ? .77 : 1)
+      const slot = this.candidates[count++] ??= {car, rank}
+      slot.car = car
+      slot.rank = rank
+    }
+    this.candidates.length = count
+    this.candidates.sort((a,b) => a.rank-b.rank)
+    this.candidates.length = Math.min(count, fieldSize)
+    for (const [car,motor] of this.field) {
+      if (!this.candidates.some(slot => slot.car === car)) {
+        motor.stop(at)
+        this.field.delete(car)
+      }
+    }
+    for (const slot of this.candidates) {
+      if (!this.field.has(slot.car)) {
+        this.field.set(slot.car, new Motor(slot.car,this.stage.motor,this.banks,at,++this.serial))
+      }
+    }
+    this.selectionTime = at + .126
+    this.count = others.length
+  }
+
+  frame(at: number, player: Car, others: readonly Car[], options: Listening = {}) {
+    const view = options.view?.toLowerCase() ?? 'chase', town = amount(options.town)
+    const cabin = view === 'cockpit', heading = options.heading ?? player.heading
+    if (!this.driver || this.driver.car !== player) {
+      this.clear(at)
+      this.driver = new Motor(player,this.stage.motor,this.banks,at,0,true)
+      this.road = new Road(this.stage,this.banks,at)
+    }
+    if (at >= this.selectionTime || this.count !== others.length) this.select(at, player, others)
+    this.stage.view(at, view, town)
+    if(options.strikes)for(const m of options.strikes){
+      this.loose(at,player,heading,cabin,m,false)
+      this.loose(at,player,heading,cabin,m,true)
+    }
+    this.driver.update(at, player, heading, cabin)
+    this.roadside.update(this.stage.motor, this.banks, at, player, heading, cabin)
+    for (const motor of this.field.values()) motor.update(at, player, heading, cabin)
+    const damp=amount(options.wet)
+    this.road!.update(at, player, view, damp, amount(options.coast), town, damp?damp*sprayOnGlass(player,others):0,
+      amount(options.rain), amount(options.wind), amount(options.night), options.wiperPhase??0)
+  }
+
+  clear(at: number) {
+    this.driver?.stop(at)
+    this.road?.stop(at)
+    this.driver = undefined
+    this.road = undefined
+    for (const motor of this.field.values()) motor.stop(at)
+    this.field.clear()
+    this.candidates.length = 0
+    this.selectionTime = this.count = 0
+  }
+}

@@ -1,0 +1,91 @@
+button.forecast-link{display:flex;width:100%;padding:.69rem .82rem;gap:.83rem;border:1px solid #fff4d334;
+ background:#102f40;color:var(--paper);align-items:center;text-align:left;min-height:3.74rem;border-radius:.19rem}
+button.forecast-link:hover,button.forecast-link:focus-visible{background:#1d4659}
+.forecast-link svg:first-child{width:1.55rem;height:1.55rem;color:var(--gold);flex:none}
+.forecast-link svg:last-child{width:.9rem}
+.forecast-link>span{display:flex;flex-direction:column;gap:.15rem;flex:1}
+.forecast-link small{letter-spacing:.02em;color:#a9d8da;text-transform:none;font-weight:600;font-size:.73rem}
+.forecast-link b{font-size:.87rem;font-weight:700}
+.forecast-pane{display:flex;flex-direction:column;position:absolute;right:var(--safe-r);top:50%;transform:translateY(-50%);
+ width:min(30rem,96vw);pointer-events:auto;background:linear-gradient(152deg,#113143f7,#081d29fa);
+ padding:1.8rem 2rem 2.05rem;border-top:3px solid var(--gold);box-shadow:0 .9rem 4rem #0005;
+ max-height:94dvh;overflow-y:auto;scrollbar-color:#456374 transparent;scrollbar-width:thin;touch-action:pan-y;
+ font-variant-numeric:tabular-nums}
+.forecast-pane>*{flex:none}
+.forecast-pane .kicker{max-width:62%;font-size:.7rem;line-height:1.25;color:#cadcde;text-align:right}
+.forecast-pane h2{margin:1rem 0 1.26rem;font-size:2.55rem}
+#clock-face{display:flex;align-items:center;justify-content:space-between}
+#clock-face span{font-size:2.49rem;letter-spacing:-.04em;font-weight:800;display:flex;gap:.7rem;align-items:center;line-height:1.2}
+#clock-face svg{width:1.92rem;height:1.92rem;color:var(--gold)}
+#clock-face b{font-weight:600;color:#f8cc77;font-size:.97rem}
+.forecast-control{display:flex;align-items:center;gap:.75rem;margin:.75rem 0 .36rem}
+.forecast-control .tool{width:2.1rem;height:2.16rem;min-width:2.1rem;padding:0;background:#ffffff0b}
+#sky-hour{margin:0;height:.64rem;border-radius:4rem;appearance:none;flex:1;cursor:pointer;min-width:0;
+ background:linear-gradient(90deg,#405487,#778dbd 16%,#fa9870 23%,#ffe4a0 33%,#99d6ed 51%,#ffeab1 67%,#ff9354 79%,#5f74ad 89%,#405487)}
+#sky-hour::-webkit-slider-thumb{appearance:none;width:1.22rem;height:1.22rem;border-radius:100%;background:#fff5e0;border:.16rem solid #0a2335;box-shadow:0 0 0 .1rem #fff5e0}
+#sky-hour::-moz-range-thumb{width:.92rem;height:.92rem;border-radius:100%;background:#fff5e0;border:.16rem solid #0a2335;box-shadow:0 0 0 .1rem #fff5e0}
+.sky-label{font-size:.71rem;font-weight:800;color:#acbec8;letter-spacing:.115em;text-transform:uppercase;margin:1.03rem 0 .53rem}
+.weather-list,.weather-speed{display:grid;grid-template-columns:repeat(3,1fr);gap:.43rem}
+.weather-speed{grid-template-columns:repeat(4,1fr)}
+.weather-list button,.weather-speed button{font-size:.78rem;border:1px solid #d5f4ed26;background:#f8ffff09;color:#e3edf2;
+ min-height:2.4rem;letter-spacing:.01em;font-weight:700;border-radius:.17rem}
+.weather-list button{display:flex;flex-direction:column;gap:.43rem;padding:.71rem .09rem .62rem}
+.weather-list button svg{width:1.66rem;height:1.66rem;stroke-width:1.69}
+.weather-list button:first-child{grid-column:1/-1;flex-direction:row;justify-content:flex-start;padding:.43rem .95rem;gap:.67rem}
+.weather-list button:first-child small{margin-left:auto;text-transform:none;font-weight:500;letter-spacing:0;font-size:.72rem}
+.weather-list button:hover,.weather-speed button:hover{background:#23536a}
+.weather-list button[aria-pressed=true],.weather-speed button[aria-pressed=true]{color:var(--ink);background:var(--paper)}
+.weather-list button[aria-pressed=true]{background:var(--gold);border-color:var(--gold)}
+.forecast-note{display:flex;align-items:center;background:#081926aa;padding:.87rem .73rem;font-size:.74rem;gap:.55rem;margin-top:.96rem}
+.forecast-note strong{white-space:nowrap;font-size:.76rem}
+.forecast-note span{margin-left:auto;color:#c5d5dc;text-align:right}
+.forecast-note svg{color:#7edbd8}
+.forecast-shortcuts{display:flex;align-items:center;justify-content:space-between;margin:.61rem 0}
+.forecast-shortcuts button{font-size:.74rem}
+.forecast-current{display:flex;gap:.8rem;font-weight:800;font-size:1.4rem}
+.forecast-pane p{margin:1rem 0}
+#sky-readout{font-size:.74rem;gap:.45rem;letter-spacing:.025em;white-space:nowrap;font-weight:700}
+#sky-readout svg{width:1.15rem;height:1.15rem;color:#ffe0a2}
+.event-sky{font-size:.77rem;display:flex;align-items:center;gap:.47rem;padding:.64rem 0;color:#a6d9db;font-weight:700}
+.event-sky svg{width:1.14rem;height:1.14rem}
+@media(max-height:870px){
+ .forecast-pane{padding:1rem 1.6rem 1.4rem}
+ .forecast-pane h2{font-size:2.28rem;margin:.7rem 0}
+ .weather-list button{padding:.49rem 0;gap:.32rem}
+ .sky-label{margin:.65rem 0 .4rem}
+ .forecast-shortcuts{margin:.35rem 0}
+ .forecast-note{margin-top:.7rem;padding:.69rem}
+}
+@media(max-width:1240px) and (min-aspect-ratio:11/10){
+ .hud-buttons #sky-readout kbd{display:none}
+}
+@media(max-width:980px) and (min-aspect-ratio:11/10){
+ .hud-buttons #sky-readout{display:none}
+}
+@media(max-height:671px) and (min-aspect-ratio:11/10){
+ .forecast-pane{padding:.84rem 1.44rem;max-height:97dvh}
+ .forecast-pane h2{font-size:2.05rem;margin:.4rem 0}
+ #clock-face span{font-size:1.91rem}
+ .weather-list button{flex-direction:row;font-size:.72rem;gap:.38rem}
+ .weather-list button svg{width:1.39rem;height:1.39rem}
+ .forecast-shortcuts{margin:.18rem 0}
+ .forecast-control{margin:.35rem 0}
+ .forecast-note{margin-top:.56rem;padding:.55rem}
+ .forecast-pane .primary{height:3rem}
+}
+@media(max-aspect-ratio:109/100){
+ #sky-readout kbd,.hud-buttons #sky-readout{display:none}
+ .forecast-pane{inset:auto auto 1.2rem 50%;transform:translateX(-50%);padding:1rem 1.43rem;max-height:67dvh}
+ .forecast-pane h2{font-size:2.05rem;margin:.53rem 0}
+ .forecast-pane .kicker{font-size:.64rem}
+ #clock-face span{font-size:1.88rem}
+ .forecast-control{margin:.5rem 0 .36rem}
+ .weather-list button{flex-direction:row;padding:.51rem .03rem;font-size:.74rem;gap:.38rem}
+ .weather-list button svg{width:1.36rem;height:1.36rem}
+ .forecast-pane .sky-label{margin:.54rem 0 .36rem}
+ .forecast-note{margin-top:.56rem;padding:.64rem}
+ .forecast-shortcuts button{font-size:.72rem}
+ .forecast-shortcuts{margin:.3rem 0}
+ .forecast-pane .primary{height:3rem}
+}
+@media(orientation:portrait),(max-height:700px){.event-sky{display:none}}

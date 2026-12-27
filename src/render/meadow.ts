@@ -1,0 +1,238 @@
+import {grassView} from './grassView'
+import {worldLocked} from './still'
+import {gust,windPhase} from './wind'
+import * as T from 'three/webgpu'
+import {positionLocal,positionGeometry,uniform,vec3,sin,normalView,faceDirection,smoothstep,cameraPosition} from 'three/tsl'
+import type {Island} from '../world/terrain'
+import type {Obstacles} from '../world/obstacles'
+import {TAU,random,clamp} from '../math'
+import {Wake} from './wake'
+import {cropFringe,makeSward} from './sward'
+import {map} from './maps'
+
+function clump(tile:number){
+  const pos:number[]=[],norm:number[]=[],uv:number[]=[],indices:number[]=[]
+  const n=3
+  for(let k=0;k<n;k++){
+    const a=k*Math.PI/n,c=Math.cos(a),s=Math.sin(a)
+    for(let i=0;i<4;i++){
+      const side=i===0||i===3?-1:1,top=i>1?1:0
+      pos.push(side*c*(.46+top*.061)+top*s*(k-1)*.16,top*(.82+.14*Math.cos(k*11+tile)),side*s*(.46+top*.061)-top*c*(k-1)*.16)
+      norm.push(0,1,0)
+      uv.push(((tile%4)+(side<0?.003:.997))*.25,1-((tile>>2)+(top?.006:.994))*.5)
+    }
+    const j=k*4
+    indices.push(j,j+1,j+2,j,j+2,j+3)
+  }
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.Float32BufferAttribute(pos,3))
+  geo.setAttribute('normal',new T.Float32BufferAttribute(norm,3))
+  geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+  geo.setIndex(indices)
+  return geo
+}
+/** Thin blades instead of intersecting planes on exposed banks. Root, belly
+ * and tip shades are baked into the vertices. A single shared shape is spun
+ * and scaled independently for each tuft. */
+function bankTuft(){
+  const pos:number[]=[],norm:number[]=[],rgb:number[]=[],indices:number[]=[]
+  const rnd=random(19546)
+  const palette=[0x67732d,0x899044,0x95903a,0xb4a04a,0xd7b664,0x7d7e35].map(c=>new T.Color(c))
+  for(let i=0;i<24;i++){
+    const a=TAU*rnd(),r=.125*Math.sqrt(rnd())
+    const x=r*Math.cos(a),z=r*Math.sin(a)
+    const b=a+(rnd()-.5)*2.6,t=TAU*rnd(),w=.0038+.0069*rnd()
+    const lean=.021+.097*rnd(),dx=lean*Math.cos(b),dz=lean*Math.sin(b)
+    const sx=w*Math.cos(t),sz=w*Math.sin(t)
+    const height=(.58+rnd()*.66)*(1-2.25*r)
+    const color=palette[Math.floor(rnd()*palette.length)]
+    const shade=.73+rnd()*.49
+    const base=pos.length/3,curled=i%4===0
+    function point(u:number,v:number,light:number){
+      pos.push(x+dx*u*u+sx*v,u*height,z+dz*u*u+sz*v)
+      norm.push(2*x,.96,2*z)
+      rgb.push(color.r*light*shade,color.g*light*shade,color.b*light*shade)
+    }
+    point(0,-1,.19);point(0,1,.19)
+    if(curled){
+      point(.57,-.62,.76);point(.57,.62,.76);point(1,0,1.52)
+      indices.push(base,base+1,base+3,base,base+3,base+2,base+2,base+3,base+4)
+    }else{
+      point(1,0,1.36)
+      indices.push(base,base+1,base+2)
+    }
+  }
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.Float32BufferAttribute(pos,3))
+  geo.setAttribute('normal',new T.Float32BufferAttribute(norm,3))
+  geo.setAttribute('color',new T.Float32BufferAttribute(rgb,3))
+  geo.setIndex(indices)
+  return geo
+}
+
+export const bankLimit=2880
+interface GrassTile {used:number,groups:Float32Array[],bank:Float32Array}
+
+/** Generate the existing card sequence independently of bank planting.
+ * A new tuft on an outcrop must not rearrange grain further down the tile. */
+export function meadowTile(island:Island,obstacles:Obstacles,i:number,j:number):GrassTile{
+  const rnd=random(76+i*983791+j*8753753)
+  const seed=random(909+i*439277+j*926701)
+  const lists=Array.from({length:7},()=>[] as number[]),bank:number[]=[]
+  for(let m=0;m<20;m++)for(let n=0;n<20;n++){
+    const x=(i+(n+rnd())/20)*16,z=(j+(m+rnd())/20)*16
+    const k=island.cell(x,z),type=island.cover[k]
+    if(type===0||type===4||type===6||type===8)continue
+    const bare=type===5&&rnd()<.7
+    const d=island.shoulder(x,z)
+    const verge=island.dirt[k]<island.road[k]?.34:.62
+    if(d<verge)continue
+    const crop=(type===2||type===9)&&d>5.1
+    const forest=type===3
+    if(!bare&&!crop&&rnd()>(d<5?.99:forest?.89:.82))continue
+    const y=island.height(x,z)
+    if(y<.58||obstacles.at(x,z,.2,true))continue
+    const sx=(island.height(x+.8,z)-island.height(x-.8,z))*.625
+    const sz=(island.height(x,z+.8)-island.height(x,z-.8))*.625
+    const grade=sx*sx+sz*sz
+    const cut=.16+.126*seed()
+    const edge=crop||type===1&&y<7.2?cropFringe(island.cover,k,x,z):1
+    // A flat shelf can still meet the sea abruptly. Narrow leaves rooted
+    // in the granite read as tufts from the driver's seat and from above.
+    const shelf=type===5&&y<7.2
+    const inclined=shelf||grade>cut*cut||edge<(crop?.36:.7)
+    if(!bare&&grade<=.67){
+      const t=rnd(),hue=crop?4+(rnd()>.5?1:0):forest?(t<.39?6:t<.66?0:t<.81?3:2):t<.45?0:t<.72?1:t<.87?2:3
+      const w=crop?2.18*(.91+rnd()*.27)*(.36+.64*edge):(.91+rnd()*1.31)*clamp(d*.76,.38,1)
+      const fade=clamp(.17+(d-verge)*.6,.19,1)
+      const h=crop?(.94+rnd()*.29)*edge:(.29+rnd()*.41+.14*Math.sin(x*.72-z*.56))*(forest?.72:1)*fade
+      const a=TAU*rnd()
+      if(!inclined){
+        const c=w*Math.cos(a),s=w*Math.sin(a)
+        lists[hue].push(c,sx*c-sz*s,-s,0, 0,h,0,0, s,sz*c+sx*s,c,0, x,y-.098,z,1)
+      }
+    }
+    if(!inclined)continue
+    // Broken patches of soil and hardy grass follow grade rather than
+    // 2 m cover-cell boundaries. Leave the steepest exposed stone clear.
+    const patch=.62*Math.sin(.82*x+.45*z)*Math.cos(.87*z-.31*x)+.38*Math.sin(.63*z+.32*x)
+    const density=shelf?clamp(.348+.81*patch-.32*grade,.048,.826):clamp(.65+.76*patch-.43*grade,0,1)
+    if(seed()>density)continue
+    // Offset a few shorter shoots around mature plants. Breaking up the
+    // uniform spacing exposes strips of bare, eroded ground between clumps.
+    const count=1+Math.floor(seed()*(1.6+density*3))
+    const size=(.68+.56*seed())*(shelf?.965+.428*patch:1)
+    const spread=.15+.19*seed()
+    for(let b=0;b<count;b++){
+      const a=seed()*TAU,r=b?spread*Math.sqrt(seed()):0
+      const tx=x+Math.sin(a)*r,tz=z+Math.cos(a)*r
+      if(b&&(island.cover[island.cell(tx,tz)]!==type||island.shoulder(tx,tz)<verge||obstacles.at(tx,tz,.13,true)))continue
+      const ty=b?island.height(tx,tz):y
+      if(ty<.58)continue
+      const w=(.56+seed()*.70)*size,spin=TAU*seed(),c=w*Math.cos(spin),s=w*Math.sin(spin)
+      const h=(.15+.155*seed()+.052*patch)*size*(b?.59+.35*seed():1)+.09*(1-edge)
+      const dx=(island.height(tx+.16,tz)-island.height(tx-.16,tz))/.32
+      const dz=(island.height(tx,tz+.16)-island.height(tx,tz-.16))/.32
+      bank.push(c,dx*c-dz*s,-s,0, 0,h,0,0, s,dz*c+dx*s,c,0, tx,ty-.028,tz,1)
+    }
+  }
+  return {used:0,groups:lists.map(a=>new Float32Array(a)),bank:new Float32Array(bank)}
+}
+export async function makeMeadow(island:Island,obstacles:Obstacles){
+  const wake=new Wake()
+  const near=makeSward(island,obstacles,wake)
+  const atlas=await map('meadow',4)
+  atlas.colorSpace=T.SRGBColorSpace
+  const group=new T.Group()
+  group.name='Wildflowers and grain'
+  group.add(near.group)
+  const mat=new T.MeshLambertNodeMaterial({map:atlas,alphaTest:.297,side:T.DoubleSide,emissive:0x050902,color:0xdfdfbc})
+  const limit=uniform(87)
+  const tip=positionGeometry.y
+  const wind=sin(positionLocal.x.mul(.51).add(positionLocal.z.mul(.37)).add(windPhase.mul(2.2))).mul(gust)
+  const out=smoothstep(limit.mul(.62),limit,positionLocal.sub(cameraPosition).length())
+  mat.positionNode=worldLocked(positionLocal.add(vec3(wind.mul(.093),out.mul(-1.32),wind.mul(.029)).mul(tip)).add(wake.displacement()))
+  // Geometry uses upward normals on both sides to approximate light through the leaves.
+  mat.normalNode=normalView.mul(faceDirection)
+  mat.opacityNode=wake.cards()
+  const batches=Array.from({length:7},(_,j)=>{
+    const mesh=new T.InstancedMesh(clump(j),mat,j<2||j===4||j===5||j===6?23600:8400)
+    wake.attach(mesh)
+    mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
+    mesh.frustumCulled=false
+    mesh.castShadow=false
+    mesh.receiveShadow=true
+    mesh.count=0
+    group.add(mesh)
+    return mesh
+  })
+  const reach=uniform(34)
+  const blades=new T.MeshLambertNodeMaterial({vertexColors:true,side:T.DoubleSide,emissive:0x040501})
+  const far=smoothstep(reach.mul(.61),reach,positionLocal.sub(cameraPosition).length())
+  blades.normalNode=normalView.mul(faceDirection)
+  blades.positionNode=worldLocked(positionLocal.add(vec3(wind.mul(.04),far.mul(-.65),wind.mul(.022)).mul(tip)).add(wake.displacement()))
+  const bank=new T.InstancedMesh(bankTuft(),blades,bankLimit)
+  bank.name='Hillside bentgrass'
+  bank.count=0;bank.frustumCulled=false;bank.receiveShadow=true
+  bank.instanceMatrix.setUsage(T.StreamDrawUsage)
+  wake.attach(bank)
+  group.add(bank)
+  const cache=new Map<number,GrassTile>()
+  let frame=0,lastX=-1e5,lastZ=-1e5,lastScale=-1
+  const old=new T.Vector3(),forward=new T.Vector3()
+  function update(camera:T.Camera,t:number,scale:number){
+    near.update(camera,t,scale)
+    const {x,z}=camera.position
+    camera.getWorldDirection(forward)
+    if((x-lastX)**2+(z-lastZ)**2<32&&lastScale===scale&&old.dot(forward)>.989)return
+    old.copy(forward);lastX=x;lastZ=z;lastScale=scale
+    const end=limit.value=91*scale
+    const visible=grassView(camera,forward,end,11.4,5.7)
+    const foot=reach.value=Math.min(36,33*scale)
+    const close=grassView(camera,forward,foot,.3,5.7)
+    bank.count=0
+    frame++
+    for(const mesh of batches)mesh.count=0
+    const i0=Math.max(0,(x-end-13)>>4),i1=Math.min(511,(x+end+13)>>4)
+    const j0=Math.max(0,(z-end-13)>>4),j1=Math.min(575,(z+end+13)>>4)
+    const cells:{i:number,j:number,r:number}[]=[]
+    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
+      const dx=i*16+8-x,dz=j*16+8-z
+      if(!visible(dx,dz))continue
+      cells.push({i,j,r:dx*dx+dz*dz})
+    }
+    cells.sort((a,b)=>a.r-b.r)
+    for(const {i,j} of cells){
+      const key=i+1024*j
+      let g=cache.get(key)
+      if(!g){g=meadowTile(island,obstacles,i,j);cache.set(key,g)}
+      g.used=frame
+      if(g.bank.length&&bank.count<bankLimit&&Math.hypot(i*16+8-x,j*16+8-z)<foot+20){
+        const a=g.bank,dst=bank.instanceMatrix.array
+        for(let l=0;l<a.length&&bank.count<bankLimit;l+=16){
+          if(!close(a[l+12]-x,a[l+14]-z))continue
+          const row=bank.count++*16
+          for(let b=0;b<16;b++)dst[row+b]=a[l+b]
+        }
+      }
+      for(let k=0;k<batches.length;k++){
+        const array=g.groups[k]
+        const mesh=batches[k]
+        if(!array.length||mesh.count+array.length/16>=mesh.instanceMatrix.count)continue
+        mesh.instanceMatrix.array.set(array,mesh.count*16)
+        mesh.count+=array.length/16
+      }
+    }
+    for(const mesh of [...batches,bank]){
+      mesh.visible=mesh.count>0
+      if(!mesh.count)continue
+      mesh.instanceMatrix.clearUpdateRanges()
+      mesh.instanceMatrix.addUpdateRange(0,mesh.count*16)
+      mesh.instanceMatrix.needsUpdate=true
+      wake.commit(mesh)
+    }
+    for(const [k,v] of cache)if(v.used<frame-22)cache.delete(k)
+  }
+  return {group,update,near,batches,wake,bank}
+}
+

@@ -1,0 +1,51 @@
+/** Validate the production bundle at a subdirectory like a project Pages site.
+ * This intentionally runs without a browser or a GPU in CI. */
+import {strict as assert} from 'node:assert'
+import {readFileSync,readdirSync,lstatSync} from 'node:fs'
+import {resolve,relative} from 'node:path'
+import {gunzipSync} from 'node:zlib'
+
+const root=resolve('dist')
+const url=new URL('https://example.org/bornholm-rundt-76/')
+const assets=new Set()
+let total=0
+for(const path of readdirSync(root,{recursive:true})){
+  const disk=resolve(root,path)
+  const info=lstatSync(disk)
+  assert.ok(!info.isSymbolicLink()&&!relative(root,disk).startsWith('..'),path)
+  if(info.isDirectory())continue
+  const name=path.replaceAll('\\','/')
+  assert.ok(!name.split('/').some(s=>s.startsWith('.')),name)
+  assert.ok(!/\.(?:map|ts|blend|zip|log|env|pem|py)$/i.test(name),name)
+  assert.ok(info.size>0&&info.size<100*1024**2,name)
+  total+=info.size
+  assets.add(name)
+}
+const html=path=>readFileSync(resolve(root,path),'utf8')
+function verify(link,from){
+  const u=new URL(link,new URL(from,url))
+  if(u.origin!==url.origin){
+    assert.ok(from==='credits.html'&&u.protocol==='https:',link)
+    return
+  }
+  assert.ok(u.pathname.startsWith(url.pathname),'Escapes the project prefix '+link)
+  const name=decodeURIComponent(u.pathname.slice(url.pathname.length))||'index.html'
+  assert.ok(assets.has(name),from+' refers to missing '+name)
+}
+for(const name of ['index.html','credits.html']){
+  for(const [,link] of html(name).matchAll(/(?:src|href)="([^"]+)"/g))verify(link,name)
+}
+for(const name of assets){
+  if(name.endsWith('.css'))for(const [,link] of html(name).matchAll(/url\(["']?([^)"']+)/g)){
+    if(!link.startsWith('data:'))verify(link,name)
+  }
+}
+for(const data of ['terrain','stone','trees']){
+  const name='world/'+data+'.bin.gz'
+  assert.ok(gunzipSync(readFileSync(resolve(root,name))).length>100000,name)
+}
+for(const name of ['world/routes.json','sound/island.wav','sound/paddock.wav','sound/rain.ogg','world/baltic.hdr'])assert.ok(assets.has(name),name)
+assert.equal([...assets].filter(x=>/^cars\/.*\.glb$/.test(x)).length,10)
+assert.ok([...assets].some(x=>/^assets\/printstock-.*\.bin$/.test(x)))
+assert.ok(total<1e9,'Page bundle is too large')
+console.log(assets.size+' production files, '+(total/1e6).toFixed(1)+' MB. Relative links work under '+url.pathname)

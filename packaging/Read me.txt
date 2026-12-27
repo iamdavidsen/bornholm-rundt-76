@@ -1,0 +1,83 @@
+BORNHOLM RUNDT ’76    /    ISLAND EDITION
+
+Extract the entire ZIP into one folder. Leave “www” next to the Play files.
+The launcher uses Python 3 and your browser. The game runs on your computer.
+No sign-in, downloads or internet connection are needed during play.
+
+START
+
+Linux      Run python3 Play.py in this folder.
+macOS      Open Play.command, or run python3 Play.py in Terminal.
+Windows    Open Play.bat, or run py -3 Play.py in a terminal.
+
+Keep the terminal open while playing. Ctrl+C in the terminal stops the local
+server. If your browser does not open, visit http://127.0.0.1:4173/
+The launcher only serves the files in www on this computer. Opening index.html
+directly skips the server and will prevent assets from loading.
+
+If you already have Node.js and the project's development dependencies,
+run npm run preview from the source folder after npm run build instead.
+A static HTTP server can also serve the extracted www directory. Serve .gz
+files as ordinary binary data. The game decompresses its own terrain files.
+
+STARTING OUT
+
+Press Enter to leave the title screen. Press E at the Svaneke flags to enter
+First Light and Enter to start. Follow the gates. Brake for red arrows.
+Every finish pays kroner. A first finish adds 1,200 kr. Visit the marked
+landmarks for 450 kr each. Find event starts to unlock fast travel.
+
+G opens the garage. Use left and right for models, up and down for colours.
+Try any car free for two minutes with X. K changes test areas and Esc returns.
+A test drive leaves your balance, route, position and records untouched.
+Confirm a purchase twice. Owning a car unlocks every team colour for that car.
+
+Choose the Klint Sandpil 1600 for loose surfaces or the Brok 4800 V8 for
+rough climbs. Keep your speed through small trees and loose stones. Larger
+trunks demand a run-up. Cliffs, walls and buildings can stop you.
+
+In your own car, press K and choose Dirt jumps. Press W to take both jumps.
+Try the left split for height. R gives you another run. Clean landings of
+10, 20 and 40 metres earn 250, 500 and 850 kr once each, anywhere in free roam.
+The garage shows your best jump in each car.
+
+For a donut, press K and Enter for the skidpad. With the starter Sund Vind 6
+in Sport mode, hold W and A or D from rest. For a handbrake turn, start steering
+at 70–90 km/h. Tap Space for about a third of a second, then add power. Let
+the steering unwind as the tail starts to slide.
+
+KEYS
+
+W / S        Accelerate / brake, then hold to reverse
+A / D        Steer     (the arrow keys also work)
+Space        Handbrake
+Shift or B   Look behind
+R            Recover     C   Camera     T   Driving telemetry
+E or Enter   Enter race at flags. In manual use Enter for races and Q / E to shift.
+M            Map     L   Landmarks     K   Airfield     G   Garage
+J            Time and weather     I   Time preset     H   Lamps
+O            Settings     N   Mute     F   Full screen     F3   Graphics stats
+V            Photo mode. Drag to orbit, scroll to zoom, Enter to save a PNG.
+Esc          Back / pause / return a test car
+
+A standard controller and on-screen touch controls are supported. See How to
+play for bindings. Use the sky control before a race to change that event's
+forecast. Free roam retains its own weather and clock.
+
+SAVES AND PERFORMANCE
+
+Progress is saved in this browser profile at this exact web address.
+Use the same profile, hostname and port to continue. Clearing site data or
+closing a private window can remove that progress. The ZIP contains no save.
+
+F3 identifies the renderer that started, the current frame rate, quality and
+internal resolution. WebGPU gives the full lighting and post effects. When
+WebGPU is unavailable, the game tries WebGL 2. Auto with Adaptive resolution
+starts at native resolution and can reduce GPU cost to target 60 FPS. Frames
+can slow during first loads, rapid changes of area or heavy weather. Lower
+Graphics or Resolution in O if needed. Camera motion can be set to zero.
+
+Original fictional teams, cars and drivers. Bornholm is compressed and
+reshaped for racing. For maps, footage references, assets and licences, open
+Settings → Credits → Full sources and licences, or read www/credits.html.
+

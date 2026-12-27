@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#091c28">
+  <title>Bornholm Rundt ’76</title>
+  <meta name="description" content="Race a field of retro cars around Bornholm. Explore open roads, drift at Rønne Airfield and take on 19 races through the Danish island.">
+  <link rel="icon" type="image/svg+xml" href="./mark.svg">
+  <link rel="preload" href="./fonts/BlackItalic.woff" as="font" type="font/woff" crossorigin>
+  <link rel="preload" href="./fonts/Bold.woff" as="font" type="font/woff" crossorigin>
+  <link rel="stylesheet" href="./src/ui/style.css">
+</head>
+<body data-screen="loading">
+  <canvas id="world" aria-label="Bornholm Rundt ’76 driving game"></canvas>
+  <div id="vignette"></div>
+  <div id="hud" hidden></div>
+  <main id="menu"></main>
+  <section id="loading">
+    <div class="loader-logo"><i class="bars"></i>Bornholm Rundt <b>’76</b></div>
+    <div class="progress"><div id="meter"></div></div>
+    <div class="loader-label"><span id="status" role="status">Preparing the island</span><strong id="percent">0%</strong></div>
+    <div id="bootissue" hidden><p id="issue"></p><a id="retry" href="./">Reload</a> <a id="compat" href="?webgl">Use WebGL 2</a></div>
+    <noscript>Enable JavaScript to play Bornholm Rundt ’76.</noscript>
+  </section>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,82 @@
+import type * as T from 'three/webgpu'
+import {Break,Fn,If,Loop,dot,float,getScreenPositionAndDepth,getViewPosition,int,mix,reflect,
+  smoothstep,uniform,unpackRGBToNormal,uv,vec2,vec3,vec4} from 'three/tsl'
+import {wetness} from './lighting'
+
+/** Screen-space reflections for a damp road. Only the wet part of the road
+ * carries a positive mask in velocity.b. Reuse the pre-existing lighting
+ * resolve, depth, normals and motion instead of mirroring the whole island.
+ * Geometry beyond the frame falls back to the material's rough HDR sky. */
+export function wetRoad(camera:T.PerspectiveCamera,lit:T.Node<'vec4'>,beauty:T.TextureNode,
+  depth:T.TextureNode,normals:T.TextureNode,flow:T.TextureNode,enabled:T.Node<'float'>){
+  const inv=uniform(camera.projectionMatrixInverse)
+  const projection=uniform(camera.projectionMatrix)
+  // WebGPU maps a point D metres ahead to A - B / D. Both A and B
+  // change when the driver switches to the short near plane in the
+  // cockpit. Measure the reflection range and hit thickness in metres.
+  const row=vec4(0,0,-1,0).mul(projection)
+  const a=row.z,b=row.w
+  const limit=a.sub(b.mul(1/63))
+  const bias=b.mul(.000071)
+  return Fn(()=>{
+    const at=uv()
+    const rgb=lit.rgb.toVar()
+    If(wetness.mul(enabled).greaterThan(.035),()=>{
+      const wet=flow.sample(at).level(float(0)).b.toVar()
+      const z=depth.sample(at).level(float(0)).r.toVar()
+      If(wet.greaterThan(.033).and(z.lessThan(limit)),()=>{
+        const n=unpackRGBToNormal(normals.sample(at).level(float(0)).rgb).normalize().toVar()
+        const p=getViewPosition(at,z,inv).toVar()
+        const view=p.normalize().toVar()
+        const ray=reflect(view,n).toVar()
+        // Project both ends once. Hardware depth is linear along this
+        // projected segment. Bias distance toward the near end to resolve
+        // wheels, rear lamps and the underside close to the camera.
+        const origin=vec3(at,z)
+        const reach=float(32).min(p.z.negate().mul(.89).div(ray.z.max(.001)))
+        const end=getScreenPositionAndDepth(p.add(ray.mul(reach)),projection).toVar()
+        const delta=end.sub(origin).toVar()
+        const hit=float(0).toVar()
+        const lo=float(0).toVar()
+        const hi=float(1).toVar()
+        const sampleDepth=(q:T.Node<'vec3'>)=>depth.sample(q.xy).level(float(0)).r
+        Loop({start:int(1),end:int(13),type:'int',condition:'<'},({i})=>{
+          const k=float(i).mul(1/12)
+          const t=k.mul(k.mul(.59).add(.41)).toVar()
+          const q=origin.add(delta.mul(t)).toVar()
+          const d=sampleDepth(q).toVar()
+          If(q.z.greaterThan(d.add(bias)),()=>{
+            hi.assign(t)
+            hit.assign(1)
+            Break()
+          })
+          lo.assign(t)
+        })
+        If(hit.greaterThan(0),()=>{
+          // Refine crossings without an extra full-frame blur or a second
+          // history buffer. The temporal resolver will filter this with GI.
+          Loop(3,()=>{
+            const t=hi.add(lo).mul(.5).toVar()
+            const q=origin.add(delta.mul(t)).toVar()
+            If(q.z.greaterThan(sampleDepth(q)),()=>{hi.assign(t)}).Else(()=>{lo.assign(t)})
+          })
+          const q=origin.add(delta.mul(hi)).toVar()
+          const d=sampleDepth(q).toVar()
+          const gap=q.z.sub(d).mul(b).div(a.sub(q.z).mul(a.sub(d)).max(.0000001))
+          const coverage=smoothstep(.57,2.4,gap).oneMinus()
+          const edge=q.xy.min(q.xy.oneMinus())
+          const bound=smoothstep(.001,.043,edge.x.min(edge.y))
+          const fade=smoothstep(29,63,p.z.negate()).oneMinus().mul(smoothstep(.68,1,hi).oneMinus())
+          const grazing=float(1).add(dot(n,view)).clamp(0,1)
+          const strength=wet.mul(grazing.mul(.43).add(.27))
+          const weight=strength.mul(bound).mul(coverage).mul(fade)
+          const spread=vec2(.00052,.0043).mul(float(1.34).sub(wet))
+          const tap=(coord:T.Node<'vec2'>)=>beauty.sample(coord).level(float(0)).rgb.min(5)
+          const reflection=tap(q.xy).mul(.52).add(tap(q.xy.add(spread)).add(tap(q.xy.sub(spread))).mul(.24))
+          rgb.assign(mix(rgb,reflection,weight))
+        })
+      })
+    })
+    return vec4(rgb,1)
+  })()
+}

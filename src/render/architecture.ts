@@ -1,0 +1,350 @@
+/** The Bornholm film's architecture. A metre is one game unit.
+ * Y is up. +Z faces the street or points towards a vessel's bow.
+ * Mill and lighthouse locations denote the centre of their towers.
+ */
+import * as THREE from 'three/webgpu'
+import { attribute, materialEmissive, positionLocal, texture, vec3 } from 'three/tsl'
+import { twilight } from './lighting'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { worldLocked } from './still'
+
+/** Planning footprints [width, depth, height]. Eaves, stoops and sails project. */
+export const architectureSize = {
+  house1: [12, 6.4, 7.39], house2: [9, 6, 7.26], house3: [15, 7, 10.27],
+  house4: [11, 6.4, 7.76], house5: [13.5, 7, 8.17], house6: [8.5, 6.4, 7.73],
+  bakery: [11.6, 6.6, 7.99], inn: [16.2, 7.2, 10.96], smokehouse: [18, 8, 11.18],
+  farm: [35, 24, 8.93], church: [32, 27, 25.56], churchyard: [54, 42, 12.34],
+  lighthouse: [17, 11, 20.25], dueodde: [8.7, 8.7, 47],
+  mill: [16.65, 16.65, 31], aarsdale: [11.6, 11.6, 26.5],
+  hammershus: [125, 92, 22.38], cutter: [4.4, 13.8, 11.6], cutter2: [4.4, 13.8, 11.6],
+  sailboat: [3.15, 10, 13.4], sailboat_open: [3.15, 10, 13.4],
+  klippebris: [16, 86.6, 25.1], havnekran: [6.5, 5.6, 20.8], kornlager: [21.5, 12.52, 22.1],
+  bagfyr: [4.3, 4.3, 12.45], nicolai: [40.47, 39.22, 35.68], gudhjem: [26.65, 10.92, 22.11],
+  pakhus: [23.06, 10.84, 6.43], baadehavn: [23.19, 6.6, 5.06], sildehuset: [8.52, 5.3, 5.16],
+  havnekontor: [7.31, 4.84, 6.31], ishus: [8.26, 4.45, 5.19], davit: [2, 1.82, 5.37],
+  gods: [4.1, 2.85, 2.26], garn: [5.51, 1.11, 2.29], jolle: [5.34, 1.87, 1.39],
+  varevogn: [2.26, 4.8, 2.18], lastvogn: [2.26, 5.54, 2.18], redning: [.93, .36, 1.98],
+  sildekasser: [1.5, .99, .74], landgang: [2.29, 10.3, 3.75],
+} as const
+
+export type ArchitectureName = keyof typeof architectureSize
+
+export interface ArchitecturePlacement {
+  name: ArchitectureName
+  x: number
+  /** Ground elevation or waterline. */
+  y: number
+  z: number
+  /** Radians about +Y. */
+  yaw?: number
+  scale?: number
+  /** Optional sRGB multiplier, e.g. 0xfff0de. */
+  tint?: number
+}
+
+export interface Architecture {
+  group: THREE.Group
+  /** Fog fully obscures objects at the horizon, measured in metres. */
+  update(camera: THREE.Camera, elapsedSeconds: number, distanceScale?: number, horizon?: number): void
+  dispose(): void
+}
+
+type Batch = {
+  mesh: THREE.InstancedMesh
+  occupancy: THREE.InstancedBufferAttribute
+  slots: Int32Array
+  count: number
+  matrices: boolean
+  colours: boolean
+  casters?: number
+}
+interface Level { body: Batch; sails?: Batch }
+interface Model {
+  near: Level
+  far: Level
+  radius: number
+  centre: THREE.Vector3
+  switchAt: number
+  reach: number
+  axle?: THREE.Matrix4
+  water: boolean
+}
+interface Instance {
+  id: number
+  model: Model
+  frame: THREE.Matrix4
+  bounds: THREE.Sphere
+  tint: THREE.Color
+  factor: number
+  rooms: THREE.Vector3
+  phase: number
+  near: boolean
+}
+
+const landmarks = new Set<ArchitectureName>([
+  'church', 'churchyard', 'hammershus', 'lighthouse', 'aarsdale', 'dueodde', 'mill',
+  'klippebris', 'havnekran', 'kornlager', 'nicolai', 'gudhjem', 'bagfyr',
+])
+const ships = new Set<ArchitectureName>(['cutter', 'cutter2', 'sailboat', 'sailboat_open'])
+// Half-diagonal of the largest shadow map plus its forward offset and padding.
+const shadowRangeSquared = 160 * 160
+const transition: Partial<Record<ArchitectureName, number>> = {
+  church: 150, churchyard: 106, hammershus: 183, dueodde: 156, lighthouse: 133,
+  mill: 138, aarsdale: 136, farm: 88, smokehouse: 92, bakery: 76, inn: 80,
+  klippebris: 174, havnekran: 159, kornlager: 138, bagfyr: 119, nicolai: 147, gudhjem: 144,
+  pakhus: 85, baadehavn: 86, davit: 71, gods: 58, garn: 69, jolle: 79,
+  varevogn: 72, lastvogn: 74, redning: 89, sildekasser: 61, landgang: 76,
+}
+const base = (import.meta.env?.BASE_URL ?? '/') + 'architecture/'
+
+/** All variants, including the distant elevations, reference one material set. */
+async function atlas(): Promise<THREE.MeshStandardNodeMaterial> {
+  const loader = new THREE.TextureLoader()
+  const [map, normalMap, orm, emissiveMap, rooms] = await Promise.all(
+    ['Baltic', 'Courses', 'Enamel', 'Panes', 'Dusk'].map(name => loader.loadAsync(base + name + '.webp')),
+  )
+  for (const texture of [map, normalMap, orm, emissiveMap, rooms]) {
+    texture.flipY = false
+    texture.anisotropy = texture === map ? 4 : 2
+  }
+  map.colorSpace = emissiveMap.colorSpace = rooms.colorSpace = THREE.SRGBColorSpace
+  const material = new THREE.MeshStandardNodeMaterial({
+    name: 'Baltic • weathered masonry, enamel and glass', vertexColors: true,
+    map, normalMap, normalScale: new THREE.Vector2(.75, -.75),
+    roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1,
+    emissiveMap, emissive: 0xffe6b3, emissiveIntensity: .46,
+    side: THREE.DoubleSide,
+  })
+  // All three occupancy patterns are projected onto the distant façades as
+  // well as the near panes. Bind to the house coordinate, never to its slot.
+  const lit = texture(rooms).rgb.dot(attribute('occupancy','vec3')).mul(twilight)
+  material.emissiveNode = materialEmissive.add(vec3(1.45,.64,.20).mul(lit))
+  // A row can represent a different house after a frustum or detail change.
+  // Project static masonry through the prior camera from its real position.
+  // Reading last frame's occupant projects the house onto a different street.
+  material.positionNode = worldLocked(positionLocal)
+  return material
+}
+
+function push(batch: Batch, item: Instance, matrix: THREE.Matrix4, moving: boolean) {
+  const slot = batch.count++
+  const changed = batch.slots[slot] !== item.id
+  if (changed) {
+    batch.slots[slot] = item.id
+    batch.mesh.setColorAt(slot, item.tint)
+    batch.occupancy.setXYZ(slot,item.rooms.x,item.rooms.y,item.rooms.z)
+    batch.colours = true
+  }
+  if (changed || moving) {
+    batch.mesh.setMatrixAt(slot, matrix)
+    batch.matrices = true
+  }
+}
+
+function commit(batch: Batch) {
+  const { mesh, count } = batch
+  mesh.count = count
+  mesh.visible = count > 0
+  if (batch.matrices) {
+    mesh.instanceMatrix.clearUpdateRanges()
+    mesh.instanceMatrix.addUpdateRange(0, count * 16)
+    mesh.instanceMatrix.needsUpdate = true
+    batch.matrices = false
+  }
+  if (batch.colours && mesh.instanceColor) {
+    mesh.instanceColor.clearUpdateRanges()
+    mesh.instanceColor.addUpdateRange(0, count * 3)
+    mesh.instanceColor.needsUpdate = true
+    batch.occupancy.clearUpdateRanges()
+    batch.occupancy.addUpdateRange(0, count * 3)
+    batch.occupancy.needsUpdate = true
+    batch.colours = false
+  }
+  batch.count = 0
+}
+
+/** Decode each referenced GLB once. Visibility and LOD changes compact the
+ * visible matrices inside the existing buffers, without reallocating meshes.
+ */
+export async function loadArchitecture(
+  placements: readonly ArchitecturePlacement[],
+): Promise<Architecture> {
+  const group = new THREE.Group()
+  group.name = 'Bornholm • houses and landmarks'
+  if (placements.length === 0) return { group, update() {}, dispose() {} }
+  const counts = new Map<ArchitectureName, number>()
+  for (const { name } of placements) counts.set(name, (counts.get(name) ?? 0) + 1)
+
+  const shared = atlas()
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+  // The GLBs also work separately. Reuse the same decoded maps in game.
+  loader.register(() => ({ name: 'BornholmSurfaces', loadMaterial: () => shared }))
+  const batches: Batch[] = []
+  const shells: Batch[] = []
+  const models = new Map<ArchitectureName, Model>()
+  const [material, loaded] = await Promise.all([
+    shared,
+    Promise.all(Array.from(counts, async ([name, count]) => {
+      const data = await loader.loadAsync(base + name + '.glb')
+      return { name, count, data }
+    })),
+  ])
+
+  for (const { name, count, data } of loaded) {
+    const make = (key: string, near: boolean): Batch => {
+      const src = data.scenes[near ? 0 : 1].getObjectByName(key)
+      if (!(src instanceof THREE.Mesh)) throw new Error('Missing ' + name + '/' + key)
+      const mesh = new THREE.InstancedMesh(src.geometry, material, count)
+      mesh.name = name + ' • ' + key
+      mesh.count = 0
+      mesh.visible = false
+      mesh.frustumCulled = false
+      mesh.castShadow = near
+      mesh.receiveShadow = true
+      // Three r188 re-uploads DynamicDrawUsage on every render pass, including
+      // shadows. Versioned range updates upload only the changed, visible rows.
+      mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
+      mesh.instanceColor.setUsage(THREE.StreamDrawUsage)
+      const occupancy = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
+      occupancy.setUsage(THREE.StreamDrawUsage)
+      mesh.geometry.setAttribute('occupancy',occupancy)
+      const batch: Batch = { mesh, occupancy, slots: new Int32Array(count).fill(-1), count: 0, matrices: false, colours: false }
+      if (!near && !landmarks.has(name) && !ships.has(name) && name !== 'farm') {
+        // Keep the roof's shadow when the detailed façade switches out.
+        // Only a prefix of each batch fits inside the sun's shadow map.
+        let visible = 0
+        batch.casters = 0
+        mesh.onBeforeShadow = () => { visible = mesh.count; mesh.count = batch.casters ?? 0 }
+        mesh.onAfterShadow = () => { mesh.count = visible }
+        shells.push(batch)
+      }
+      group.add(mesh)
+      batches.push(batch)
+      return batch
+    }
+    const mill = name === 'aarsdale' || name === 'mill'
+    const near = { body: make('near', true), sails: mill ? make('nearSails', true) : undefined }
+    const far = { body: make('far', false), sails: mill ? make('farSails', false) : undefined }
+    const frame = name === 'aarsdale' ? .825 : 1
+    const axle = mill
+      ? new THREE.Matrix4().makeRotationX(-.118).setPosition(0, 19.04 * frame, 4.59 * frame)
+      : undefined
+    const geometry = near.body.mesh.geometry
+    geometry.computeBoundingSphere()
+    const sphere = geometry.boundingSphere!.clone()
+    if (axle) sphere.union(new THREE.Sphere(new THREE.Vector3().setFromMatrixPosition(axle), 13.3 * frame))
+    models.set(name, {
+      near, far, axle, water: ships.has(name),
+      radius: sphere.radius, centre: sphere.center, switchAt: transition[name] ?? 63,
+      reach: landmarks.has(name) ? 1200 : 480,
+    })
+  }
+
+  // Keep the entire mapped settlement in cells. No per-frame allocations.
+  const cells = new Map<string, { bounds: THREE.Sphere; entries: Instance[]; reach: number }>()
+  placements.forEach(({ name, x, y, z, yaw = 0, scale = 1, tint }, id) => {
+    const model = models.get(name)!
+    const frame = new THREE.Matrix4().makeRotationY(yaw)
+    frame.scale(new THREE.Vector3(scale, scale, scale)).setPosition(x, y, z)
+    const phase = ((x * .04751 + z * .0416) % 1) * Math.PI * 2
+    const colour = tint === undefined ? new THREE.Color(1, 1, 1) : new THREE.Color(tint)
+    if (tint === undefined && !landmarks.has(name)) colour.multiplyScalar(.971 + .052 * Math.cos(phase))
+    const bounds = new THREE.Sphere(model.centre.clone().applyMatrix4(frame), model.radius * scale + 1.7)
+    const key = Math.floor(x / 160) + '_' + Math.floor(z / 160)
+    let cell = cells.get(key)
+    if (!cell) {
+      cell = { bounds: bounds.clone(), entries: [], reach: model.reach }
+      cells.set(key, cell)
+    } else {
+      cell.bounds.union(bounds)
+      cell.reach = Math.max(cell.reach, model.reach)
+    }
+    const rooms = new THREE.Vector3()
+    const variant = Math.floor(Math.abs(Math.cos(x * .571 + z * .093) * 95231)) % 3
+    rooms.setComponent(variant,.82 + .43 * Math.cos(phase * 2.4))
+    cell.entries.push({ id, model, frame, bounds, phase, tint: colour, rooms,
+      factor: Math.min(1.42, Math.max(.69, scale)), near: false })
+  })
+  const bins = Array.from(cells.values())
+  const eye = new THREE.Vector3()
+  const view = new THREE.Matrix4()
+  const local = new THREE.Matrix4()
+  const transform = new THREE.Matrix4()
+  const movement = new THREE.Matrix4()
+  const frustum = new THREE.Frustum()
+  const test = new THREE.Sphere()
+  const wave = new THREE.Euler()
+  const distant: Instance[] = []
+  let disposed = false
+
+  function update(camera: THREE.Camera, elapsedSeconds: number, distanceScale = 1, horizon = 0) {
+    if (disposed) return
+    const factor = Math.max(.15, distanceScale)
+    group.updateWorldMatrix(true, false)
+    camera.updateWorldMatrix(true, false)
+    local.copy(group.matrixWorld).invert()
+    eye.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(local)
+    view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(group.matrixWorld)
+    frustum.setFromProjectionMatrix(view, camera.coordinateSystem, camera.reversedDepth)
+    for (const cell of bins) {
+      if (eye.distanceToSquared(cell.bounds.center) > (Math.max(horizon, cell.reach * factor) + cell.bounds.radius + 22) ** 2) continue
+      test.copy(cell.bounds).radius += 22
+      if (!frustum.intersectsSphere(test)) continue
+      for (const item of cell.entries) {
+        const { bounds, model, frame, phase } = item
+        const squared = eye.distanceToSquared(bounds.center)
+        // A graphics-level change should not remove a row of houses from
+        // the skyline. Maintain the cheap silhouettes until they vanish in fog.
+        const reach = model.water ? model.reach * factor : Math.max(horizon, model.reach * factor)
+        if (squared > (reach + bounds.radius) ** 2) continue
+        test.copy(bounds).radius += squared < shadowRangeSquared ? 18 : 1
+        if (!frustum.intersectsSphere(test)) continue
+        const threshold = model.switchAt * item.factor * factor * (item.near ? 1.075 : 1)
+        item.near = squared < (threshold + bounds.radius * .4) ** 2
+        const level = item.near ? model.near : model.far
+        if (level.body.casters !== undefined && squared > shadowRangeSquared) {
+          distant.push(item)
+        } else if (model.water) {
+          const t = elapsedSeconds * 1.069 + phase
+          wave.set(.009 * Math.sin(t * .93), 0, .017 * Math.cos(t * .831))
+          movement.makeRotationFromEuler(wave).setPosition(0, .064 * Math.sin(t), 0)
+          push(level.body, item, transform.multiplyMatrices(frame, movement), true)
+        } else {
+          push(level.body, item, frame, false)
+        }
+        if (level.sails && model.axle) {
+          movement.makeRotationZ(-.498 - elapsedSeconds * .294)
+          transform.multiplyMatrices(frame, model.axle).multiply(movement)
+          push(level.sails, item, transform, true)
+        }
+      }
+    }
+    for (const batch of shells) {
+      batch.casters = batch.count
+      batch.mesh.castShadow = batch.count > 0
+    }
+    for (const item of distant) push(item.model.far.body, item, item.frame, false)
+    distant.length = 0
+    for (const batch of batches) commit(batch)
+  }
+
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    group.removeFromParent()
+    for (const { mesh } of batches) {
+      mesh.dispose()
+      mesh.geometry.dispose()
+    }
+    group.clear()
+    material.map?.dispose()
+    material.normalMap?.dispose()
+    material.roughnessMap?.dispose()
+    material.emissiveMap?.dispose()
+    material.dispose()
+  }
+  return { group, update, dispose }
+}
+

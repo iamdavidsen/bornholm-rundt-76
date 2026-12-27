@@ -1,0 +1,112 @@
+/** Measure a live starting field. An ordinary AI driver supplies controls.
+ * The player and all opponents keep the complete race and physics update.
+ * WIDTH, HEIGHT, EVENTS (comma separated), SECONDS, FILM, VIEW, TIER,
+ * RESOLUTION, LIGHT, WET, HOUR, WEATHER, SCHEDULE, OUT are optional environment settings. */
+import {openBrowser,gpuInfo} from './browser.mjs'
+import {writeFileSync,readFileSync,appendFileSync} from 'node:fs'
+import {strict as assert} from 'node:assert'
+const width=+(process.env.WIDTH||1920),height=+(process.env.HEIGHT||1080)
+const seconds=+(process.env.SECONDS||12),view=+(process.env.VIEW||0)
+const tier=+(process.env.TIER||0),res=+(process.env.RESOLUTION||0),light=+(process.env.LIGHT||0)
+const wet=process.env.WET==='1'
+const override=process.env.SCHEDULE==='1'?null:{
+  hour: +(process.env.HOUR??[14,19,20.75,0,5.75,9][light]),
+  cycle: +(process.env.CYCLE??0),
+  weather:process.env.WEATHER||(wet?'damp':'clear'),phase:0
+}
+const uri='http://127.0.0.1:5173/?test&'+(process.env.FILM||'')
+const events=(process.env.EVENTS||'rundt,forest').split(',')
+const out=process.env.OUT||'grid'
+const {page,browser,errors}=await openBrowser({width,height,backend:process.env.BACKEND||'vulkan'})
+const data=[]
+const monitor=process.env.MEMORY==='1'
+let poll
+if(monitor){
+  const filename='artifacts/'+out+'-usage.csv'
+  const read=(name)=>{try{return readFileSync(name,'utf8')}catch{return ''}}
+  const stat=k=>+read('/sys/class/drm/card'+(process.env.GPU_INDEX||1)+'/device/'+k)
+  writeFileSync(filename,'time,availMB,busy,vramMB,gttMB,fps,heapMB,geos,tex,gameTime,scale,tier,paint\n')
+  let row=[],pending=false
+  const born=Date.now()
+  page.on('crash',()=>console.error('Page crashed after',Math.round((Date.now()-born)/1000),'seconds'))
+  poll=setInterval(()=>{
+    if(!pending){
+      pending=true
+      page.evaluate(()=>{
+        const g=window.game
+        if(!g)return []
+        const r=g.stage.renderer.info, q=g.quality, sample=window.samples?.at(-1)
+        return [Math.round(q.fps),Math.round(performance.memory.usedJSHeapSize/1e6),r.memory.geometries,r.memory.textures,
+          g.drive.session?.elapsed.toFixed(2),q.scale.toFixed(3),q.tier,sample?.[3]?.toFixed(1)]
+      }).then(val=>row=val).catch(()=>{}).finally(()=>{pending=false})
+    }
+    const cpu=+read('/proc/meminfo').match(/MemAvailable:\s*(\d+)/)?.[1]
+    appendFileSync(filename,[(Date.now()-born)/1000,Math.round(cpu/1024),stat('gpu_busy_percent'),
+      Math.round(stat('mem_info_vram_used')/1048576),Math.round(stat('mem_info_gtt_used')/1048576),...row].join(',')+'\n')
+  },1000)
+}
+try{
+  await page.routeWebSocket('**/*',()=>{})
+  for(const id of events){
+    await page.goto(uri)
+    await page.locator('#loading').waitFor({state:'hidden',timeout:45000})
+    const info=await gpuInfo(page)
+    console.log(id,width,height,info.webgpu)
+    await page.keyboard.press('Enter')
+    await page.evaluate(async({id,view,tier,res,override})=>{
+      const g=window.game,d=g.drive
+      const {Driver}=await import('/src/race/ai.ts')
+      const e=d.events.find(e=>e.id===id)
+      d.career.data.visited.push(id)
+      if(!d.travel(e))throw Error('Travel failed')
+      Object.assign(d.career.options,{view,quality:tier,resolution:res})
+      if(override)d.career.data.skies[id]=override
+      else delete d.career.data.skies[id]
+      g.quality.apply()
+      g.event=e
+      g.screenTo('brief')
+      await g.begin()
+      g.hud.toggleStats()
+      const race=d.session,pace=new Driver(e.line,4,.72,g.island.ground)
+      g.inputOverride=()=>pace.update(d.car,race.player.s,race.cars,race.player.s)
+      const q=window.samples=[], check=g.quality.check.bind(g.quality)
+      let sim=0,paint=0
+      for(const field of ['simulation','render']){
+        const original=g[field].bind(g)
+        g[field]=(...args)=>{
+          const now=performance.now()
+          original(...args)
+          const ms=performance.now()-now
+          if(field==='render')paint=ms
+          else sim=ms
+        }
+      }
+      g.quality.check=(dt,live)=>{
+        if(live)q.push([race.elapsed,dt*1000,sim,paint,g.quality.tier,g.quality.scale,
+          g.stage.renderer.info.render.triangles,g.stage.renderer.info.render.drawCalls,
+          race.position,race.player.s,race.player.next,d.car.speed])
+        check(dt,live)
+      }
+    },{id,view,tier,res,override})
+    await page.waitForFunction(time=>window.game.drive.session?.elapsed>=time,seconds,{timeout:1000*(seconds*3+30)})
+    const summary=await page.evaluate(()=>{
+      const s=window.game.drive.session
+      return {sky:window.game.clock.live,backend:window.game.stage.backend,rows:s.entrants.length,samples:window.samples,quality:window.game.quality.label}
+    })
+    await page.screenshot({path:'artifacts/'+out+'-'+id+'.png'})
+    const rows=summary.samples.filter(p=>p[0]>.25)
+    const hz=(rows)=>rows.length*1000/rows.reduce((s,p)=>s+p[1],0)
+    const percent=(n,pc)=>rows.map(p=>p[n]).sort((a,b)=>a-b)[Math.floor(pc*rows.length)]
+    const changes=summary.samples.filter((v,i,a)=>i===0||v[4]!==a[i-1][4]||v[5]!==a[i-1][5]).map(v=>[v[0],v[4],v[5]])
+    const report={id,sky:summary.sky,backend:summary.backend,entrants:summary.rows,quality:summary.quality,
+      fps:hz(rows),last4seconds:hz(rows.filter(p=>p[0]>seconds-4)),p50:percent(1,.50),p95:percent(1,.95),p99:percent(1,.99),
+      sim:percent(2,.50),sim95:percent(2,.95),submit:percent(3,.50),draw:percent(7,.5),tris:percent(6,.5),
+      distance:rows.at(-1)[9],qualityChanges:changes}
+    console.log(JSON.stringify(report,(_,v)=>typeof v==='number'?+v.toFixed(2):v))
+    data.push({report,info,...summary})
+    writeFileSync('artifacts/'+out+'.json',JSON.stringify({width,height,seconds,view,tier,res,override,data,errors}))
+    assert.equal(errors.length,0)
+    assert.ok(report.distance>0)
+    if(id==='rundt')assert.equal(report.entrants,20)
+  }
+}finally{clearInterval(poll);await browser.close()}

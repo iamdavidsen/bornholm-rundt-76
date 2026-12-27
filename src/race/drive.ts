@@ -1,0 +1,331 @@
+import type {Career,Location} from '../profile'
+import {Car,FIXED_DT,type DriveInput} from '../drive/physics'
+import type {Island} from '../world/terrain'
+import type {Network,Snap} from '../world/network'
+import type {Obstacles} from '../world/obstacles'
+import {angle,distance,type XZ} from '../math'
+import {project,sample,type RouteSample} from './line'
+import {makeEvents,type Event as RaceEvent} from './events'
+import {Session} from './session'
+import {Jumps} from './jumps'
+import {sights,type Sight} from './sights'
+import {airfield} from '../world/airfield'
+import {playground,playgroundSpawn} from '../world/playground'
+import {VEHICLES} from '../render/vehicles'
+
+export const testAreas=[
+  {name:'Skidpad',pose:airfield.spawn},
+  {name:'Runway',pose:airfield.strip},
+  {name:'Dirt jumps',pose:playgroundSpawn}
+]
+interface Trial {
+  id:number
+  area:number
+  time:number
+  roadCar:Car
+  guide:Guidance|null
+  damage:number
+}
+
+export interface Destination extends XZ {name:string;id?:string;spot?:string;via?:XZ}
+export interface Guidance {
+  target:Destination
+  line:RouteSample[]
+  s:number
+  remaining:number
+  roadEnd:number
+}
+export class Drive {
+  readonly events:RaceEvent[]
+  readonly places:Sight[]
+  readonly jumps=new Jumps()
+  car:Car
+  session:Session|null=null
+  trial:Trial|null=null
+  closest:RaceEvent
+  nearby:RaceEvent|null=null
+  guide:Guidance|null=null
+  snap:Snap
+  notice:{label:string,detail:string,time:number}|null=null
+  town=''
+  playerChanged=0
+  atAirfield=false
+  atJumps=false
+  private onRunway=false
+  private lastSafe:Location
+  private navigateTimer=0
+  private saveTimer=0
+  private depthTimer=0
+  private movingTime=0
+  private scan=0
+  private travelled=0
+  constructor(readonly island:Island,readonly net:Network,readonly obstacles:Obstacles,readonly career:Career){
+    this.events=makeEvents(net)
+    this.places=sights(net)
+    const start=this.events[0]
+    this.closest=start
+    this.car=new Car(career.car.body)
+    const saved=career.data.position
+    const location=saved&&island.height(saved.x,saved.z)>island.waterline(saved.x,saved.z)+.7&&!obstacles.at(saved.x,saved.z,2.4)?saved:this.spawn(start,19)
+    this.lastSafe={...location}
+    this.onRunway=distance(location,airfield.strip)<15
+    this.car.reset(location.x,location.z,location.heading,island.ground)
+    this.car.controls.parked=true
+    this.snap=net.nearest(location.x,location.z)
+    this.checkSurroundings(false)
+  }
+  spawn(event:RaceEvent,before=14){
+    const p=event.marker,dx=Math.sin(p.heading),dz=-Math.cos(p.heading)
+    const near=this.net.nearest(p.x-before*dx,p.z-before*dz)
+    const heading=near.heading+(Math.cos(near.heading-p.heading)<0?Math.PI:0)
+    return {x:near.x+Math.cos(heading)*1.57,z:near.z+Math.sin(heading)*1.57,heading}
+  }
+  message(label:string,detail='',time=3){this.notice={label,detail,time}}
+  private checkSurroundings(save=true){
+    const c=this.car
+    this.snap=this.net.nearest(c.x,c.z)
+    const q=playground.uv(c.x,c.z)
+    this.atJumps=!this.session&&q.u>playground.west-56&&q.u<playground.east+98&&q.v>-163&&q.v<-54
+    this.atAirfield=this.atJumps||!this.session&&airfield.contains(c.x,c.z)
+    this.town=this.atAirfield?airfield.name:this.net.town(c).name
+    const before=this.closest
+    let best=Infinity
+    for(const e of this.events){
+      const d=distance(c,e.marker)
+      if(d<best){best=d;this.closest=e}
+    }
+    this.nearby=best<39?this.closest:null
+    if(!this.session&&!this.trial&&this.snap.distance<this.snap.road.width*.42&&c.grounded&&c.y>.78&&!this.obstacles.at(c.x,c.z,2.5)){
+      this.lastSafe={x:c.x,z:c.z,heading:this.snap.heading+(Math.cos(this.snap.heading-c.heading)<0?Math.PI:0)}
+    }
+    if(this.trial){this.nearby=null;return}
+    if(!save)return
+    if(best<62&&!this.career.data.visited.includes(this.closest.id)){
+      this.career.data.visited.push(this.closest.id)
+      this.career.save()
+      if(!this.session)this.message('Fast travel unlocked',this.closest.name,2.6)
+    }
+    if(!this.session){
+      for(const p of this.places){
+        if(!this.career.data.spots.includes(p.id)&&distance(c,p)<p.r){
+          this.career.data.spots.push(p.id)
+          this.career.data.cash+=450
+          this.career.data.total+=450
+          this.career.save()
+          this.message(p.name,'Landmark '+this.career.data.spots.length+' / '+this.places.length+'   +450 kr')
+        }
+      }
+    }
+  }
+  setDestination(target:Destination|null){
+    if(!target){this.guide=null;return}
+    const line=this.net.navigate(this.car,target.via??target)
+    const p=line.at(-1)!
+    const roadEnd=p.s
+    const off=distance(p,target)
+    // The last metres can be on a beach or among the fields. A dashed
+    // bearing takes over from navigation once the public road runs out.
+    if(!target.id&&off>7){
+      const steps=Math.ceil(off/4)
+      for(let i=1;i<=steps;i++){
+        const f=i/steps
+        line.push({x:p.x+(target.x-p.x)*f,z:p.z+(target.z-p.z)*f,s:p.s+off*f,surface:'gravel',width:5})
+      }
+    }
+    const d=line.length>1?line[line.length-1].s:distance(this.car,target)
+    this.guide={target,line,s:0,remaining:d,roadEnd}
+    this.navigateTimer=0
+  }
+  routeTo(event:RaceEvent){
+    this.setDestination({...event.marker,id:event.id,name:event.name})
+  }
+  private navigate(){
+    const g=this.guide
+    if(!g)return
+    if(distance(g.target,this.car)<(g.target.id?30:14)){
+      if(!g.target.id&&!g.target.spot)this.message('Waypoint reached',g.target.name)
+      this.guide=null;return
+    }
+    const route=g.line
+    if(route.length<2){g.remaining=distance(this.car,g.target);if(g.remaining>24)this.setDestination(g.target);return}
+    if(g.roadEnd<route.at(-1)!.s&&g.s>=g.roadEnd-9&&this.snap.distance>8){
+      g.remaining=distance(this.car,g.target);g.s=Math.max(g.roadEnd,route.at(-1)!.s-g.remaining);return
+    }
+    const p=project(route,this.car.x,this.car.z,g.s,145)
+    const nearStart=p.s<3&&p.distance>12
+    if(p.distance>41||nearStart){
+      if(this.snap.distance<16)this.setDestination(g.target)
+      return
+    }
+    g.s=p.s
+    g.remaining=route[route.length-1].s-p.s
+  }
+  /** A test drive never changes the purchased car, saved position or
+   * personal records. Restore the exact free-roam car on return. */
+  tryVehicle(id:number,area=0){
+    if(this.session||this.trial||!VEHICLES[id]||!testAreas[area])return false
+    this.trial={id,area,time:120,guide:this.guide,roadCar:this.car,damage:this.obstacles.breakables.down.length}
+    this.car=new Car(VEHICLES[id].body)
+    this.guide=null
+    this.testStart(area)
+    return true
+  }
+  testStart(area:number){
+    if(!this.trial||!testAreas[area])return
+    const {name,pose:p}=testAreas[area]
+    this.trial.area=area
+    this.obstacles.breakables.restore(this.trial.damage)
+    this.car.reset(p.x,p.z,p.heading,this.island.ground)
+    this.car.controls.parked=true
+    this.depthTimer=0
+    this.jumps.clear()
+    this.playerChanged++
+    this.checkSurroundings(false)
+    this.message(VEHICLES[this.trial.id].model,name+'   /   Free test drive',2)
+  }
+  returnVehicle(){
+    if(!this.trial)return
+    const {roadCar,guide,damage,id}=this.trial
+    this.obstacles.breakables.restore(damage)
+    this.trial=null;this.car=roadCar;this.guide=guide
+    this.depthTimer=0
+    this.notice=null
+    this.jumps.clear()
+    this.playerChanged++
+    this.checkSurroundings(false)
+    return id
+  }
+  /** Recovery stays on the apron until the driver leaves the airfield. */
+  practice(runway:boolean|'jumps'=false){
+    if(this.session||this.trial)return false
+    this.onRunway=runway===true
+    const p=runway==='jumps'?playgroundSpawn:runway?airfield.strip:airfield.spawn
+    this.car.reset(p.x,p.z,p.heading,this.island.ground)
+    this.car.controls.parked=true
+    this.lastSafe={...p}
+    this.depthTimer=0
+    this.guide=null
+    this.checkSurroundings(false)
+    this.jumps.clear()
+    this.playerChanged++
+    this.save()
+    this.message(airfield.name,runway==='jumps'?'Dirt jumps   /   Take the left split for height':runway?'Runway 11   /   Standing start':'Skidpad   /   Turn left at the painted mark',2.55)
+    return true
+  }
+  travel(event:RaceEvent){
+    if(this.session||this.trial||!this.career.data.visited.includes(event.id))return false
+    return this.arrive(this.spawn(event))
+  }
+  visit(spot:Sight){
+    if(this.session||this.trial||!spot||!this.career.data.spots.includes(spot.id))return false
+    const {x,z,heading,road}=spot.approach
+    // Set down facing the right way for the turn into a sight, clear of
+    // the actual buildings and deep water. Travel never grants a reward.
+    const delta=Math.atan2(spot.x-x,z-spot.z)
+    const facing=heading+(Math.sin(delta-heading)<0?Math.PI:0)
+    const shift=Math.min(1.34,road.width*.21)
+    const u=x+Math.cos(facing)*shift,v=z+Math.sin(facing)*shift
+    const place=this.obstacles.at(u,v,2.4)?{x,z}:{x:u,z:v}
+    this.message(spot.name,road.name)
+    return this.arrive({...place,heading:facing})
+  }
+  private arrive(p:Location){
+    this.car.reset(p.x,p.z,p.heading,this.island.ground)
+    this.car.controls.parked=true
+    this.lastSafe=p
+    this.depthTimer=0
+    this.guide=null
+    this.checkSurroundings(false)
+    this.jumps.clear()
+    this.playerChanged++
+    this.save()
+    return true
+  }
+  switchVehicle(id:number){
+    if(this.session||this.trial||!this.career.select(id))return false
+    const c=this.car
+    const parked=c.y<this.island.waterline(c.x,c.z)+.45||this.obstacles.at(c.x,c.z,2.41)?this.lastSafe:c
+    this.car=new Car(this.career.car.body).reset(parked.x,parked.z,parked.heading,this.island.ground)
+    this.car.controls.parked=true
+    this.jumps.clear()
+    this.playerChanged++
+    this.checkSurroundings(false)
+    this.save()
+    return true
+  }
+  begin(event:RaceEvent){
+    if(this.trial||!this.session&&distance(this.car,event.marker)>42)return false
+    this.save()
+    this.obstacles.breakables.restore()
+    this.session=new Session(event,this.career,this.island,this.obstacles)
+    this.car=this.session.player.car
+    this.notice=null
+    this.guide=null
+    this.depthTimer=0
+    this.jumps.clear()
+    this.playerChanged++
+    return true
+  }
+  end(){
+    if(!this.session)return
+    const event=this.session.event
+    const p=this.session.result?sample(event.line,event.length-2,1.9):this.spawn(event)
+    this.session=null
+    this.car.reset(p.x,p.z,p.heading,this.island.ground)
+    this.car.controls.parked=true
+    this.lastSafe=p
+    this.checkSurroundings(false)
+    this.jumps.clear()
+    this.playerChanged++
+    this.save()
+  }
+  reset(){
+    if(this.trial){this.testStart(this.trial.area);return}
+    if(this.session){this.session.recover();return}
+    if(this.atAirfield||(distance(this.car,airfield.pad)<170&&this.snap.distance>35)){
+      this.practice(this.atJumps?'jumps':this.onRunway)
+      return
+    }
+    const n=this.net.nearest(this.car.x,this.car.z)
+    const heading=n.heading+(Math.cos(n.heading-this.car.heading)<0?Math.PI:0)
+    const p=n.distance<270?{x:n.x,z:n.z,heading}:this.lastSafe
+    this.car.reset(p.x,p.z,p.heading,this.island.ground)
+    this.car.controls.parked=true
+    this.lastSafe=p
+    this.jumps.clear()
+    this.playerChanged++
+    this.depthTimer=0
+    if(this.guide)this.setDestination(this.guide.target)
+    this.message('Back on the road',n.road.name,1.55)
+    this.checkSurroundings(false)
+  }
+  save(){
+    if(!this.session&&!this.trial)this.career.data.position={x:this.lastSafe.x,z:this.lastSafe.z,heading:this.lastSafe.heading}
+    this.career.save()
+    this.saveTimer=0
+  }
+  /** Fixed 120 Hz, independent of render resolution and frame rate. */
+  tick(cmd:DriveInput){
+    const dt=FIXED_DT
+    this.obstacles.tick(dt)
+    const c=this.car
+    if(this.session)this.session.tick(cmd)
+    else {
+      c.step(cmd,this.island.ground,dt)
+      this.obstacles.solve(c)
+      const dry=c.y-this.island.waterline(c.x,c.z)
+      this.depthTimer=dry<.03?this.depthTimer+dt:0
+      if(dry<-.54||this.depthTimer>.77)this.reset()
+      else this.jumps.tick(c,dry,this.trial?null:this.career)
+      this.navigateTimer+=dt
+      if(this.guide&&this.navigateTimer>.23){this.navigateTimer=0;this.navigate()}
+    }
+    if(this.trial)this.trial.time=Math.max(0,this.trial.time-dt)
+    else this.career.data.mileage+=dt*c.speed
+    if(!this.trial)this.career.data.topSpeed=Math.max(this.career.data.topSpeed,c.speed)
+    this.scan+=dt
+    if(this.scan>.126){this.scan=0;this.checkSurroundings()}
+    if(this.notice){this.notice.time-=dt;if(this.notice.time<=0)this.notice=null}
+    if((this.saveTimer+=dt)>5)this.save()
+  }
+}
