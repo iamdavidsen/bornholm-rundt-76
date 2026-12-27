@@ -2,6 +2,7 @@ import {test} from 'node:test'
 import {strict as assert} from 'node:assert'
 import {angle} from '../src/math'
 import {cameraRig,measure} from './camera'
+import {roadShutter} from '../src/render/film'
 
 const views=[0,1,2,3]
 
@@ -10,6 +11,40 @@ test('all views are still at cruising speed, with no free-running vibration',()=
     const steady=measure('steady',view,motion)
     assert.equal(steady.peak,0)
     assert.equal(steady.travel,0)
+  }
+})
+
+test('upper gears keep opening the lens, with a closer chase view and a stable dash',()=>{
+  function lens(speed:number,view:number,aspect=16/9,motion=.65){
+    const rig=cameraRig(speed/3.6)
+    rig.c.aspect=aspect
+    return rig.frame(view,motion)
+  }
+  for(const view of views){
+    const a=lens(100,view),b=lens(200,view),c=lens(275,view)
+    assert.ok(b.fov-a.fov>5 && b.fov-a.fov<9 && c.fov>b.fov)
+    assert.ok(b.mount<0 && Math.abs(b.mount-a.mount)<50)
+    if(view===0)assert.ok(a.y-b.y>.25 && a.r-b.r>.3)
+    if(view>=2)assert.equal(a.y,b.y)
+    for(const aspect of [9/19,32/9]){
+      const delta=lens(200,view,aspect).fov-lens(100,view,aspect).fov
+      assert.ok(delta>2.5 && delta<b.fov-a.fov)
+    }
+    assert.deepEqual(lens(100,view,16/9,0),lens(200,view,16/9,0))
+  }
+})
+
+test('shutter time responds to road speed and stays independent of frame duration',()=>{
+  const seconds=(kmh:number,hz:number,motion=.65)=>roadShutter(kmh/3.6,motion,1/hz)/hz
+  const cruise=seconds(100,60),top=seconds(200,60)
+  assert.ok(cruise>.003 && cruise<.0045 && top>2*cruise && top<.01)
+  for(const hz of [24,30,60,90,120,144]){
+    for(const speed of [0,20,60,100,150,200,270]){
+      assert.ok(Math.abs(seconds(speed,hz)-seconds(speed,60))<1e-8)
+      assert.equal(seconds(speed,hz,0),0)
+    }
+    assert.equal(seconds(0,hz),0)
+    assert.ok(seconds(270,hz)>top)
   }
 })
 

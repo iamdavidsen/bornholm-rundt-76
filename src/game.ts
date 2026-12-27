@@ -14,7 +14,8 @@ import type {Event as RaceEvent} from './race/events'
 import {Car,FIXED_DT,type DriveInput} from './drive/physics'
 import type {Body} from './drive/spec'
 import {Controls,type Action} from './input'
-import {Career,catalog,showroom,difficulty,cameraNames,handlingModes,qualityNames,scaleNames} from './profile'
+import {Career,catalog,showroom,difficulty,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames} from './profile'
+import {roadShutter} from './render/film'
 import {GameAudio} from './audio'
 import {Hud} from './ui/hud'
 import {SavePanel} from './ui/saves'
@@ -394,6 +395,7 @@ export class Game {
       case 'guide':o.racingLine=!o.racingLine;break
       case 'gearbox':o.manual=!o.manual;break
       case 'assist':o.handling=mod(o.handling+delta,handlingModes.length);break
+      case 'steering':o.steering=mod(o.steering+delta,steeringModes.length);break
       case 'view':o.view=mod(o.view+delta,cameraNames.length);break
       case 'units':o.units=o.units==='km/h'?'mph':'km/h';break
       case 'quality':o.quality=mod(o.quality+delta,qualityNames.length);this.quality.apply();break
@@ -644,6 +646,7 @@ export class Game {
     const aids=handlingModes[this.career.options.handling]
     command.cornerHelp=aids.cornerHelp
     command.stability=aids.stability
+    command.steerResponse=steeringModes[this.career.options.steering].response
     command.manual=this.career.options.manual
     const d=this.drive
     for(;this.accumulator>=FIXED_DT;this.accumulator-=FIXED_DT){
@@ -697,7 +700,7 @@ export class Game {
     probe.update(hero,this.fleet.visible,this.time,film.distance)
     this.stage.headlights.update(camera,this.fleet.visible,show||this.fleet.lights,opt.light,film.distance,sky)
     this.stage.mirror.watch(hero,this.fleet.visible,this.time,this.quality.tier,playing,d.playerChanged)
-    const shutter=playing?opt.motion*.73*sat(car.speed/17)*clamp(.0167/Math.max(.009,dt),.34,1.7):0
+    const shutter=playing?roadShutter(car.speed,opt.motion,dt):0
     this.stage.render(this.time,film.distance,shutter)
     if(this.capturing)this.saveImage()
     if(playing){

@@ -18,9 +18,10 @@ For offline play, use the [local launch instructions](packaging/Read%20me.txt) i
 - In your own car, **K** opens Rønne Airfield. Choose the runway, skidpad or dirt jumps. Hold **W** to hit the ramps. Tap **A** on the approach for the taller left split. In free roam, clean landings at 10, 20 and 40 metres pay 250, 500 and 850 kr once each, anywhere on Bornholm.
 - Choose **Runway** to time a 400 m sprint and your 0–100 km/h split. Stand on the throttle from rest, stay between the cones and brake after the chequered line. Press **R** to repeat. The skidpad counts consecutive powered donuts and shows peak slide angle.
 - Press **J** for the weather and clock. You can set an independent forecast from a race briefing. **I** cycles time presets. **H** switches headlights. **C** changes cameras, **Shift** looks back and **V** opens photo mode.
-- **O** opens settings. Choose Raw, Sport or Assisted handling. With the manual gearbox, use **Q / E** to shift and **Enter** to join an event. **T** displays wheel loads and slip. **N** mutes audio. **F** toggles full screen. Standard gamepads and on-screen touch controls are supported.
+- **O → Steering** changes how quickly the front wheels respond. **Direct** is the default for new and existing drivers. Choose **Quick** for a faster response to short presses or **Smooth** for the original steering. The choice is saved on this device.
+- **O → Handling** selects Raw, Sport or Assisted. With the manual gearbox, use **Q / E** to shift and **Enter** to join an event. **T** displays wheel loads and slip. **N** mutes audio. **F** toggles full screen. Standard gamepads and on-screen touch controls are supported.
 
-The garage reports performance measured in Sport with keyboard controls. Road grip is lateral acceleration during a dry turn entered at 165 km/h. The grass climb is a 300 m standing start up a meadow with 22 m of elevation gain. See [the complete test results](research/Vehicle-judge.md) for all ten cars.
+The garage reports performance measured in Sport with Direct keyboard steering. Road grip is lateral acceleration during a dry turn entered at 165 km/h. The grass climb is a 300 m standing start up a meadow with 22 m of elevation gain. See [the complete test results](research/Vehicle-judge.md) for all ten cars.
 
 To move progress between the web and offline versions, use **O → Career save → Export save** outside a race. Open **Career save → Import save** at the other address. Compare the cars, balance and distance before you confirm. The destination keeps one previous career for recovery. Exports are local JSON files. No login or cloud sync is involved.
 
@@ -48,6 +49,8 @@ There are 32 individual racing numbers from 16 fictional teams. The [keyboard as
 **F3** reports the active renderer, frame rate, graphics preset and actual render size. WebGPU enables the full processing path, with temporal reconstruction, wet-road reflections, screen-space lighting, bloom, speed blur and the film colour transform. The renderer can fall back to WebGL 2. A browser exposing an interface called WebGPU does not guarantee a usable adapter.
 
 Auto with Adaptive starts at native resolution. If the measured frame times stay high the game can reduce quality or internal resolution, targeting 60 FPS. **Native** locks the resolution. Choose a fixed preset and Native to disable both adjustments. Use Lamp bloom and Camera motion in Settings to tune glow and movement. First runs, big scene changes, dense traffic and rain can affect frame times.
+
+Above 100 km/h the chase camera moves closer and lower as the field of view opens. Passing reflectors, fence posts and road repairs give a reference for speed. WebGPU uses per-pixel motion and depth. WebGL 2 uses a lighter blur at the sides of the view on Medium or higher. Set **O → Camera motion** to zero for a fixed field of view and no speed blur. Tyre noise and air rushing past the mirrors still build with speed.
 
 Rain, surface moisture, mist, clouds, wind, sunlight and night lighting share one simulation clock. Tyres sample the current surface under each wheel. A race has its own clock and weather sequence. Leaving it restores your free-roam forecast. Photo mode provides a temporary preview. Audio is a spatially panned stereo mix with dynamic engine load, wind, tyres, suspension, traffic, weather, breakaway objects and a separate cockpit perspective.
 
@@ -82,10 +85,11 @@ npm run build
 npm run check:pages
 npm run test:drive
 node --import tsx tests/expert-drive.ts --verify
+node --import tsx tests/response-judge.ts --verify
 node --import tsx tests/race-season.ts
 ```
 
-The full season check uses the shipped surface and weather, and keeps the simulated player slow enough for every AI entry to cross the finish. Browser checks use Playwright Chromium with an isolated profile. On a machine with the test browser installed, run `node tests/garage.mjs` against the preview server for purchase, reload and test-drive checks. Use `node tests/strip.mjs` for the skidpad and timed runway, or `node tests/career.mjs` against the development server for a full rendered race. Browser test switches apply to that temporary process alone. The extra instrumentation at `?test` exists only in development.
+The full season check uses the shipped surface and weather, and keeps the simulated player slow enough for every AI entry to cross the finish. Browser checks use Playwright Chromium with an isolated profile. On a machine with the test browser installed, run `node tests/garage.mjs` against the preview server for purchase, reload and test-drive checks. Use `node tests/steering.mjs` to check the selector, settings persistence and high-speed runway driving. `node tests/speed-audio.mjs` compares the game mix at matched revs. Run `node tests/strip.mjs` for the skidpad and timed runway, or `node tests/career.mjs` against the development server for a full rendered race. Browser test switches apply to that temporary process alone. The extra instrumentation at `?test` exists only in development.
 
 ## Files
 

@@ -113,9 +113,10 @@ for(const s of shots){
         }
         if(error)throw error
         while(enc.encodeQueueSize>5&&!error)await delay(2)
-        // The canvas swap chain and WebGPU draw commands can drain while
-        // the encoder is active, without advancing the simulation clock.
-        if(i%3===0)await delay(1)
+        // Let the browser present each WebGPU canvas before the next draw.
+        // Batching draws can encode the same surface with new timestamps.
+        // The game clock still advances by exactly two physics ticks.
+        await new Promise(requestAnimationFrame)
       }
       await enc.flush()
       enc.close()

@@ -1,6 +1,6 @@
 import {MeshStandardNodeMaterial} from 'three/webgpu'
 import {attribute,mix,vec2,vec3,vec4,positionWorld,texture,normalView,normalWorldGeometry,cameraViewMatrix,
-  float,abs,max,smoothstep,fwidth,fract,clamp,saturate,mrt,velocity} from 'three/tsl'
+  float,abs,max,smoothstep,fwidth,fract,floor,clamp,saturate,mrt,velocity} from 'three/tsl'
 import {map} from './maps'
 import {wetness} from './lighting'
 
@@ -69,14 +69,31 @@ export async function makeGroundMaterial(){
   const polish=texture(rubber,vec2(u,track.y.div(117.3)))
   const rut=texture(tread,vec2(u.add(noise.mul(.0017)),track.y.div(42)))
   const wearAmount=track.w
-  const seam=mask.r.mul(wearAmount)
-  const repair=mask.g.mul(wearAmount)
+  const mineral=stone.sub(.5)
+  // Saw cuts where a crew has replaced a crumbling asphalt shoulder. Each
+  // patch has a different start, length and depth into the lane. The two
+  // sides are staggered and the repair fades below a few pixels. Reuse
+  // existing samples for chipped edges and integrate with wet road shading.
+  const side=saturate(track.x.add(.5))
+  const bay=track.y.mul(1/13.71).add(side.mul(.451))
+  const lot=floor(bay)
+  const offset=fract(lot.mul(.618034).add(side.mul(.241)))
+  const size=fract(lot.mul(.414214).add(side.mul(.783)))
+  const lengthwise=abs(fract(bay).sub(.314).sub(offset.mul(.361))).mul(13.71)
+    .sub(size.mul(1.09)).sub(.32)
+  const across=cover.x.negate().sub(offset.mul(1.22)).sub(.52)
+  const edge=max(lengthwise,across).add(noise.mul(.194)).add(mineral.mul(.123))
+  const close=smoothstep(.096,.55,fwidth(track.y)).oneMinus().mul(saturate(track.z.mul(1.86)))
+  const strength=close.mul(saturate(size.mul(2.42).sub(.31)))
+  const patch=smoothstep(-.08,.031,edge).oneMinus().mul(strength)
+  const joint=smoothstep(.023,.1,abs(edge)).oneMinus().mul(strength)
+  const seam=max(mask.r,joint.mul(.54)).mul(wearAmount)
+  const repair=max(mask.g,patch).mul(wearAmount)
   const patina=polish.g.mul(wearAmount)
   const wet=smoothstep(.39,.92,polish.b.mul(.51).add(atmosphere.mul(.47)).add(shade.mul(.31)).add(noise.mul(.19)))
   const dirt=smoothstep(.19,1.5,dirtEdge).oneMinus().mul(wearAmount)
   const wheelTrack=rut.g.mul(dirt)
   const mud=smoothstep(.42,.89,rut.b.add(shade.mul(.31))).mul(dirt)
-  const mineral=stone.sub(.5)
   const grit=vec3(.255,.179,.104).mul(mineral.mul(float(2.74).sub(wheelTrack)).add(1).max(.23))
     .mul(atmosphere.mul(.65).add(.62)).mul(shade.mul(.4).add(1))
     .mul(mix(float(1),rut.r.mul(1.39).add(.39),dirt))
@@ -96,7 +113,7 @@ export async function makeGroundMaterial(){
   const double=smoothstep(float(.011).sub(fw),fw.add(.011),abs(local.sub(.026))).oneMinus()
   const painted=max(sideline,mix(center.mul(dash),double,smoothstep(.87,.99,track.z)))
     .mul(saturate(track.z.mul(1.9))).mul(smoothstep(.185,.417,asphalt.add(noise.mul(.47)).sub(seam.mul(.21))))
-  const chalk=vec3(.638,.608,.516).mul(asphalt.mul(.62).add(.71))
+  const chalk=vec3(.638,.608,.516).mul(asphalt.mul(.62).add(.71)).mul(float(1).add(patch.mul(.285)).sub(joint.mul(.64)))
   const paved=mix(tar,chalk,painted)
   const base=mix(surface,paved,macadam)
   const beachWet=smoothstep(-.45,1.12,positionWorld.y)

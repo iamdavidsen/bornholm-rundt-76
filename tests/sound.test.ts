@@ -3,11 +3,21 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Car } from '../src/drive/physics'
 import { bearing, weights } from '../src/audio/motor'
-import { rainLevels, surfaceMix } from '../src/audio/driving'
+import { rainLevels, surfaceMix, roadPressure } from '../src/audio/driving'
 import { passTime } from '../src/audio/roadside'
 import { motors, dryClips, stereoClips } from '../src/audio/bank'
 import { showers } from '../src/audio/showers'
 import { GameAudio } from '../src/audio'
+
+test('road and wind pressure keep rising through the final gear', () => {
+  const at=(kmh:number)=>roadPressure(kmh/3.6)
+  assert.equal(at(0),0)
+  assert.ok(at(200)>1.95*at(100) && at(280)>1.15*at(200))
+  for(let speed=1;speed<=320;speed++){
+    const change=at(speed)-at(speed-1)
+    assert.ok(change>0 && change<.012,'pressure step at '+speed+' km/h')
+  }
+})
 
 test('engine bandwidth crossfades conserve power in each open and closed intake pair', () => {
   for (const profile of Object.values(motors)) {

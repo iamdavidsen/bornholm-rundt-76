@@ -1,13 +1,21 @@
 import * as T from 'three/webgpu'
 import {pass,mrt,velocity,output,normalView,packNormalToRGB,unpackRGBToNormal,sample,vec2,vec3,vec4,
-  smoothstep,uniform,dot,rtt,int,float,Loop,Fn,uv,screenSize,luminance,If,safeHalfFloat} from 'three/tsl'
+  smoothstep,uniform,dot,rtt,int,float,Loop,Fn,uv,screenSize,luminance,If,safeHalfFloat,getScreenPosition,getViewPosition} from 'three/tsl'
 import {taau} from 'three/addons/tsl/display/TAAUNode.js'
 import {ssgi} from 'three/addons/tsl/display/SSGINode.js'
 import {bloom} from 'three/addons/tsl/display/BloomNode.js'
-import {clamp} from '../math'
+import {clamp,ease} from '../math'
 import {print} from './printstock'
 import {SUN,twilight,wetness,halation,airWater,lightPower} from './lighting'
 import {wetRoad} from './wetRoad'
+
+/** Fraction of the measured frame's motion covered by the virtual shutter.
+ * Exposures are about 3.8 ms at 100 km/h and 9 ms at 200 with default motion.
+ * A dropped frame increases velocity-buffer displacement, not blur duration. */
+export function roadShutter(speed:number,motion:number,dt:number){
+  const seconds=motion*ease(speed/14)*(.32+.59*ease((speed-22)/42))/60
+  return seconds/clamp(dt,1/144,1/6)
+}
 
 /** One HDR scene traversal. The opaque colour, normal and velocity targets
  * also drive the temporal resolver. The UI never enters the optical passes. */
@@ -78,13 +86,57 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
   }
   bloomPass.smoothWidth.value=.24
   bloomPass.setResolutionScale(.46)
+  // WebGL has no per-object motion buffer. Reproject visible static
+  // scenery using the camera displacement. Use only a few samples to the
+  // sides, excluding the dashboard, central subject and distant sky.
+  const previousVP=new T.Matrix4()
+  const toPrior=uniform(new T.Matrix4())
+  const inverseProjection=uniform(camera.projectionMatrixInverse)
+  const edgeExposure=uniform(0)
+  const compatibility=()=>Fn(()=>{
+    const at=uv()
+    const rgb=main.sample(at).rgb.toVar()
+    const edge=smoothstep(.15,.43,at.x.sub(.5).abs().mul(screenSize.x.div(screenSize.y).max(1)))
+    const weight=edge.mul(edgeExposure)
+    If(weight.greaterThan(.025),()=>{
+      const z=depth.sample(at).level(float(0)).r.toVar()
+      const eye=getViewPosition(at,z,inverseProjection).toVar()
+      const metres=eye.z.negate()
+      const fade=smoothstep(2.4,4.2,metres).mul(smoothstep(45,90,metres).oneMinus())
+      const drift=at.sub(getScreenPosition(eye,toPrior)).mul(weight).mul(fade).toVar()
+      const velocity=drift.mul(screenSize)
+      const length=dot(velocity,velocity)
+      If(length.greaterThan(1.0),()=>{
+        const limit=screenSize.y.mul(.021)
+        const step=drift.mul(limit.div(length.sqrt().max(limit))).div(6).toVar()
+        const sum=vec3(rgb).toVar()
+        const total=float(1).toVar()
+        Loop({start:int(0),end:int(6),type:'int',condition:'<'},({i})=>{
+          const tap=float(i).sub(2.5)
+          const point=at.add(step.mul(tap.add(tap.sign().mul(.5)))).toVar()
+          const other=depth.sample(point).level(float(0)).r
+          const error=other.sub(z).abs().div(z.oneMinus().max(.000025))
+          const accept=smoothstep(.035,.135,error).oneMinus()
+          sum.addAssign(main.sample(point).level(float(0)).rgb.mul(accept))
+          total.addAssign(accept)
+        })
+        rgb.assign(sum.div(total))
+      })
+    })
+    return vec4(rgb,1)
+  })()
   // A fast road pixel must never pull in the tailpipes or tow hook from
   // a different depth. Weight taps against reciprocal eye depth, keeping
   // the centre tap unconditionally, even on very thin foreground features.
   const streak=flow?Fn(()=>{
     const at=uv()
     const base=flow.sample(at).xy.toVar()
-    const delta=base.mul(vec2(.5,-.5)).clamp(-.043,.043).mul(shutter).toVar()
+    // Cap the exposed streak in screen pixels after scaling by the frame
+    // duration. Independent UV clamps flatten fast diagonals on wide screens.
+    const exposed=base.mul(vec2(.5,-.5)).mul(shutter).toVar()
+    const extent=exposed.mul(screenSize)
+    const limit=screenSize.y.mul(.038)
+    const delta=exposed.mul(limit.div(dot(extent,extent).sqrt().max(limit))).toVar()
     const z=depth.sample(at).r.oneMinus().max(.000025).toVar()
     const center=image.sample(at).rgb
     const deltaPx=delta.mul(screenSize)
@@ -118,17 +170,18 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
       .mul(smoothstep(.23,.76,edge.abs()).oneMinus())
       .mul(smoothstep(.26,13,lengthSq).oneMinus())
     return vec4(sum.div(total).mul(local.add(1)),1)
-  })():image
+  })():compatibility()
   const lightRGB=streak.rgb.add(bloomPass.rgb.mul(vec3(1,.934,.873)))
   pipeline.outputColorTransform=false
   pipeline.outputNode=vec4(print(stock,lightRGB,grainTime),1)
-  let scale=1,distScale=1
+  let scale=1,distScale=1,edgeEnabled=true
   function setResolution(v:number){
     scale=cinematic?clamp(v,.5,1):1
     beauty.setResolutionScale(scale)
     resolveSource?.setResolutionScale(scale)
   }
   function configure(tier:number){
+    edgeEnabled=tier!==1
     distScale=[1.17,.54,.79,1,1.28][tier]
     reflections.value=tier===1||tier===2?0:1
     setResolution(1)
@@ -149,20 +202,24 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
   }
   setWet(false)
   let previousLight=twilight.value,previousWet=wetness.value,previousAir=airWater,previousPower=lightPower()
+  let previousNear=camera.near,previousFov=camera.fov
   const previousKey=SUN.clone()
   const eye=camera.position.clone(),orientation=camera.quaternion.clone()
   function render(t:number,motion:number){
     // At a fixed hour the user can replace sun with cloud without
     // changing the shadow direction, wetness or lamp strength.
     const power=lightPower()
-    const cut=aa&&(Math.abs(power-previousPower)>.216||Math.abs(previousLight-twilight.value)>.128||Math.abs(previousWet-wetness.value)>.26||
+    const cut=(Math.abs(power-previousPower)>.216||Math.abs(previousLight-twilight.value)>.128||Math.abs(previousWet-wetness.value)>.26||
       previousKey.dot(SUN)<.994||Math.abs(previousAir-airWater)>.27||
+      previousNear!==camera.near||Math.abs(camera.fov-previousFov)>1.35||
       eye.distanceToSquared(camera.position)>400||
       Math.abs(orientation.dot(camera.quaternion))<.954)
     // Scene depths are in [0,1]. Reject every history sample for exactly
     // one frame, including the thin bright edges the resolver normally locks.
     if(cut)limits.value.set(-2,2)
     else limits.value.copy(normalLimits)
+    previousNear=camera.near
+    previousFov=camera.fov
     previousLight=twilight.value
     previousWet=wetness.value
     previousKey.copy(SUN)
@@ -179,7 +236,12 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
     bloomPass.smoothWidth.value=.24-night*.103
     eye.copy(camera.position)
     orientation.copy(camera.quaternion)
-    shutter.value=cut?0:clamp(motion,0,.68)
+    shutter.value=cut?0:clamp(motion,0,2.2)
+    if(!flow){
+      edgeExposure.value=edgeEnabled?shutter.value*.82:0
+      toPrior.value.multiplyMatrices(previousVP,camera.matrixWorld)
+      previousVP.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+    }
     grainTime.value=(Math.floor(t*24)*.0341)%1
     if(flags.has('raw'))renderer.render(scene,camera)
     else pipeline.render()

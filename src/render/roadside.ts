@@ -256,19 +256,80 @@ export function surveyRoadside(island:Island,net:Network,obstacles:Obstacles):Su
     }
   }
 
+  // Keep the agricultural survey independent of any extra delineators.
+  // Both long farm frontages and shorter paddocks stop at side roads, field
+  // lanes and clearings. Test the spans too, not just individual stakes.
+  function frontage(r:Road,s:number,side:number,pitch:number,n:number,d:number,power:boolean){
+    const nodes:Joint[]=[]
+    for(let i=0;i<n&&s+i*pitch<r.length-20;i++){
+      const p=site(r,s+i*pitch,side,d)
+      if(urban(p.x,p.z)||!clear(p,28)||p.y<1.6||obstacles.at(p.x,p.z,power?1.88:.84)||
+          island.shoulder(p.x,p.z)<(power?4:2.7))break
+      const x=p.x+side*Math.cos(p.h)*4,z=p.z+side*Math.sin(p.h)*4
+      const land=island.land(x,z)
+      if(!['grass','grain','wheat','pasture'].includes(land)||Math.abs(island.height(x,z)-p.y)>1.18)break
+      const last=nodes.at(-1)
+      if(last){
+        if(Math.abs(angle(last.h-p.h))>(power?.315:.15))break
+        let free=true
+        for(let j=1;j<(power?9:2);j++){
+          const t=j/(power?9:2),u=mix(last.x,p.x,t),v=mix(last.z,p.z,t)
+          if(reserved(u,v)||island.shoulder(u,v)<(power?3.7:2.5)||obstacles.at(u,v,power?1.96:.48)){free=false;break}
+        }
+        if(!free)break
+      }
+      nodes.push({...p,dip:0})
+    }
+    return nodes
+  }
+
+  function postSite(r:Road,s:number,side:number,offset:number){
+    const p=site(r,s,side,offset)
+    if(urban(p.x,p.z)||island.shoulder(p.x,p.z)<1.02||p.y<.6||obstacles.at(p.x,p.z,1.43)||
+        !clear(p)||boards.some(b=>distSq(b,p)<6*6))return
+    return p
+  }
+
   const rng=random(886723)
   for(const r of net.roads){
     if(r.kind==='street'||r.length<100)continue
-    // Paint and reflector posts are set in pairs. A steel barrier carries
-    // its own reflectors and takes the place of the edge posts on that side.
+    // Keep the primary posts on the original chainage. Use their actual
+    // gaps as a mask for the intermediate pairs on long, open straights.
     const spacing=r.kind==='coast'?41:r.kind==='main'?52:r.kind==='country'?63:79
+    const runs:{s:number,mask:number}[]=[]
     for(let s=23+rng()*spacing*.76;s<r.length-18;s+=spacing){
+      let mask=0
       for(const side of [-1,1]){
-        const p=site(r,s,side,1.25)
-        if(urban(p.x,p.z)||island.shoulder(p.x,p.z)<1.02||p.y<.6||obstacles.at(p.x,p.z,1.43)||
-            !clear(p)||boards.some(b=>distSq(b,p)<6*6))continue
+        const p=postSite(r,s,side,1.25)
+        if(!p)continue
         posts.push(p)
+        mask|=side===1?1:2
         touch(p,1.53,.14)
+      }
+      runs.push({s,mask})
+    }
+    const openStations:number[]=[]
+    if(r.kind!=='gravel'){
+      for(let i=1;i<runs.length;i++){
+        const a=runs[i-1],b=runs[i]
+        if(!(a.mask&b.mask))continue
+        const s=(a.s+b.s)*.5
+        const h=heading(r,s,6)
+        const bend=Math.abs(angle(h-heading(r,a.s,6)))+Math.abs(angle(heading(r,b.s,6)-h))
+        if(bend>.225)continue
+        const left=postSite(r,s,-1,1.15),right=postSite(r,s,1,1.15)
+        if(!left||!right)continue
+        // At least one clear sightline across pasture, grain, or open sea.
+        // Leave the tighter tunnels of trees to the rhythm of their trunks.
+        const open=(p:Site)=>{
+          const dx=Math.cos(h)*p.side,dz=Math.sin(h)*p.side
+          const land=island.land(p.x+dx*7,p.z+dz*7)
+          return land!=='forest'&&land!=='town'&&!obstacles.at(p.x+dx*3,p.z+dz*3,1.6)
+        }
+        if(!open(left)&&!open(right))continue
+        posts.push(left,right)
+        touch(left,1.53,.14);touch(right,1.53,.14)
+        openStations.push(s)
       }
     }
 
@@ -280,32 +341,32 @@ export function surveyRoadside(island:Island,net:Network,obstacles:Obstacles):Su
       const pitch=power?32+rng()*5:3.34+rng()*.51
       const n=power?7+Math.floor(rng()*9):15+Math.floor(rng()*29)
       const d=power?6+rng()*4:3.3+rng()*2.5
-      const nodes:Joint[]=[]
-      for(let i=0;i<n&&s+i*pitch<r.length-20;i++){
-        const p=site(r,s+i*pitch,side,d)
-        if(urban(p.x,p.z)||!clear(p,28)||p.y<1.6||obstacles.at(p.x,p.z,power?1.88:.84)||
-            island.shoulder(p.x,p.z)<(power?4:2.7))break
-        const x=p.x+side*Math.cos(p.h)*4,z=p.z+side*Math.sin(p.h)*4
-        const land=island.land(x,z)
-        if(!['grass','grain','wheat','pasture'].includes(land)||Math.abs(island.height(x,z)-p.y)>1.18)break
-        const last=nodes.at(-1)
-        if(last){
-          if(Math.abs(angle(last.h-p.h))>(power?.315:.15))break
-          let free=true
-          for(let j=1;j<(power?9:2);j++){
-            const t=j/(power?9:2),u=mix(last.x,p.x,t),v=mix(last.z,p.z,t)
-            if(island.shoulder(u,v)<(power?3.7:2.5)||obstacles.at(u,v,power?1.96:.48)){free=false;break}
-          }
-          if(!free)break
-        }
-        nodes.push({...p,dip:0})
-      }
+      const nodes=frontage(r,s,side,pitch,n,d,power)
       if(nodes.length>=(power?4:10)){
         strips.push({kind:power?'wire':'fence',nodes,style:rng()})
         for(const p of nodes)touch(p,power?2.45:1.68,power?.27:.22)
         s+=pitch*nodes.length
       }
       s+=106+rng()*179
+    }
+
+    // A few shorter paddocks on exposed ground. An empty approach at each
+    // end gives a clear line out into the field. Use the same streamable
+    // geometry as the island's other stock fences and avoid the power lines.
+    const farm=random(182553+r.id*9271)
+    let last=-185
+    for(const s of openStations){
+      if(s-last<174||farm()>.38)continue
+      const side=farm()>.5?1:-1
+      const n=7+Math.floor(farm()*7),pitch=3.12+farm()*.58
+      const half=(n-1)*pitch*.5
+      if(strips.some(({nodes})=>nodes[0].road===r.id&&nodes[0].side===side&&
+          nodes[0].s<s+half+26&&nodes[nodes.length-1].s>s-half-26))continue
+      const nodes=frontage(r,s-half,side,pitch,n,2.93+farm()*1.14,false)
+      if(nodes.length<n)continue
+      strips.push({kind:'fence',nodes,style:.42+farm()*.58})
+      for(const p of nodes)touch(p,1.63,.19)
+      last=s
     }
   }
   return {boards,posts,strips}
@@ -469,25 +530,35 @@ function plate(b:Batch,p:Board,island:Island){
 function post(b:Batch,p:Site){
   const at=frame(p,p.h+(p.side<0?Math.PI:0))
   const d=.053
+  const age=Math.floor((p.s+113*p.road)/31)%7
+  const enamel=age===2?0xeee7d7:age===6?0xf9f3ea:white
   function section(y0:number,y1:number,r0:number,r1:number,key:string,col:number){
     for(const s of [-1,1]){
       const z=d*s
       b.quad(at(-r0,y0,z),at(r0,y0,z),at(r1,y1,z),at(-r1,y1,z),key,col)
-      b.quad(at(s*r0,y0,d),at(s*r0,y0,-d),at(s*r1,y1,-d),at(s*r1,y1,d),key,col)
+      if(b.near)b.quad(at(s*r0,y0,d),at(s*r0,y0,-d),at(s*r1,y1,-d),at(s*r1,y1,d),key,col)
     }
   }
   // The stripe, cap and band occupy separate faces to prevent a shimmering
   // overlay on the long straights. The base is deliberately slightly wider.
   if(b.near){
     section(-.31,.102,.091,.088,'paint',0x5c574a)
-    section(.102,.609,.088,.079,'paint',white)
+    section(.102,.609,.088,.079,'paint',enamel)
     section(.609,.665,.079,.078,'solid',red)
-    section(.665,.745,.078,.076,'paint',white)
-  }else section(-.34,.745,.092,.076,'paint',white)
+    section(.665,.745,.078,.076,'paint',enamel)
+  }else{
+    // At distance the narrow side faces collapse to one tapered plane
+    // each. Keep an actual dark band and reflectors on both approaches.
+    section(-.34,.745,.092,.076,'paint',enamel)
+    for(const s of [-1,1])b.quad(at(s*.092,-.34,d),at(s*.092,-.34,-d),
+      at(s*.072,1.016,-d),at(s*.072,1.016,d),'paint',enamel)
+  }
   section(.745,.948,.076,.073,'solid',dark)
-  section(.948,.984,.073,.072,'paint',white)
-  section(.984,1.016,.072,.054,'paint',white)
-  b.quad(at(-.054,1.016,d),at(.054,1.016,d),at(.054,1.016,-d),at(-.054,1.016,-d),'paint')
+  if(b.near){
+    section(.948,.984,.073,.072,'paint',enamel)
+    section(.984,1.016,.072,.054,'paint',enamel)
+    b.quad(at(-.054,1.016,d),at(.054,1.016,d),at(.054,1.016,-d),at(-.054,1.016,-d),'paint',enamel)
+  }else section(.948,1.016,.073,.072,'paint',enamel)
   // Opposite faces pick up amber light on the right, white on the left.
   for(const s of [-1,1]){
     const z=(d+(b.near?.014:.028))*s
@@ -549,18 +620,27 @@ function rail(b:Batch,nodes:Joint[],i:number){
 }
 function farm(b:Batch,strip:Strip,i:number){
   const railFence=strip.style>.39
+  // On shorter stock fences, leave a cart-width opening between a pair
+  // of white-tipped straining posts. The diagonal stays face the rails.
+  const gap=strip.nodes.length<14&&strip.style>.688?Math.floor((strip.nodes.length-1)/2):-3
   const u=strip.nodes[i],p=strip.nodes[i+1],a=outward(u),f=outward(p)
   const tone=strip.style<.33?0xdacfbb:strip.style>.9?0xf6f5f4:0xd9d3ca
   function upright(n:number){
     const c=outward(strip.nodes[n]),tilt=.032*Math.sin(n*2.914+strip.style)
-    const h=1.148+.034*Math.cos(n*4.74)
+    const entrance=n===gap||n===gap+1
+    const h=1.148+.034*Math.cos(n*4.74)+(entrance?.128:0)
     if(b.near){
       b.rod(c(0,-.29),c(tilt,h),.091,.074,'wood',tone,7)
       b.rod(c(0,-.19),c(tilt*.18,.18),.095,.091,'tar',0x907c67,7)
+      if(entrance){
+        b.rod(c(tilt*.86,h-.162),c(tilt,h+.01),.08,.075,'paint',ivory,7)
+        b.rod(c(tilt*.62,.764),c(tilt*.7,.828),.091,.089,'steel',0xb9ae9c)
+      }
     }else b.beam(c(0,-.4),c(tilt,h),.146,.146,'wood',tone)
   }
   if(!i)upright(0)
   upright(i+1)
+  if(i===gap)return
   if(railFence){
     for(const y of [.49,.95]){
       if(b.near)b.beam(a(-.084,y),f(-.084,y),.047,.139,'wood',tone)
@@ -569,8 +649,9 @@ function farm(b:Batch,strip:Strip,i:number){
   }else if(b.near){
     for(const y of [.43,.702,.986])b.cord(a(-.083,y),f(-.083,y),.014,0x443b33)
   }
-  if((i===0||i===strip.nodes.length-2)&&b.near){
-    const start=i===0?a:f,end=i===0?f:a
+  if((i===0||i===strip.nodes.length-2||Math.abs(i-gap)===1)&&b.near){
+    const left=i===0||i===gap+1
+    const start=left?a:f,end=left?f:a
     b.beam(start(.053,.983),end(.052,.126),.055,.083,'tar',0xe8e5e3)
   }
 }

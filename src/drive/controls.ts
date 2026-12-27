@@ -14,6 +14,7 @@ export class Actuators {
   private committed = 0
   private dwell = 0
   private launchTime = 0
+  private reversal = 0
   private counter = 0
   private slipControl = 0
   private slide = 0
@@ -30,7 +31,7 @@ export class Actuators {
   traction = 0
 
   reset(speed:number) {
-    this.rack = this.committed = this.dwell = this.launchTime = this.counter = this.slide = this.pathAccel = this.power = 0
+    this.rack = this.committed = this.dwell = this.launchTime = this.reversal = this.counter = this.slide = this.pathAccel = this.power = 0
     this.gas = this.traction = this.slipControl = this.correction = this.initiated = this.headingRate = this.spinAllowed = 0
     this.reverse = speed < 0
     this.parked = false
@@ -39,7 +40,7 @@ export class Actuators {
   /** The sport rack provides caster assistance through the steering only.
    * Raw leaves wheel position entirely to the driver. Its variable ratio
    * gives extra lock in the direction of a slide for keyboard recovery. */
-  private freeSteering(c:Car,request:number,control:number,lock:number,active:number,dt:number,demand:number){
+  private freeSteering(c:Car,request:number,control:number,lock:number,active:number,dt:number,demand:number,direct:number){
     const {spec,forwardSpeed:u,speed}=c
     this.initiated=this.committed=0
     // Sport steering. Outside the elastic region a rolling tyre wants
@@ -77,16 +78,24 @@ export class Actuators {
       sideslipRate*(.146+.089*power-drag*.044),-1.3,1.3)
     const alignment=slide*moving*sat(active*3)
     const resistance=1-(.154+.49*ease((lock-.102)/.25))*alignment
-    const extra=active===0 && control*rear>0 ? Math.min(.51,Math.abs(rear)*.913):0
+    // The Raw rack needs extra lock to catch a broad slide. Giving it the
+    // entire drift ratio in a small lane change can start a second slide.
+    // No steering is applied without the driver's own countersteer input.
+    const extra=active===0&&control*rear>0?Math.min(.51,Math.abs(rear)*
+      (.913*(1-direct*(1-ease((Math.abs(rear)-.14)/.12))))):0
     const looseLock=lock*resistance+extra+drag*.028
     const leverage=Math.max(.035,.206+.046*bias+.036*clamp(this.pathAccel,-5,5))
     const tightLock=lock*(1-alignment)+leverage*alignment
     const driver=control*(looseLock+(tightLock-looseLock)*power)
     const overspeed=ease((speed-16)/15)
     const centering=(1-ease(Math.abs(control)*2.1))*clamp(rear*.246-c.yawRate*.064,-.068,.068)*(.55+(1-.55)*ease((Math.abs(rear)-.014)/.062))
+    // A powered flick can leave a low-speed slide going after the keys
+    // are released. Increase the centring torque as the rack unwinds,
+    // then fade to normal. Leave a single turn or handbrake entry alone.
+    const unwindGain=direct*3.25*ease((speed-8)/10)*(1-ease((speed-16)/22.5))*demand*ease(this.reversal*2)
     const excess=c.yawRate-clamp(c.yawRate,-10.7/Math.max(6,speed),10.7/Math.max(6,speed))
     const feedback=clamp(sideslipRate*.044,-.05,.05)*ease((Math.abs(rear)-.013)/.086) +
-      centering*overspeed - overspeed*clamp(excess*.136,-.075,.075)
+      centering*(overspeed+unwindGain) - overspeed*clamp(excess*.136,-.075,.075)
     // At full power a spinning rear axle is sensitive even to road camber.
     // Only arm from a near standstill. A throttle stab at corner exit must
     // never add this extra caster. Steering, lifting or braking disarms it.
@@ -100,7 +109,13 @@ export class Actuators {
     const caster=spinning*clamp(rear*.62-c.yawRate*.16,-.036,.036)
     const desired=catchSlip*alignment + (feedback+caster)*moving*sat(active*3)*(1-slide)*(1-drag)
     this.counter=damp(this.counter,desired,36,dt)
-    const wheel=clamp(driver+this.counter,-.681,.681)
+    // During a quick change of direction, the hubs still travel towards
+    // the outside of the previous bend. Turn through that slip angle so
+    // the front contact patches can develop force in the new direction.
+    // Always use the finite rack rate below, including during a reversal.
+    const opposing=direct*ease(-request*c.yawRate*9)*ease(request*front*42)*ease((speed-12)/11)*
+      (1-drag)*(1-ease((Math.abs(rear)-.21)/.2))*sat(active*3)
+    const wheel=clamp(driver+this.counter+opposing*clamp(front*.85,-.10,.10),-.681,.681)
     c.steer+=clamp(wheel-c.steer,-2.61*dt,2.61*dt)
     this.correction=0
     const slow=1-ease((speed-8)/9)
@@ -126,7 +141,23 @@ export class Actuators {
     // At low speed allow the rear tyres to keep spinning under power.
     // As the car gathers speed, restore longitudinal grip progressively.
     const trim=(1-power*(.406-.056*bias))*(1-.25*drag*(1-power))
-    if(!fieldLoad)return roadCut*trim
+    if(!fieldLoad){
+      // A held binary accelerator can use up all of the rear grip. Ease
+      // power as the axle starts to slide, then give control back for
+      // deliberate oversteer. Handbrake entries and donuts stay available.
+      const movingFast=ease((speed-16)/13)
+      const tipOut=spec.drive==='RWD'?.25*opposing*(1-ease((Math.abs(rear)-.09)/.14))*ease((speed-14)/9):0
+      const reserve=direct*.24*ease((Math.abs(control)-.48)/.45)*movingFast*
+        ease((Math.abs(rear)-.021)/.064)*(1-ease((Math.abs(rear)-.128)/.1))*(1-drag)
+      // In the lower gears a powered left/right flick can keep both rear
+      // tyres spinning through the change of direction. Briefly ease the
+      // pedal until yaw reverses. Keep throttle for a held powerslide.
+      const unload=spec.drive==='RWD'&&c.surface==='asphalt'&&this.reversal>0?
+        .75*direct*ease(this.reversal*2)*ease((demand-.5)*2)*(1-drag)*
+        ease((speed-10)/4)*(1-ease((speed-20)/7))*ease(-request*c.yawRate*9)*
+        ease((Math.abs(rear)-.045)/.068)*(1-ease((Math.abs(rear)-.22)/.13)):0
+      return Math.max(roadCut*trim,tipOut,reserve,unload)
+    }
     // A bump can unload just one tyre. Favour the wheel still carrying
     // weight so the engine keeps pulling. Allow extra spin to get moving,
     // then work closer to the tyre's peak to keep some grip for steering.
@@ -147,8 +178,9 @@ export class Actuators {
     } else if (gas > .05 && u > -.4) this.reverse = false
     const demand = this.reverse ? stop : gas, pedal = this.reverse ? gas : stop
 
-    // A variable-ratio rack reserves its first 100 ms of motion for small
-    // corrections. Travel after that ramps faster to meet a committed turn.
+    // Rate, centring and ratio are independent. Recover the previous lock
+    // quickly on a reversal. Keep the same maximum angle and a progressive
+    // first few degrees of travel for short taps and analogue inputs.
     const request = clamp(input.steer,-1,1)
     const aim = request * (.88 + .12 * Math.abs(request))
     const fast = sat((speed-14)/22)
@@ -158,18 +190,28 @@ export class Actuators {
     const catchUp=input.stability===0&&c.slip*request>0?ease((Math.abs(c.slip)-.05)/.15):0
     const fastRate=input.stability===undefined||input.stability===1?1.4:1.32
     const quick=input.stability&&input.stability<1 ? 3.4*hand : 0
-    const rate = crossing ? 8.5+catchUp*4.4 : returning ? 6.7 :
+    const response=clamp(input.steerResponse??1,0,1.4)
+    // Powerful rear-drive cars can break traction on a single short tap
+    // in the lower gears. Let the rack build speed with road speed.
+    const sensitive=spec.drive==='RWD'?ease((spec.power/spec.mass-.175)/.034)*(1-ease((speed-21)/16)):0
+    const boost=response*(.4+.6*ease((speed-14)/13))*(c.surface==='asphalt'?1:.3)
+    const rise=boost*(1-.85*sensitive)*(.82+.18*demand)
+    const release=1+.98*boost*(1-sensitive)
+    const exchange=boost*(.66+.34*ease((speed-14)/9))
+    const flick=crossing&&amount>.18&&Math.abs(request)>.42&&demand>.6
+    this.reversal=hand>.04||demand<.15?0:flick?1:Math.max(0,this.reversal-dt/1.8)
+    const rate = crossing ? 8.5*(1+exchange)+catchUp*4.4 : returning ? 6.7*release :
       catchUp*4.7+quick+
-      (4.44 - fastRate*fast) + (2.12 + .18*fast)*sat((amount-.15)/.38)
-    const response = returning ? 21 : 25+quick*4
-    this.rack += clamp((aim-this.rack)*Math.min(1,dt*response),-dt*rate*(spec.setup?.rack??1),dt*rate*(spec.setup?.rack??1))
+      (4.44-fastRate*fast)*(1+.63*rise)+(2.12+.18*fast)*sat((amount-.15)/.38)
+    const tracking=returning?21*release:25*(1+.63*rise)+quick*4
+    this.rack += clamp((aim-this.rack)*Math.min(1,dt*tracking),-dt*rate*(spec.setup?.rack??1),dt*rate*(spec.setup?.rack??1))
     const lock = steeringLock(spec.wheelbase,speed)
-    const ratio = 1 - (.085 + .41*fast)*(1-this.rack*this.rack)
+    const ratio = 1 - (.085 + .41*fast-.105*rise)*(1-this.rack*this.rack)
     const control = this.rack*ratio
 
     const stability=sat(input.stability??1)
     if(stability<1){
-      const cut=this.freeSteering(c,request,control,lock,stability,dt,demand)
+      const cut=this.freeSteering(c,request,control,lock,stability,dt,demand,sat(response))
       if(pedal>.02||hand>.02)this.launchTime=0
       this.pedals(c,pedal,demand*sat(1-pedal*4),cut,.92,dt)
       return

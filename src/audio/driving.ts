@@ -95,12 +95,24 @@ export function rainLevels(rain:number, forward:number, cabin:number, bonnet:boo
   }
 }
 
-class Road {
+/** A compressed pressure curve. Preserve the low-speed tyre sound and
+ * leave headroom for the fastest cars beyond 200 km/h. Units are m/s. */
+export function roadPressure(speed: number) {
+  const pace = sat(speed / 54)
+  const v = speed / (200 / 3.6)
+  const pressure = 1.62 * v * v / (.62 + v * v)
+  return pace + (pressure - pace) * ease((speed - 9) / 20)
+}
+
+export class Road {
   private readonly stoneSide: StereoPannerNode
   private readonly spraySide: StereoPannerNode
   private readonly slipSide: StereoPannerNode
   private readonly layers
   private readonly shell: BiquadFilterNode
+  private readonly tread: BiquadFilterNode
+  private readonly wake: BiquadFilterNode
+  private readonly windowSide: StereoPannerNode
   private readonly blade: StereoPannerNode
   private readonly wheels: GainNode
   private readonly air: GainNode
@@ -114,12 +126,16 @@ class Road {
   private previous = 0
   private roadDistance = 0
   private nextJoint = 18
+  private texture = 0
   private blend = 0
 
   constructor(stage: Stage, private banks: Banks, at: number) {
     this.wheels = gain(stage.motor, 1)
     this.air = gain(stage.world, 1)
     this.shell = filter(this.air, 12500)
+    this.tread = filter(this.wheels, 900, 'peaking', .83)
+    this.windowSide = pan(this.air)
+    this.wake = filter(this.windowSide, 820, 'bandpass', .72)
     this.blade = pan(filter(this.air,1040,'bandpass',.58))
     this.stoneSide = pan(this.wheels)
     this.spraySide = pan(this.wheels)
@@ -127,13 +143,16 @@ class Road {
     this.previous = at
     this.nextBird = at + 2.2 + this.rand()*5
     this.layers = {
-      paving: new Layer(banks,'paving',this.wheels,at),
+      paving: new Layer(banks,'paving',this.tread,at),
       gravel: new Layer(banks,'gravel',this.stoneSide,at),
       loose: new Layer(banks,'loose',this.wheels,at),
       water: new Layer(banks,'spray',this.spraySide,at),
       rubber: new Layer(banks,'rubber',this.slipSide,at),
       squeal: new Layer(banks,'squeal',this.slipSide,at),
       wind: new Layer(banks,'wind',this.air,at),
+      // Separate stretch of the stereo recording for turbulent flow around
+      // the mirrors. The broadband outside wind continues under it.
+      stream: new Layer(banks,'wind',this.wake,at,1.3,.437),
       cabin: new Layer(banks,'cabin',this.air,at),
       rain: new Layer(banks,'downfall',this.shell,at,banks[2]?1:.81,.17),
       roof: new Layer(banks,'roof',this.air,at,1,.43),
@@ -150,16 +169,24 @@ class Road {
     this.previous = at
     const contact = surfaceMix(car)
     const n = sat(car.speed/54), travel = sat(car.speed/28)**.72
+    const pressure = roadPressure(car.speed)
+    const fast = ease((car.speed-14)/57)
     const touchdown = car.landing
     const skid = car.grounded ? sat(car.skid) : 0
     const x = this.layers
     move(this.stoneSide.pan, contact.stonePan, at, .039)
     move(this.slipSide.pan, contact.gripPan, at, .035)
-    const roll = .41 + car.speed / 42
+    // Let the texture change gently between patches of road. At constant
+    // speed this keeps a short sample from repeating with clockwork timing.
+    const roll = (.41 + car.speed / 42 + .17*fast) * (1 + .021*fast*this.texture)
     const dry = contact.paved > .91 ? skid : Math.min(skid,contact.drySlip + .042)
     const wear = (car.brake * .32 + .75 * dry) * ease(car.speed/8)
     const grip = Math.min(1, .77 * dry + wear * .5)
-    x.paving.set(at, contact.paved * .172 * n**.76 * (1+.29*town) * (1-.42*wet), roll)
+    // Air squeezed out at the contact patch brightens with rolling speed.
+    // Keep this on the suspension and cabin bus, separate from free air.
+    move(this.tread.frequency, 520 + 540 * roll, at, .05)
+    move(this.tread.gain, 5.2 * fast, at, .05)
+    x.paving.set(at, contact.paved * .172 * pressure**.76 * (1+.29*town) * (1-.42*wet), roll, .023, .087)
     x.gravel.set(at, Math.sqrt(contact.gravel) * (.278*travel + .203*skid + .066*n),
                    .43 + car.speed / 34 + skid*.29, .018)
     x.loose.set(at, Math.sqrt(contact.loose) * (.281*travel + .165*skid + .085*n),
@@ -196,12 +223,14 @@ class Road {
     if (car.grounded && car.speed > 5 && at >= this.nextBump && (seam || compression)) {
       const key = bumps[Math.floor(bumps.length*this.rand())]
       const level = Math.max(compression ? .064 + .17*sat((contact.bump-3)/7) : 0,
-        (.038 + .041*town + .095*soil) * (.47 + this.rand()*.5) * travel)
+        (.038 + .041*town + .095*soil + .047*fast*contact.paved) * (.47 + this.rand()*.5) * travel)
       const side = this.rand()-.5
       shot(this.wheels, this.banks, key, at, level, .88 + this.rand()*.34, side)
       if (seam) shot(this.wheels, this.banks, key, at+car.spec.wheelbase/car.speed, level*.63, 1.17, side*.77)
       this.nextBump = at+.114
-      this.nextJoint = this.roadDistance+(22 + this.rand()*71)/(1+town*1.76+soil*7.9)
+      const patch = this.rand()
+      this.texture = 2*patch - 1
+      this.nextJoint = this.roadDistance+(22 + patch*71)/(1+town*1.76+soil*7.9)
     }
     this.lastLoad = contact.bump
 
@@ -209,9 +238,18 @@ class Road {
     this.blend += ((cabin ? 1 : 0) - this.blend) * (1 - Math.exp(-dt*13))
     const outside = 1 - this.blend*.68
     const gust = .81 + .19*Math.sin(at*.836 + .62*Math.sin(at*.631))
-    const breeze = (.197*n**1.53 + .074*n + .099*wind**1.65*gust) * outside
-    x.wind.set(at, breeze, .82 + n*.39 + wind*.09, .134)
-    x.cabin.set(at, (.039 + .113*n + .05*car.throttle) * this.blend, .92 + n*.23, .102)
+    const breeze = (.197*pressure**1.53 + .074*pressure + .099*wind**1.65*gust) * outside
+    x.wind.set(at, breeze, .82 + pressure*.39 + wind*.09 + .078*fast*(gust-.81), .134)
+    // The wake spreads across both ears under acceleration, outside the
+    // centred engine. A closed window rolls its upper band down. Yaw and
+    // sideslip move the pressure towards the exposed side of the car.
+    const broadside = clamp(car.sideSpeed/19 + .18*car.yawRate, -1, 1)
+    move(this.windowSide.pan, .38*broadside, at, .074)
+    move(this.wake.frequency, (680 + 750*fast)*(1-.29*this.blend), at, .093)
+    x.stream.set(at, fast*(.724-.11*this.blend)*(1-.13*rain+.11*Math.abs(broadside)),
+      1.21 + .69*pressure + .08*gust, .096, .084)
+    x.cabin.set(at, (.039 + .113*pressure + .026*fast + .05*car.throttle) * this.blend,
+      .92 + pressure*.23 + .064*fast*(gust-.81), .102)
     const levels = rainLevels(rain,car.forwardSpeed,this.blend,view==='bonnet'||view==='hood',plume)
     // The closed cabin filters the outdoor wash, leaving taps on the body
     // and fine hits on the glass in the foreground. All three bed lengths differ.
@@ -224,8 +262,8 @@ class Road {
     // The blades run intermittently in a shower. Their actual stroke drives
     // both the speed of the water being swept aside and its stereo position.
     const sweep = Math.abs(Math.sin(Math.PI*wiperPhase))
-    const pressure = this.blend*(wiperPhase>1?.067:.092)
-    x.sweep.set(at, pressure*sweep**1.4,undefined,.024)
+    const bladePressure = this.blend*(wiperPhase>1?.067:.092)
+    x.sweep.set(at, bladePressure*sweep**1.4,undefined,.024)
     if(sweep>0&&this.blend>.01)move(this.blade.pan,.24*Math.cos(Math.PI*wiperPhase),at,.027)
     x.tide.set(at, (.076-.049*n+.039*wind) * coast * outside, .92+.17*wind, .41)
     x.field.set(at, (.045-.021*n) * (1-.74*coast) * outside * (1-.65*night), 1, .43)

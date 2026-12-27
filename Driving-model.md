@@ -4,6 +4,8 @@ The starting number 7 **Sund Vind 6** is rear-wheel drive. Six different GT live
 
 ## Try it at Rønne
 
+**O → Steering** changes how quickly you wind on lock, return to centre and swap direction. Start with **Direct**. A short tap makes a small adjustment. Use **Quick** for faster steering, or **Smooth** for the original response. This choice works independently of Raw, Sport and Assisted handling.
+
 With **Sport** selected under **O → Handling**, press **K** then **Enter** for the test pad. Use **T** to watch the contact loads, slip, pedals and g meter.
 
 - **Donut.** Hold **W+A** or **W+D** from rest on the pad. The rear tyres should spin up and draw two dark arcs. The skidpad counts turns while you hold a power slide in the same direction. It also shows peak sideslip. Let go of the steering key, keep some power on and give the tyres a moment to find grip.
@@ -48,7 +50,11 @@ The dirt ramps are part of the [terrain](src/world/playground.ts). When the susp
 
 [Input assistance](src/drive/controls.ts) is separate from the body integrator. Raw leaves slides to the driver. Sport weights steering and power delivery according to wheel slip and the direction in which each front hub is travelling. For straight launches from below 4 m/s in a rear-drive car, Sport adds up to 2.1° of caster correction as the driven tyres spin. Steering, braking or lifting cancels that correction. Assisted can also feather the throttle and brake individual wheels. All three send commands to the steering rack and driveline. The driver aids have no race-route input. The [opponent](src/race/ai.ts) reads the course and sends its own inputs to the same physics model.
 
+Direct and Quick change the steering rate and ratio near centre. The maximum steering lock, suspension, tyre model and body inertia are shared with Smooth. The extra response is smaller on loose ground. Sport allows the front wheels to turn through the previous slip angle during a rapid reversal. In a rear-drive car on asphalt, it can also ease power briefly when the rear is sliding and the new steering input opposes the yaw. The steering and pedal helpers leave handbrake entries and sustained power slides available. Raw only gives extra steering lock during a slide if the driver countersteers. Rivals and traffic retain the original rate.
+
 ## What we measured
+
+In a full-throttle keyboard test at **100 km/h**, the starter built 0.30 g of lateral acceleration in **117 ms** with Direct, down from 167 ms. It moved 49 cm sideways in the first half-second, up from 39 cm. The time to change the actual direction of travel by one degree fell from 242 to 200 ms. At **200 km/h**, the same change still takes 292 ms, about 16 m of road. See [the steering review](research/Vehicle-judge.md) for all ten cars, real corners and wet-road corrections. These timings measure the simulation and exclude display latency.
 
 In a fresh keyboard run at the airfield, the GT averaged roughly **49° of body slip in a 3.3 m circle**. Road speed was about 19 km/h while the driven wheels were turning at the equivalent of 48 km/h. A separate 70 km/h handbrake entry reached about 45° with steering applied before the pull. Initiating the steering and handbrake simultaneously gives a smaller angle. These figures describe specific test inputs. Different entries and surfaces give different angles.
 
@@ -63,6 +69,7 @@ Run these commands from the game directory with dependencies installed.
 ```sh
 npm run test:drive
 node --import tsx tests/expert-drive.ts --verify
+node --import tsx tests/response-judge.ts --verify
 node --import tsx --test tests/breakaway.test.ts tests/collection.test.ts tests/playground.test.ts
 node --import tsx --test tests/rotation.test.ts tests/fields.test.ts tests/shift-hunt.test.ts tests/sport.test.ts tests/manual.test.ts
 node --import tsx tests/judge-handbrake.mjs local src/drive --full --exits

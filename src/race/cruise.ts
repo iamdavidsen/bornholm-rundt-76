@@ -121,7 +121,7 @@ class Trip {
 
 class Motorist implements Entry {
   readonly car: Car
-  readonly input: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: false, stability: 1 }
+  readonly input: DriveInput = { throttle: 0, brake: 0, steer: 0, steerResponse: 0, handbrake: false, stability: 1 }
   readonly pace: number
   trip!: Trip
   s = 0

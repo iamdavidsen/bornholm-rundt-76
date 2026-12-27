@@ -3,7 +3,7 @@ import {timing,skySummary,weatherMark} from './forecast'
 import type {IslandClock} from '../race/sky'
 import {categories,type Event as RaceEvent} from '../race/events'
 import type {Career} from '../profile'
-import {jumpTargets,difficulty,catalog,showroom,cameraNames,handlingModes,qualityNames,scaleNames} from '../profile'
+import {jumpTargets,difficulty,catalog,showroom,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames} from '../profile'
 import {VEHICLES,type VehicleSpec} from '../render/vehicles'
 import {SPECS} from '../drive/spec'
 import {distance,formatTime,credits} from '../math'
@@ -282,6 +282,7 @@ export function settings(d:Drive,backend:string,qualityInfo:string,clock:IslandC
       <div>
         ${rivals(c,!!d.session)}
         ${switcher('Handling','assist',handlingModes[o.handling].name,handlingModes[o.handling].tip)}
+        ${switcher('Steering','steering',steeringModes[o.steering].name,steeringModes[o.steering].tip)}
         ${switcher('Gearbox','gearbox',o.manual?'Manual':'Auto',o.manual?'Q / E or D-pad ↓ / ↑ · Auto clutch':'')}
         ${switcher('Audio','sound',o.muted?'Muted':'On')}
         ${slider('Volume','volume',o.volume)}

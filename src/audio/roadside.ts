@@ -9,6 +9,7 @@ export interface RoadSurvey {
 
 interface Fixture extends XZ {
   board: boolean
+  variation: number
   next: number
 }
 
@@ -34,7 +35,10 @@ export class Roadside {
   set(survey: RoadSurvey) {
     this.bins.clear()
     const add = (site: XZ, board: boolean) => {
-      const fixture = {x:site.x, z:site.z, next:0, board}
+      // Real reflector pairs can pass every third of a second. Vary their
+      // timbre slightly, repeatably by position, keeping the surveyed timing.
+      const variation = Math.sin(site.x * 2.311 + site.z * 1.917)
+      const fixture = {x:site.x, z:site.z, next:0, board, variation}
       const cell = key(site.x, site.z)
       const list = this.bins.get(cell)
       if (list) list.push(fixture)
@@ -55,11 +59,11 @@ export class Roadside {
         const pass = passTime(p.x-car.x,p.z-car.z,-car.vx,-car.vz)
         if (!pass) continue
         const side = pass.x * Math.cos(heading) + pass.z * Math.sin(heading)
-        const speed = ease((pass.speed-20)/42)
+        const speed = ease((pass.speed-20)/59)
         const visible = 1 - ease((pass.distance-1.6)/9.3)
-        const intensity = speed * visible * (inside ? .62 : 1)
-        const rate = (p.board ? 1.18 : 1.69) + .75 * speed
-        const level = (p.board ? .241 : .132) * intensity
+        const intensity = speed * visible * (inside ? .66 : 1)
+        const rate = (p.board ? 1.14 : 1.65) + speed + .16*p.variation
+        const level = (p.board ? .412 : .218) * intensity * (1 - .15*p.variation)
         const azimuth = Math.sign(side) * .88 * sat(Math.abs(side)/2)
         shot(bus, banks, side > 0 ? 'rush1' : 'rush0', at+Math.max(0,pass.time-.14/rate),
              level,rate,azimuth)

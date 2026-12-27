@@ -57,6 +57,10 @@ in Sport mode, hold W and A or D from rest. For a handbrake turn, start steering
 at 70–90 km/h. Tap Space for about a third of a second, then add power. Let
 the steering unwind as the tail starts to slide.
 
+Press O and choose Steering. Direct is the default. Quick turns in faster.
+Smooth retains the original response. Handling controls driving assists
+separately. Set Camera motion to zero to disable speed zoom and blur.
+
 KEYS
 
 W / S        Accelerate / brake, then hold to reverse

@@ -151,13 +151,19 @@ export class Director {
     const rear=input.rear
     if(reset){
       this.boomAngle.reset(car.heading);this.height.reset(car.y);this.pitch.reset(car.pitch)
-      this.bank.reset(car.roll);this.speed=v;this.turn=0
+      this.bank.reset(car.roll);this.speed=car.speed;this.turn=0
       this.tilt.reset(0);this.kick.reset(0);this.surge.reset(0);this.arc.reset(0)
       this.lateral.reset(0);this.glance.reset(0);this.obstruction.reset(0)
       this.lastView=view;this.stamp=stamp;this.reverse=false;this.orbit=this.elevation=this.hold=0
     }
     this.look(input,dt)
-    this.speed=damp(this.speed,v,6.2,dt)
+    // Road speed is in m/s. Let the lens open through the upper gears.
+    // The second curve starts around 100 km/h. Back it off on ultrawide
+    // displays, where the base projection already exposes the periphery.
+    this.speed=damp(this.speed,car.speed,5,dt)
+    const pace=ease((this.speed-4)/75),rush=ease((this.speed-27)/43)
+    const format=(.76+.24*ease((c.aspect-.55)/.79))*(1-.46*ease((c.aspect-2.03)/1.52))
+    const lens=(pace*14+rush*6.2)*format*motion
     // The chase boom tracks the mass travelling along the road. Leave
     // enough separation from the shell to see it rotate about its CG.
     // Analytic critically damped spring, independent of render cadence.
@@ -170,10 +176,10 @@ export class Director {
     const orbiting=this.arc.to(circling,10,dt)
     const follow=align+(1-align)*orbiting*.79
     const goal=car.heading+clamp(car.slip,-1.07,1.07)*(.68+.21*slide)*follow
-    const chase=this.boomAngle.to(goal,mix(28,22,v)+7*(1-motion)+3*slide,dt,true)
+    const chase=this.boomAngle.to(goal,mix(38,32,v)+5*(1-motion)-4*slide,dt,true)
     const surge=this.surge.to(clamp(car.longitudinal/9.81,-1.13,1),13,dt)
     const load=this.lateral.to(clamp(car.lateral/9.81,-1.21,1.21)*align,14,dt)
-    const lookIn=this.glance.to(clamp(.031*car.yawRate*align+.012*load,-.05,.05)*(1-.86*slide),17,dt)*motion
+    const lookIn=this.glance.to(clamp(.031*car.yawRate*align+.012*load,-.05,.05)*(1-.86*slide),25,dt)*motion
 
     // Keep the horizon readable. The long grade passes through, wheel
     // chatter stays in the car, and a landing settles once without ringing.
@@ -206,7 +212,7 @@ export class Director {
       this.heading=car.heading+clamp(this.orbit,-1.47,1.47)+lookIn*(cabin?1.18:1)
       const pitch=(cabin?-.142:-.071)+gradePitch-this.elevation*.54-dip
       c.rotation.set(pitch,-this.heading,bank*(cabin?.46:.34)*motion,'YXZ')
-      this.lens(.025,(cabin?64:58)+this.speed*7*motion+wide)
+      this.lens(.025,(cabin?64:58)+lens*(cabin?.68:.92)+wide)
       return
     }
     const low=view===1
@@ -219,15 +225,22 @@ export class Director {
     const slope=clamp(grade*.86,-.25,.25)
     const br=tilt*.65
     const lift=orbiting*motion*(low?.42:1)
-    const r=(low?5.76:6.42)+1.55*lift+this.speed*.71*motion+(car.spec.length-4.3)*.51+wide*.077-br*6+surge*.17*motion
+    // Lower the eye into the fast road texture and pass closer to the
+    // body as the field widens. Preserve the roof sightline of taller cars.
+    // Use the damped orbit for donuts so a slide never snaps the boom.
+    const tuck=rush*motion*(1-.84*orbiting)*format
+    const tall=Math.max(0,rig.spec.height-1.33)
+    const r=(low?5.76:6.42)+1.55*lift+.37*pace*motion-(low?.7:1.04)*tuck+
+      (car.spec.length-4.3)*.51+wide*.077-br*6+surge*.17*motion
     const elev=this.elevation-slope
-    const y=(low?1.53:2.44)+1.64*lift+this.speed*motion*.34+Math.sin(elev)*r+.42*Math.tanh(heave/.42)+br*2
-    const gaze=(low?.052:.138)+.146*lift+elev+br*.64+dip
+    const y=(low?1.53:2.44)+tall*(low?.91:.58)+1.64*lift+pace*motion*.21-(low?.16:.78)*tuck+
+      Math.sin(elev)*r+.42*Math.tanh(heave/.42)+br*2
+    const gaze=(low?.052:.138)+tall*(low?.123:.081)+.146*lift+elev+br*.64+dip-(low?.018:.075)*tuck
     this.boom(car,h,r*Math.cos(elev),y,gaze,-clamp(load*.011+bank*.12,-.042,.042)*motion,true,dt)
-    const glance=lookIn*.71*Math.max(0,Math.cos(this.orbit))*(turn?0:1)
+    const glance=lookIn*.97*Math.max(0,Math.cos(this.orbit))*(turn?0:1)
     this.heading+=glance
     c.rotation.y=-this.heading
-    this.lens(.088,(low?52:54)+wide+(ease(this.speed)*11.6+surge*.28)*motion)
+    this.lens(.088,(low?52:54)+wide+lens+surge*.28*motion)
   }
 }
 

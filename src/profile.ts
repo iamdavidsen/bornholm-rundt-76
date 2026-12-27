@@ -9,16 +9,16 @@ export const showroom:Body[]=['gt','rally','rs','wedge','dune','pickup','sprint'
 // Measured in Sport with tests/expert-drive.ts --verify. Grip is lateral g
 // at a 165 km/h corner entry. Climb is elapsed seconds up the 300 m meadow.
 export const catalog={
-  gt:{price:0,tag:'Grand tourer',description:'Brake before the bend. The rear-drive six will swing the tail wide if you get on the power early.',top:229,launch:5.00,grip:1.00,climb:17.49},
-  rally:{price:5900,tag:'Rally special',description:'Short gearing, all-wheel drive and long travel for loose gravel and rough tracks.',top:194,launch:5.15,grip:.96,climb:13.29},
-  rs:{price:9200,tag:'Touring car',description:'Light and precise. Front-wheel traction pulls you out of the tightest town corners.',top:215,launch:5.67,grip:1.03,climb:16.60},
-  wedge:{price:15500,tag:'Mid-engine GT',description:'The engine sits just behind you. Brake in a straight line and ease onto the power as you unwind the wheel.',top:249,launch:4.57,grip:1.06,climb:17.02},
-  dune:{price:3200,tag:'Sand buggy',description:'Short gears and all the weight over the rear wheels. Let the nose float over the dunes, then flick the tail around.',top:178,launch:5.22,grip:.87,climb:13.71},
-  pickup:{price:8600,tag:'Cross-country V8',description:'Tall tyres, long springs and four driven wheels. Turn in early and let the big V8 pull you up a broken hillside.',top:204,launch:5.33,grip:.79,climb:13.28},
-  sprint:{price:2600,tag:'Club hatch',description:'The lightest car here. Lift to tuck the nose into a tight corner, then rev the little four all the way out.',top:183,launch:6.80,grip:.98,climb:16.86},
-  muscle:{price:11700,tag:'Muscle coupe',description:'A seven-litre V8 and a locking rear axle. Squeeze the throttle to hold a slide or floor it to light up the tyres.',top:254,launch:6.23,grip:.88,climb:21.29},
-  arrow:{price:24800,tag:'Endurance racer',description:'A light mid-engine prototype on racing tyres. The faster you go the harder its wings press it into the road.',top:291,launch:4.06,grip:1.39,climb:17.16},
-  estate:{price:13800,tag:'Turbo estate',description:'Keep the turbo spinning. Most of the torque goes to the rear, with front drive to pull you out of a gravel slide.',top:229,launch:4.66,grip:.95,climb:13.33}
+  gt:{price:0,tag:'Grand tourer',description:'Brake before the bend. The rear-drive six will swing the tail wide if you get on the power early.',top:229,launch:5.00,grip:1.02,climb:17.45},
+  rally:{price:5900,tag:'Rally special',description:'Short gearing, all-wheel drive and long travel for loose gravel and rough tracks.',top:194,launch:5.15,grip:0.97,climb:13.29},
+  rs:{price:9200,tag:'Touring car',description:'Light and precise. Front-wheel traction pulls you out of the tightest town corners.',top:215,launch:5.67,grip:1.04,climb:16.64},
+  wedge:{price:15500,tag:'Mid-engine GT',description:'The engine sits just behind you. Brake in a straight line and ease onto the power as you unwind the wheel.',top:249,launch:4.57,grip:1.07,climb:17.07},
+  dune:{price:3200,tag:'Sand buggy',description:'Short gears and all the weight over the rear wheels. Let the nose float over the dunes, then flick the tail around.',top:178,launch:5.22,grip:0.87,climb:13.71},
+  pickup:{price:8600,tag:'Cross-country V8',description:'Tall tyres, long springs and four driven wheels. Turn in early and let the big V8 pull you up a broken hillside.',top:204,launch:5.33,grip:0.80,climb:13.25},
+  sprint:{price:2600,tag:'Club hatch',description:'The lightest car here. Lift to tuck the nose into a tight corner, then rev the little four all the way out.',top:183,launch:6.80,grip:0.99,climb:16.87},
+  muscle:{price:11700,tag:'Muscle coupe',description:'A seven-litre V8 and a locking rear axle. Squeeze the throttle to hold a slide or floor it to light up the tyres.',top:254,launch:6.23,grip:0.89,climb:21.39},
+  arrow:{price:24800,tag:'Endurance racer',description:'A light mid-engine prototype on racing tyres. The faster you go the harder its wings press it into the road.',top:291,launch:4.06,grip:1.41,climb:16.98},
+  estate:{price:13800,tag:'Turbo estate',description:'Keep the turbo spinning. Most of the torque goes to the rear, with front drive to pull you out of a gravel slide.',top:229,launch:4.66,grip:0.96,climb:13.33}
 } as const
 // One prize per distance, even when the driver changes car or livery.
 export const jumpTargets=[
@@ -37,9 +37,14 @@ export const handlingModes=[
   {name:'Sport',stability:.44,cornerHelp:0,tip:'Light steering help, no auto braking'},
   {name:'Assisted',stability:1,cornerHelp:1,tip:'Stability control and corner braking'}
 ] as const
+export const steeringModes=[
+  {name:'Smooth',response:0,tip:'Original progressive steering'},
+  {name:'Direct',response:1,tip:'Quicker turn-in and direction changes'},
+  {name:'Quick',response:1.36,tip:'Fastest response to short inputs'}
+] as const
 export const cameraNames=['Chase','Low chase','Bonnet','Cockpit']
 export interface Preferences {
-  volume:number; muted:boolean; quality:number; resolution:number; light:number; wet:boolean; difficulty:number; view:number; racingLine:boolean; handling:number; manual:boolean; units:'km/h'|'mph'; motion:number; bloom:number
+  volume:number; muted:boolean; quality:number; resolution:number; light:number; wet:boolean; difficulty:number; view:number; racingLine:boolean; handling:number; steering:number; manual:boolean; units:'km/h'|'mph'; motion:number; bloom:number
 }
 export interface RecordEntry {place:number;time:number;runs:number;earned:number;car:number}
 export interface Location {x:number;z:number;heading:number}
@@ -66,7 +71,7 @@ export interface Winnings {
 export function fresh():Progress{
   return {cash:3500,owned:['gt'],current:0,mileage:0,topSpeed:0,total:0,
     visited:['fyr'],spots:[],records:{},jumps:{},position:null,sky:worldPlan(),skies:{},options:{
-      volume:.84,muted:false,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,handling:1,manual:false,units:'km/h',motion:.65,bloom:.65
+      volume:.84,muted:false,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65
     }}
 }
 function num(v:unknown,base=0){return typeof v==='number'&&Number.isFinite(v)?v:base}
@@ -101,6 +106,7 @@ export function restore(raw:string):Progress{
   s.options={
     volume:sat(num(opts.volume,.84)),muted:opts.muted===true,quality:clamp(num(opts.quality)|0,0,qualityNames.length-1),resolution:clamp(num(opts.resolution)|0,0,scaleNames.length-1),
     difficulty:clamp(num(opts.difficulty)|0,0,difficulty.length-1),view:clamp(num(opts.view)|0,0,cameraNames.length-1),
+    steering:clamp(num(opts.steering,1)|0,0,steeringModes.length-1),
     light:clamp(num(opts.light)|0,0,lightNames.length-1),wet:opts.wet===true,manual:opts.manual===true,racingLine:opts.racingLine!==false,handling:clamp(num(opts.handling,1)|0,0,handlingModes.length-1),units:opts.units==='mph'?'mph':'km/h',motion:sat(num(opts.motion,.65)),bloom:sat(num(opts.bloom,.65))
   }
   s.sky=readPlan(data.sky,worldPlan(moments[s.options.light].hour,s.options.wet?'damp':'changing'))

@@ -25,6 +25,8 @@ export function weatherGrip(surface: Surface, damp: number, rain: number) {
 export interface DriveInput {
   /** -1 left, +1 right */
   steer: number
+  /** 0 keeps the original progressive rack, 1 is the direct player setting. */
+  steerResponse?: number
   /** Pedals 0..1. Hold brake through a stop to reverse, throttle to drive forward. */
   throttle: number
   brake: number

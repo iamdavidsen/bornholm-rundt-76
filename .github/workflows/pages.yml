@@ -30,6 +30,8 @@ jobs:
       - run: npm test
       - name: Check all ten cars with keyboard inputs
         run: node --import tsx tests/expert-drive.ts --verify
+      - name: Check turn-in, direction changes and handbrake response
+        run: node --import tsx tests/response-judge.ts --verify
       - run: npm run build
       - run: npm run check:pages
       - name: Package the site

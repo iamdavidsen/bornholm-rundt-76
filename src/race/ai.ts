@@ -123,7 +123,7 @@ export class Driver {
   private readonly phase: number
   private readonly gridIndex: number
   private readonly controls: DriveInput = {
-    steer: 0, throttle: 0, brake: 0, handbrake: false, cornerHelp: 0, stability: 1
+    steer: 0, steerResponse: 0, throttle: 0, brake: 0, handbrake: false, cornerHelp: 0, stability: 1
   }
   private readonly traffic: Traffic[] = []
   private readonly launchDelay: number
