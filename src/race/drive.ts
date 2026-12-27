@@ -8,6 +8,7 @@ import {project,sample,type RouteSample} from './line'
 import {makeEvents,type Event as RaceEvent} from './events'
 import {Session} from './session'
 import {Jumps} from './jumps'
+import {Practice} from './practice'
 import {sights,type Sight} from './sights'
 import {airfield} from '../world/airfield'
 import {playground,playgroundSpawn} from '../world/playground'
@@ -39,6 +40,7 @@ export class Drive {
   readonly events:RaceEvent[]
   readonly places:Sight[]
   readonly jumps=new Jumps()
+  readonly meters=new Practice()
   car:Car
   session:Session|null=null
   trial:Trial|null=null
@@ -71,6 +73,7 @@ export class Drive {
     this.onRunway=distance(location,airfield.strip)<15
     this.car.reset(location.x,location.z,location.heading,island.ground)
     this.car.controls.parked=true
+    this.meters.reset(this.car)
     this.snap=net.nearest(location.x,location.z)
     this.checkSurroundings(false)
   }
@@ -160,6 +163,10 @@ export class Drive {
     g.s=p.s
     g.remaining=route[route.length-1].s-p.s
   }
+  private clearMeters(){
+    this.jumps.clear()
+    this.meters.reset(this.car)
+  }
   /** A test drive never changes the purchased car, saved position or
    * personal records. Restore the exact free-roam car on return. */
   tryVehicle(id:number,area=0){
@@ -178,10 +185,10 @@ export class Drive {
     this.car.reset(p.x,p.z,p.heading,this.island.ground)
     this.car.controls.parked=true
     this.depthTimer=0
-    this.jumps.clear()
+    this.clearMeters()
     this.playerChanged++
     this.checkSurroundings(false)
-    this.message(VEHICLES[this.trial.id].model,name+'   /   Free test drive',2)
+    this.message(VEHICLES[this.trial.id].model,area===1?'Runway 11   /   Timed 400 m':name+'   /   Free test drive',2)
   }
   returnVehicle(){
     if(!this.trial)return
@@ -190,7 +197,7 @@ export class Drive {
     this.trial=null;this.car=roadCar;this.guide=guide
     this.depthTimer=0
     this.notice=null
-    this.jumps.clear()
+    this.clearMeters()
     this.playerChanged++
     this.checkSurroundings(false)
     return id
@@ -206,10 +213,10 @@ export class Drive {
     this.depthTimer=0
     this.guide=null
     this.checkSurroundings(false)
-    this.jumps.clear()
+    this.clearMeters()
     this.playerChanged++
     this.save()
-    this.message(airfield.name,runway==='jumps'?'Dirt jumps   /   Take the left split for height':runway?'Runway 11   /   Standing start':'Skidpad   /   Turn left at the painted mark',2.55)
+    this.message(airfield.name,runway==='jumps'?'Dirt jumps   /   Take the left split for height':runway?'Runway 11   /   Timed 400 m':'Skidpad   /   Turn left at the painted mark',2.55)
     return true
   }
   travel(event:RaceEvent){
@@ -236,7 +243,7 @@ export class Drive {
     this.depthTimer=0
     this.guide=null
     this.checkSurroundings(false)
-    this.jumps.clear()
+    this.clearMeters()
     this.playerChanged++
     this.save()
     return true
@@ -247,7 +254,7 @@ export class Drive {
     const parked=c.y<this.island.waterline(c.x,c.z)+.45||this.obstacles.at(c.x,c.z,2.41)?this.lastSafe:c
     this.car=new Car(this.career.car.body).reset(parked.x,parked.z,parked.heading,this.island.ground)
     this.car.controls.parked=true
-    this.jumps.clear()
+    this.clearMeters()
     this.playerChanged++
     this.checkSurroundings(false)
     this.save()
@@ -262,7 +269,7 @@ export class Drive {
     this.notice=null
     this.guide=null
     this.depthTimer=0
-    this.jumps.clear()
+    this.clearMeters()
     this.playerChanged++
     return true
   }
@@ -275,7 +282,7 @@ export class Drive {
     this.car.controls.parked=true
     this.lastSafe=p
     this.checkSurroundings(false)
-    this.jumps.clear()
+    this.clearMeters()
     this.playerChanged++
     this.save()
   }
@@ -292,7 +299,7 @@ export class Drive {
     this.car.reset(p.x,p.z,p.heading,this.island.ground)
     this.car.controls.parked=true
     this.lastSafe=p
-    this.jumps.clear()
+    this.clearMeters()
     this.playerChanged++
     this.depthTimer=0
     if(this.guide)this.setDestination(this.guide.target)
@@ -316,7 +323,10 @@ export class Drive {
       const dry=c.y-this.island.waterline(c.x,c.z)
       this.depthTimer=dry<.03?this.depthTimer+dt:0
       if(dry<-.54||this.depthTimer>.77)this.reset()
-      else this.jumps.tick(c,dry,this.trial?null:this.career)
+      else {
+        this.jumps.tick(c,dry,this.trial?null:this.career)
+        if(this.atAirfield||this.meters.state!=='idle')this.meters.tick(c,cmd.throttle)
+      }
       this.navigateTimer+=dt
       if(this.guide&&this.navigateTimer>.23){this.navigateTimer=0;this.navigate()}
     }

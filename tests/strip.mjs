@@ -1,0 +1,55 @@
+/** Measure a power slide and a 400 m acceleration run through the release UI. */
+import {openBrowser} from './browser.mjs'
+import {mkdirSync} from 'node:fs'
+import {strict as assert} from 'node:assert'
+const {browser,page,errors}=await openBrowser({width:1920,height:1080})
+const base='artifacts/strip/'
+mkdirSync(base,{recursive:true})
+const press=k=>page.keyboard.press(k)
+const shot=n=>page.screenshot({path:base+n+'.png'})
+const read=()=>page.locator('#jump').innerText()
+const watch=(selector,pattern,timeout=17000)=>page.waitForFunction(([s,p])=>{
+  const box=document.querySelector(s)
+  return box&&box.getClientRects().length&&new RegExp(p,'i').test(box.innerText)
+},[selector,pattern],{timeout})
+const click=key=>page.locator('[data-action="'+key+'"]').click({timeout:20000})
+try{
+  await page.goto(process.env.GAME_URL||'http://127.0.0.1:4173/',{waitUntil:'domcontentloaded',timeout:85000})
+  await page.locator('#loading').waitFor({state:'hidden',timeout:180000})
+  await press('g');await click('model-muscle');await press('x')
+  await watch('#town','skidpad',45000)
+  await press('F3')
+  await page.keyboard.down('a');await page.keyboard.down('w')
+  await watch('#jump-length','1[.]')
+  await shot('spin')
+  console.log('Donuts',await read())
+  await page.keyboard.up('a');await page.keyboard.up('w')
+  await press('k')
+  await watch('#town','runway')
+  await page.keyboard.down('w')
+  await watch('#jump-bonus','100')
+  await shot('split')
+  console.log('Split',await read())
+  await watch('#jump-time','39. m / 400 m|38. m / 400 m|37. m / 400 m')
+  await shot('stripe')
+  await watch('#jump-caption','400 m sprint')
+  await page.keyboard.up('w')
+  const done=await read()
+  await shot('finish')
+  console.log('Time',done)
+  const elapsed=Number(done.match(/(\d+\.\d+) s/i)?.[1])
+  assert.ok(elapsed>13.65&&elapsed<14.05,done)
+  await page.setViewportSize({width:390,height:844})
+  await page.waitForTimeout(510)
+  await shot('mobile')
+  await press('r')
+  await page.waitForTimeout(700)
+  assert.equal(await page.locator('#jump').isVisible(),false)
+  await press('Escape')
+  await page.locator('.garage-info').waitFor()
+  assert.deepEqual(errors,[])
+}catch(e){
+  await shot('error')
+  console.log('Context',await page.locator('#hud').innerText().then(s=>s.slice(0,375)))
+  throw e
+}finally{await browser.close()}

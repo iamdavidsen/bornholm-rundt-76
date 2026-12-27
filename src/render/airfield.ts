@@ -151,9 +151,24 @@ class Markings {
     for(let x=left+44;x<right-55;x+=31){
       this.line(x,center,x+17.2,center,.52,white,x<88?.83:.385)
     }
+    // The paint is tied to the same two survey planes as the timing clock.
+    const {u:start,length,halfWidth}=field.sprint
+    const stripe=start+length,cell=halfWidth/18
+    for(const dir of [-1,1]){
+      this.line(start,center,start,center+dir*halfWidth,.31,gold,.96)
+      for(let gate=1;gate<=3;gate++){
+        const x=start+100*gate
+        this.line(x,center+dir*16.5,x,center+dir*halfWidth,.38,gold,.84)
+      }
+    }
+    for(let i=0;i<36;i++)for(let row=0;row<3;row++){
+      const x=stripe+(row-1.5)*cell,z=center+(i-17.5)*cell
+      this.line(x,z,x+cell,z,cell,(i+row)%2?white:coal,.965)
+    }
+    for(const x of [stripe-1.88,stripe+1.88])this.line(x,center-halfWidth,x,center+halfWidth,.19,gold,.92)
     // Braking references for a standing start on runway 11.
     for(const hundreds of [3,2,1] as const){
-      const u=right-100*hundreds,v=center-11
+      const u=right-100*hundreds+(hundreds===3?2.45:0),v=center-11
       this.line(u-5.7,v,u+5.7,v,9.3,coal,.33)
       this.numerals(u,v,1,[hundreds,0,0],.415)
       this.line(u+5.3,v-4.65,u+5.3,v+4.65,.43,gold,.75)
@@ -467,6 +482,8 @@ function markerPosts(island:Island){
      .pole(u,y+.577*s,v,.067*s,.153*s,0xea5128,.034*s,12)
   }
   for(const side of [-1,1]){
+    const stripe=field.sprint.u+field.sprint.length
+    for(const du of [-2,0,2])cone(stripe+du,center+side*19.56,1.48)
     cone(318,-80+side*6.19,1.6)
     cone(318,-80+side*7.42,1.6)
   }

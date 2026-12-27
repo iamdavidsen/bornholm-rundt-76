@@ -28,6 +28,8 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm test
+      - name: Check all ten cars with keyboard inputs
+        run: node --import tsx tests/expert-drive.ts --verify
       - run: npm run build
       - run: npm run check:pages
       - name: Package the site

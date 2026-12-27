@@ -151,7 +151,7 @@ export function mapCard(d:Drive,a:Atlas){
       <p>${exercise}</p>
       <div class="specs">${stats(optDistance(airfield.right-airfield.left,d.career),'Runway')}${stats(best?jumpDistance(best,d.career):'—','Best jump')}${next?stats(jumpDistance(next.metres,d.career,0),'+'+credits(next.reward)+' kr at'):stats('3 / 3','Jump prizes')}</div>
       </div>
-      <div class="map-actions">${forward('skidpad','Drive the skidpad')}<div class="practice-pair">${button('runway','Runway','travel')}${button('jumps','Dirt jumps','rally')}</div>${button('route','Route to entrance','guide','','subtle')}${clear}</div>`
+      <div class="map-actions">${forward('skidpad','Drive the skidpad')}<div class="practice-pair">${button('runway','Runway','travel','','secondary','Runway · 400 m timed sprint')}${button('jumps','Dirt jumps','rally')}</div>${button('route','Route to entrance','guide','','subtle')}${clear}</div>`
   }
   if(a.exploring){
     const p=d.places[a.selectedSpot]

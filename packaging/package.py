@@ -42,6 +42,9 @@ def sources():
                  "README.md", "Driving-model.md", "Handling-review.md", ".gitignore"):
         yield BASE / name, name
     yield BASE / ".github/workflows/pages.yml", ".github/workflows/pages.yml"
+    for ignore in sorted((BASE / "tools").glob("*/.gitignore")):
+        if ignore.is_file() and not ignore.is_symlink() and BASE in ignore.resolve().parents:
+            yield ignore, ignore.relative_to(BASE).as_posix()
     for folder in ("src", "tests", "research", "tools", "packaging", "public"):
         for path, rel in tree(BASE / folder, code=folder != "public"):
             yield path, folder + "/" + rel

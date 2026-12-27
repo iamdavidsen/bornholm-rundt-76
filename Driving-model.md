@@ -6,8 +6,9 @@ The starting number 7 **Sund Vind 6** is rear-wheel drive. Six different GT live
 
 With **Sport** selected under **O → Handling**, press **K** then **Enter** for the test pad. Use **T** to watch the contact loads, slip, pedals and g meter.
 
-- **Donut.** Hold **W+A** or **W+D** from rest on the pad. The rear tyres should spin up and draw two dark arcs. Let go of the steering key, keep some power on and give the tyres a moment to find grip.
+- **Donut.** Hold **W+A** or **W+D** from rest on the pad. The rear tyres should spin up and draw two dark arcs. The skidpad counts turns while you hold a power slide in the same direction. It also shows peak sideslip. Let go of the steering key, keep some power on and give the tyres a moment to find grip.
 - **Handbrake turn.** Approach at 70–90 km/h. Start steering, pull **Space** for about a third of a second, then release it and continue on the throttle. Ease off the steering as the car rotates. A longer pull tightens the rotation and risks a spin.
+- **Acceleration.** Choose **K → Runway**. The first throttle input starts a 400 metre timer. The clock interpolates the 100 km/h split and the car’s crossing of the painted finish line between 120 Hz physics steps. Use **R** to reset. Launch times differ slightly from the garage figures because the strip has a shallow grade and your tyres react to weather.
 - **Weight transfer.** At the runway start, accelerate to 100 km/h, lift and brake. Watch the front suspension compress. Release the brake and steer left, then right. The body crosses level after the yaw response has reversed.
 - **Grass and sand.** There is more room to slide than on the road. Crops bend where you drive. Loose sand resists a rolling wheel more than a dry field. A glancing impact with a trunk costs less speed than hitting it square on. The big Brok can push through obstacles that stop the lighter Klint. Cliffs, walls and buildings stay solid.
 - **Jump.** Press **K** and choose **Dirt jumps**. Hold **W** in the Klint, tap **A** for about a fifth of a second just over two seconds into the run, then aim down the left split. Use **R** for another run.
@@ -45,7 +46,7 @@ The dirt ramps are part of the [terrain](src/world/playground.ts). When the susp
 
 [The transmission](src/drive/powertrain.ts) integrates crank speed, clutch torque, ratios, final drive, wheel reaction and shift interruptions. The handbrake bypasses ABS on the rear wheels. Holding a slide or spinning up a tyre on loose ground should not repeatedly trip an upshift and a downshift. The manual option retains an automatic clutch and rejects shifts that would over-rev the engine.
 
-[Input assistance](src/drive/controls.ts) is separate from the body integrator. Raw leaves slides to the driver. Sport weights steering and power delivery according to wheel slip and the direction in which each front hub is travelling. Assisted can also feather the throttle and brake individual wheels. All three send commands to the steering rack and driveline. The driver aids have no race-route input. The [opponent](src/race/ai.ts) reads the course and sends its own inputs to the same physics model.
+[Input assistance](src/drive/controls.ts) is separate from the body integrator. Raw leaves slides to the driver. Sport weights steering and power delivery according to wheel slip and the direction in which each front hub is travelling. For straight launches from below 4 m/s in a rear-drive car, Sport adds up to 2.1° of caster correction as the driven tyres spin. Steering, braking or lifting cancels that correction. Assisted can also feather the throttle and brake individual wheels. All three send commands to the steering rack and driveline. The driver aids have no race-route input. The [opponent](src/race/ai.ts) reads the course and sends its own inputs to the same physics model.
 
 ## What we measured
 

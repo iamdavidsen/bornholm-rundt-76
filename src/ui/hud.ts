@@ -309,9 +309,22 @@ export class Hud {
     this.target(camera)
     if((this.positionTick+=dt)>.1){this.arrows();this.positionTick=0}
     const note=d.notice
-    const j=d.jumps
-    n.jump.hidden=!!r||!!note||j.visible<=0
-    if(!n.jump.hidden){
+    const j=d.jumps,p=d.meters
+    n.jump.hidden=!!r||!!note||j.visible<=0&&p.visible<=0
+    if(!n.jump.hidden&&j.visible<=0){
+      const sprintLength=airfield.sprint.length
+      const spun=p.state==='spin'||p.state==='result',done=p.state==='finish'
+      const metric=d.career.options.units==='km/h'
+      const dist=(metres:number)=>metric?Math.floor(metres)+' m':Math.floor(metres/.9144)+' yd'
+      const velocity=optSpeed(p.speed,d.career)+' '+d.career.options.units
+      const title=metric?'0–100':'0–62'
+      this.text('jump-caption',spun?'Donuts':done?dist(sprintLength)+' sprint':'Runway 11')
+      this.text('jump-length',spun?(Math.floor(10*p.turns)/10).toFixed(1)+' ×':p.seconds.toFixed(2)+' s')
+      this.text('jump-time',spun?'Peak slide':done?velocity:dist(Math.max(0,p.metres))+' / '+dist(sprintLength))
+      this.text('jump-bonus',spun?Math.round(p.peak*180/Math.PI)+'°':p.split?title+'   '+p.split.toFixed(2)+' s':'')
+      n.jump.classList.toggle('scored',spun?p.turns>=1:done)
+      n.jump.style.opacity=String(sat(p.visible*5))
+    }else if(!n.jump.hidden){
       const inAir=j.status==='flight'||j.status==='landing'
       const label=inAir?'Airborne':j.status==='best'?'Personal best':j.status==='car'?'Car best':j.status==='test'?'Test jump':'Jump'
       this.text('jump-caption',label)

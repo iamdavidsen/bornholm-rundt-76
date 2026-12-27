@@ -16,6 +16,7 @@ For offline play, use the [local launch instructions](packaging/Read%20me.txt) i
 - Press **M** for the map. Select an event to set a route, or click open terrain to place a waypoint. **L** shows the illustrated landmark cards. Each discovery earns 450 kr and unlocks fast travel. A first race finish adds 1,200 kr to your payout.
 - Press **G** for the garage. Use **← →** for cars and **↑ ↓** for liveries. **X** starts a free two-minute test. **K** changes the test area, **R** resets and **Esc** returns. Your cash, records, route and position are preserved.
 - In your own car, **K** opens Rønne Airfield. Choose the runway, skidpad or dirt jumps. Hold **W** to hit the ramps. Tap **A** on the approach for the taller left split. In free roam, clean landings at 10, 20 and 40 metres pay 250, 500 and 850 kr once each, anywhere on Bornholm.
+- Choose **Runway** to time a 400 m sprint and your 0–100 km/h split. Stand on the throttle from rest, stay between the cones and brake after the chequered line. Press **R** to repeat. The skidpad counts consecutive powered donuts and shows peak slide angle.
 - Press **J** for the weather and clock. You can set an independent forecast from a race briefing. **I** cycles time presets. **H** switches headlights. **C** changes cameras, **Shift** looks back and **V** opens photo mode.
 - **O** opens settings. Choose Raw, Sport or Assisted handling. With the manual gearbox, use **Q / E** to shift and **Enter** to join an event. **T** displays wheel loads and slip. **N** mutes audio. **F** toggles full screen. Standard gamepads and on-screen touch controls are supported.
 
@@ -70,7 +71,7 @@ The checked-in `public` assets are sufficient for both builds. The runtime has n
 
 ## Publish to GitHub Pages
 
-[The Pages workflow](.github/workflows/pages.yml) installs the locked dependencies on Node.js 22, runs the test suite, type checks the project and builds the game. It validates links from a project subdirectory and checks the packed terrain and car assets. Pull requests run these checks. A successful push to `main` deploys only `dist/` to [the game URL](https://iamdavidsen.github.io/bornholm-rundt-76/). The workflow can also be started manually on `main`. Select **GitHub Actions** as the Pages source when hosting a fork.
+[The Pages workflow](.github/workflows/pages.yml) installs the locked dependencies on Node.js 22, runs the test suite, checks keyboard handling on all ten cars, type checks the project and builds the game. It validates links from a project subdirectory and checks the packed terrain and car assets. Pull requests run these checks. A successful push to `main` deploys only `dist/` to [the game URL](https://iamdavidsen.github.io/bornholm-rundt-76/). The workflow can also be started manually on `main`. Select **GitHub Actions** as the Pages source when hosting a fork.
 
 ## Verify
 
@@ -84,7 +85,7 @@ node --import tsx tests/expert-drive.ts --verify
 node --import tsx tests/race-season.ts
 ```
 
-The full season check uses the shipped surface and weather, and keeps the simulated player slow enough for every AI entry to cross the finish. Browser checks use Playwright Chromium with an isolated profile. On a machine with the test browser installed, run `node tests/garage.mjs` against the preview server for purchase, reload and test-drive checks, or `node tests/career.mjs` against the development server for a full rendered race. Browser test switches apply to that temporary process alone. The extra instrumentation at `?test` exists only in development.
+The full season check uses the shipped surface and weather, and keeps the simulated player slow enough for every AI entry to cross the finish. Browser checks use Playwright Chromium with an isolated profile. On a machine with the test browser installed, run `node tests/garage.mjs` against the preview server for purchase, reload and test-drive checks. Use `node tests/strip.mjs` for the skidpad and timed runway, or `node tests/career.mjs` against the development server for a full rendered race. Browser test switches apply to that temporary process alone. The extra instrumentation at `?test` exists only in development.
 
 ## Files
 

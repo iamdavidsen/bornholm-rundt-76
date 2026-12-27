@@ -16,6 +16,7 @@ const uv=(x:number,z:number)=>({u:(x-X)*c+(z-Z)*s,v:(z-Z)*c-(x-X)*s})
 const move=(u:number,v:number,heading:number)=>({...pos(u,v),heading})
 const left=-278,right=444,center=-22
 const apron=245,lane=-90
+const sprint={u:-262,length:400,halfWidth:18.5}
 const equipment=[
   {kind:'hangar',u:-151,v:-91,w:51,d:27,h:11.2},
   {kind:'hangar',u:-44,v:-91,w:47,d:27,h:10.4},
@@ -57,7 +58,7 @@ export const airfield={
   name:'Rønne Airfield',
   /** Starting grid faces the terminal. The skid circle opens to the left. */
   spawn:move(350,-80,angle-Math.PI/2),
-  strip:move(-262,center,angle+Math.PI/2),
+  strip:move(sprint.u,center,angle+Math.PI/2),sprint,
   entrance:pos(lane,-164),
   pad:pos(apron,center),
   radius:82,

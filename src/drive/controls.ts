@@ -13,6 +13,7 @@ export class Actuators {
   private rack = 0
   private committed = 0
   private dwell = 0
+  private launchTime = 0
   private counter = 0
   private slipControl = 0
   private slide = 0
@@ -29,7 +30,7 @@ export class Actuators {
   traction = 0
 
   reset(speed:number) {
-    this.rack = this.committed = this.dwell = this.counter = this.slide = this.pathAccel = this.power = 0
+    this.rack = this.committed = this.dwell = this.launchTime = this.counter = this.slide = this.pathAccel = this.power = 0
     this.gas = this.traction = this.slipControl = this.correction = this.initiated = this.headingRate = this.spinAllowed = 0
     this.reverse = speed < 0
     this.parked = false
@@ -86,7 +87,18 @@ export class Actuators {
     const excess=c.yawRate-clamp(c.yawRate,-10.7/Math.max(6,speed),10.7/Math.max(6,speed))
     const feedback=clamp(sideslipRate*.044,-.05,.05)*ease((Math.abs(rear)-.013)/.086) +
       centering*overspeed - overspeed*clamp(excess*.136,-.075,.075)
-    const desired=catchSlip*alignment + feedback*moving*sat(active*3)*(1-slide)*(1-drag)
+    // At full power a spinning rear axle is sensitive even to road camber.
+    // Only arm from a near standstill. A throttle stab at corner exit must
+    // never add this extra caster. Steering, lifting or braking disarms it.
+    const launch=spec.drive==='RWD'&&c.surface==='asphalt'&&active>0&&!this.reverse&&
+      demand>.6&&Math.abs(request)<.08&&Math.abs(control)<.15&&this.slide<.03&&
+      (speed<4||this.launchTime>0)
+    this.launchTime=launch?Math.min(1,this.launchTime+dt):0
+    const spinning=this.launchTime>.52&&u>4?ease((this.launchTime-.52)/.48)*
+      ease(((c.wheels[2].tread+c.wheels[3].tread)*.5-u-1)/2.8)*
+      ease((u-4)/6)*ease((demand-.6)/.3)*(1-ease(Math.abs(control)/.15))*(1-ease((Math.abs(rear)-.035)/.075)):0
+    const caster=spinning*clamp(rear*.62-c.yawRate*.16,-.036,.036)
+    const desired=catchSlip*alignment + (feedback+caster)*moving*sat(active*3)*(1-slide)*(1-drag)
     this.counter=damp(this.counter,desired,36,dt)
     const wheel=clamp(driver+this.counter,-.681,.681)
     c.steer+=clamp(wheel-c.steer,-2.61*dt,2.61*dt)
@@ -158,10 +170,12 @@ export class Actuators {
     const stability=sat(input.stability??1)
     if(stability<1){
       const cut=this.freeSteering(c,request,control,lock,stability,dt,demand)
+      if(pedal>.02||hand>.02)this.launchTime=0
       this.pedals(c,pedal,demand*sat(1-pedal*4),cut,.92,dt)
       return
     }
 
+    this.launchTime=0
     // Assisted mode only. Countersteer responds to the direction of motion of the *rear axle*.
     // Brake one outside front if it still runs away. A handbrake initiation
     // gives the driver room to rotate and hold a powered drift before recovery.

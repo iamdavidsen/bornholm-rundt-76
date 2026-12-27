@@ -20,6 +20,13 @@ run npm run preview from the source folder after npm run build instead.
 A static HTTP server can also serve the extracted www directory. Serve .gz
 files as ordinary binary data. The game decompresses its own terrain files.
 
+MOVING YOUR SAVE
+
+Press O outside a race and choose Career save, then Export save. Use Import
+save on the other device or website. Compare the cars and balance before you
+confirm. The game keeps the previous career on the destination device for
+recovery. Each device keeps its own graphics and control settings.
+
 STARTING OUT
 
 Press Enter to leave the title screen. Press E at the Svaneke flags to enter
@@ -31,6 +38,10 @@ G opens the garage. Use left and right for models, up and down for colours.
 Try any car free for two minutes with X. K changes test areas and Esc returns.
 A test drive leaves your balance, route, position and records untouched.
 Confirm a purchase twice. Owning a car unlocks every team colour for that car.
+
+Choose Runway to time a standing 400 m sprint. Brake after the chequered line.
+R resets the car and the clock. The skidpad counts sustained donuts and
+shows your peak slide angle.
 
 Choose the Klint Sandpil 1600 for loose surfaces or the Brok 4800 V8 for
 rough climbs. Keep your speed through small trees and loose stones. Larger

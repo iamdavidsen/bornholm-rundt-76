@@ -282,7 +282,8 @@ if (args.includes('--verify')) for (const r of result) {
     assert.equal(stats.launch, +r.road.t100.toFixed(2), car + ' garage acceleration')
     assert.equal(stats.grip, +r.fast.g.toFixed(2), car + ' garage road grip')
     assert.equal(stats.climb, +r.guided.seconds.toFixed(2), car + ' garage grass climb')
-    assert.ok(r.first.wins > 0, car + ' unable to negotiate First Light with one press')
+    // A single lucky timing must not hide a narrowing steering window.
+    assert.ok(r.first.wins >= 8, car + ' too few clean First Light entries: ' + r.first.wins + '/88')
     assert.ok(r.guided.complete && r.guided.fraction > .99, car + ' unable to climb the grass course')
   } else {
     assert.ok(r.firstCaught?.wins, car + ' unable to negotiate First Light with exit corrections')
