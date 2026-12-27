@@ -21,6 +21,8 @@ For offline play, use the [local launch instructions](packaging/Read%20me.txt) i
 
 The garage reports performance measured in Sport with keyboard controls. Road grip is lateral acceleration during a dry turn entered at 165 km/h. The grass climb is a 300 m standing start up a meadow with 22 m of elevation gain. See [the complete test results](research/Vehicle-judge.md) for all ten cars.
 
+To move progress between the web and offline versions, use **O → Career save → Export save** outside a race. Open **Career save → Import save** at the other address. Compare the cars, balance and distance before you confirm. The destination keeps one previous career for recovery. Exports are local JSON files. No login or cloud sync is involved.
+
 The first profile starts with **3,500 kr**. An owned model includes every livery for that chassis. Saves live in the current browser profile at the current hostname and port. Use the same address each time. Reloading restores scenery. Cars, purchases, best results and exploration are saved separately from the transient landscape.
 
 ## Pick a car

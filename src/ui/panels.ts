@@ -266,7 +266,7 @@ const slider=(label:string,key:string,value:number)=>`<label class="setting"><b>
 export function settings(d:Drive,backend:string,qualityInfo:string,clock:IslandClock){
   const c=d.career,o=c.options
   return `<div class="veil"></div><div class="dialog settings-sheet">
-    <div class="pane-title">${back()}${button('credits','Credits','info','','bare')}</div>
+    <div class="pane-title">${back()}<div class="shortcuts">${d.session||d.trial?'':button('saves','Career save','save','','bare')}${button('credits','Credits','info','','bare')}</div></div>
     <div class="options-cols">
       <div>
         ${title('Settings','Bornholm Rundt ’76')}

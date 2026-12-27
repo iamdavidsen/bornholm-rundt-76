@@ -119,7 +119,9 @@ export function restore(raw:string):Progress{
 }
 
 type StorageLike=Pick<Storage,'getItem'|'setItem'>
+const previousKey=SAVE_KEY+'.previous'
 export class Career {
+  private replacing=false
   data:Progress=fresh()
   persistent=true
   constructor(private store?:StorageLike){
@@ -129,7 +131,25 @@ export class Career {
       if(old)this.data=restore(old)
     }catch{this.persistent=false}
   }
+  /** A transfer reloads the scene. The old Drive still owns the car during
+   * pagehide, so its final autosave must never undo a confirmed import. */
+  replaceForReload(next:Progress){
+    if(!this.store||this.replacing)return false
+    try{
+      this.store.setItem(previousKey,JSON.stringify(this.data))
+      this.store.setItem(SAVE_KEY,JSON.stringify({...next,options:this.options}))
+      this.replacing=true
+      return true
+    }catch{return false}
+  }
+  previous(){
+    try{
+      const data=this.store?.getItem(previousKey)
+      return data?restore(data):null
+    }catch{return null}
+  }
   save(){
+    if(this.replacing)return false
     try{
       this.store?.setItem(SAVE_KEY,JSON.stringify(this.data))
       this.persistent=!!this.store

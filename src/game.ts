@@ -17,6 +17,7 @@ import {Controls,type Action} from './input'
 import {Career,catalog,showroom,difficulty,cameraNames,handlingModes,qualityNames,scaleNames} from './profile'
 import {GameAudio} from './audio'
 import {Hud} from './ui/hud'
+import {SavePanel} from './ui/saves'
 import {destination} from './race/sights'
 import {Atlas,PAD_ID} from './ui/atlas'
 import {airfield} from './world/airfield'
@@ -30,7 +31,7 @@ import {IslandClock} from './race/sky'
 import {conditionsSheet,clockFace} from './ui/forecast'
 import {modes, timeText, type Weather} from './world/conditions'
 
-type Menu=Screen|'controls'
+type Menu=Screen|'controls'|'saves'
 const noInput:DriveInput={steer:0,throttle:0,brake:0,handbrake:0}
 export class Game {
   readonly drive:Drive
@@ -44,6 +45,7 @@ export class Game {
   readonly course:Course
   readonly atlas:Atlas
   readonly hud:Hud
+  private readonly saves:SavePanel
   readonly root=el('menu')
   screen:Menu='wait'
   event:RaceEvent
@@ -82,6 +84,7 @@ export class Game {
     this.effects=new TyreEffects(stage.scene,island)
     this.atlas=new Atlas(this.drive)
     this.hud=new Hud(this.drive,this.atlas,this.controls)
+    this.saves=new SavePanel(this.drive,()=>this.paint())
     this.event=this.drive.nearby??this.drive.closest
     this.preview=new Car()
     this.audio.setRoadside(stage.roadside.survey)
@@ -217,6 +220,7 @@ export class Game {
       case 'controls':html=panels.pause(d,this.controls.gamepad,true);break
       case 'pause':html=panels.pause(d,this.controls.gamepad);break
       case 'credits':html=panels.creditsView();break
+      case 'saves':html=this.saves.view();break
       case 'results':html=panels.finish(d);break
       case 'wait':html='<div class="wait"><div>'+bars+'Lining up</div></div>';break
     }
@@ -242,6 +246,7 @@ export class Game {
     }
     else if(push&&this.screen!==screen)this.mode.push(this.screen)
     const keepPose=(this.screen==='photo'&&screen==='forecast'||this.screen==='forecast'&&screen==='photo')
+    if(this.screen==='saves'&&screen!=='saves')this.saves.clear()
     if(this.screen==='photo'&&!keepPose)this.clock.photograph(false)
     if(screen==='photo'&&!keepPose)this.clock.photograph(true)
     this.screen=screen
@@ -468,6 +473,15 @@ export class Game {
     }
     if(key==='gearUp')key='confirm'
     if(key==='fullscreen'){this.fullscreen();return}
+    if(sc==='options'&&key==='saves'&&!r&&!d.trial){
+      d.save()
+      this.screenTo('saves')
+      return
+    }
+    if(sc==='saves'){
+      if(key.startsWith('save')){this.saves.action(key);return}
+      if(!['confirm','cancel','pause','back','up','down','previous','next'].includes(key))return
+    }
     if(key==='forecast'){
       if(sc==='forecast'){this.closePanel();return}
       if(sc==='results'||sc==='map'||sc==='credits'||sc==='controls')return
@@ -537,7 +551,7 @@ export class Game {
         if(selected){selected.click();return}
       }
       if(sc==='home'){this.play();return}
-      if(sc==='pause'||sc==='options'||sc==='controls'||sc==='credits'){this.closePanel();return}
+      if(sc==='pause'||sc==='options'||sc==='controls'||sc==='credits'||sc==='saves'){this.closePanel();return}
       if(sc==='map')key=this.atlas.practice?'skidpad':!this.atlas.custom&&distance(d.car,d.events[this.atlas.selected].marker)<39?'race':'route'
       if(sc==='forecast'){this.adjustForecast('weatherApply');return}
       if(sc==='brief')key='start'
