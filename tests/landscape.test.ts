@@ -1,5 +1,8 @@
 import {strict as assert} from 'node:assert'
 import {test} from 'node:test'
+import * as T from 'three/webgpu'
+import {Landscape} from '../src/render/landscape'
+import {Visibility} from '../src/render/visibility'
 import {marineGrid} from '../src/render/baltic'
 import {coverGrowth,cornHeight,dryness,grainGrowth} from '../src/render/botany'
 import {meadowTile} from '../src/render/meadow'
@@ -104,4 +107,55 @@ test('The sea grid is continuous, camera-centred and front facing across both de
     }
     grid.dispose()
   }
+})
+
+test('Terrain streaming preserves the drive view and the wide mirror through cuts and stationary pans',()=>{
+  const {network,island}=world()
+  // Supply a CPU-only material in place of the texture-loading factory.
+  const build=()=>Reflect.construct(Landscape,[island,network,new T.MeshBasicMaterial()]) as Landscape
+  const full=build(),stream=build()
+  const view=new Visibility(island,[]),sun=new T.DirectionalLight()
+  const camera=new T.PerspectiveCamera(54,16/9,.085,3500)
+  const mirror=new T.PerspectiveCamera(22.8,3.75,.14,242)
+  const rear=new T.Frustum(),vp=new T.Matrix4()
+  const active=(land:Landscape)=>land.group.children.filter((m):m is T.Mesh=>m instanceof T.Mesh&&m.visible)
+  let deferred=0
+  for(const [x,z,scale] of [[3698,4389,1.28],[1284,6756,.54],[1761,812,1.28]]){
+    camera.position.set(x,island.height(x,z)+2.5,z)
+    mirror.position.copy(camera.position)
+    mirror.rotation.y=Math.PI
+    mirror.updateMatrixWorld()
+    rear.setFromProjectionMatrix(vp.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse))
+    view.enabled=false
+    full.update(x,z,scale)
+    full.cull(view)
+    const all=active(full)
+    for(const m of all){
+      const geo=m.geometry,old=geo.boundingBox!.clone()
+      geo.computeBoundingBox()
+      assert.ok(old.equals(geo.boundingBox!))
+    }
+    view.enabled=true
+    for(const yaw of [0,Math.PI,0,1.57,-1.57,.913]){
+      camera.rotation.set(-.12,yaw,0,'YXZ')
+      view.begin(camera,sun,scale)
+      stream.update(x,z,scale)
+      stream.cull(view)
+      const current=new Map(active(stream).map(m=>[m.name,m]))
+      deferred=Math.max(deferred,all.length-current.size)
+      for(const src of all){
+        const visible=view.seesBox(src.geometry.boundingBox!)
+        if(!visible&&!rear.intersectsSphere(src.geometry.boundingSphere!))continue
+        const mesh=current.get(src.name)
+        assert.ok(mesh,src.name+' missing on cut to '+yaw)
+        assert.equal(mesh.layers.mask,visible?1:0)
+      }
+    }
+    view.enabled=false
+    stream.cull(view)
+    assert.equal(active(stream).length,all.length)
+  }
+  assert.ok(deferred>100)
+  full.dispose()
+  stream.dispose()
 })

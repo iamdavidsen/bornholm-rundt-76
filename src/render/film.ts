@@ -8,6 +8,7 @@ import {clamp,ease} from '../math'
 import {print} from './printstock'
 import {SUN,twilight,wetness,halation,airWater,lightPower} from './lighting'
 import {wetRoad} from './wetRoad'
+import {aerialLight} from './aerialLight'
 import {wheelExposure} from './rolling'
 
 /** Fraction of the measured frame's motion covered by the virtual shutter.
@@ -20,7 +21,7 @@ export function roadShutter(speed:number,motion:number,dt:number){
 
 /** One HDR scene traversal. The opaque colour, normal and velocity targets
  * also drive the temporal resolver. The UI never enters the optical passes. */
-export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.PerspectiveCamera,gpu:boolean,stock:T.Data3DTexture){
+export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.PerspectiveCamera,gpu:boolean,stock:T.Data3DTexture,sun:T.DirectionalLight){
   const flags=new URLSearchParams(location.search)
   const cinematic=gpu&&!flags.has('basic')
   const pipeline=new T.RenderPipeline(renderer)
@@ -56,7 +57,8 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
   const lit=ao&&gi?vec4(main.rgb.mul(ao.r.mul(.855).add(.145)).add(gi.rgb.mul(main.rgb.add(.045).min(1.3))),1):main
   const reflections=uniform(1)
   const road=flow&&packed&&light?wetRoad(camera,lit,main,depth,packed,flow,reflections):lit
-  const resolveSource=light?rtt(road,null,null,{type:T.HalfFloatType,depthBuffer:false}):null
+  const shafts=light&&!flags.has('noshafts')?aerialLight(sun,camera,depth):null
+  const resolveSource=light?rtt(shafts?shafts.composite(road):road,null,null,{type:T.HalfFloatType,depthBuffer:false}):null
   const aa=flow?taau(resolveSource??main,depth,flow,camera):null
   const normalLimits=new T.Vector2(aa?.depthThreshold,aa?.edgeDepthDiff)
   const limits=uniform(normalLimits.clone())
@@ -175,13 +177,15 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
   const lightRGB=streak.rgb.add(bloomPass.rgb.mul(vec3(1,.934,.873)))
   pipeline.outputColorTransform=false
   pipeline.outputNode=vec4(print(stock,lightRGB,grainTime),1)
-  let scale=1,distScale=1,edgeEnabled=true
+  let scale=1,distScale=1,edgeEnabled=true,quality=4
   function setResolution(v:number){
     scale=cinematic?clamp(v,.5,1):1
+    shafts?.configure(quality,scale)
     beauty.setResolutionScale(scale)
     resolveSource?.setResolutionScale(scale)
   }
   function configure(tier:number){
+    quality=tier
     edgeEnabled=tier!==1
     distScale=[1.17,.54,.79,1,1.28][tier]
     reflections.value=tier===1||tier===2?0:1
@@ -210,6 +214,7 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
   function render(t:number,motion:number){
     // At a fixed hour the user can replace sun with cloud without
     // changing the shadow direction, wetness or lamp strength.
+    shafts?.update()
     const power=lightPower()
     const lightingCut=Math.abs(power-previousPower)>.216||Math.abs(previousLight-twilight.value)>.128||
       Math.abs(previousWet-wetness.value)>.26||previousKey.dot(SUN)<.994||Math.abs(previousAir-airWater)>.27

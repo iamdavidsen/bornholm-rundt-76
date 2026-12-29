@@ -48,6 +48,8 @@ export class Car {
   pitch=0; roll=0
   pitchRate=0; rollRate=0
   speed=0; forwardSpeed=0; sideSpeed=0
+  /** Aerodynamic shelter behind another car, 0 (open air) to 1 (full tow). */
+  tow=0
   steer=0; rpm=1000; gear=1; shiftTime=0
   throttle=0; brake=0; handbrake=0; cornering=0
   longitudinal=0; lateral=0
@@ -62,6 +64,8 @@ export class Car {
   /** World contact for the most recent impact peak. Rendering only. */
   impactX=0; impactZ=0; impactStamp=0
   readonly cgForward:number
+  /** Half the chassis diagonal, for rejecting distant pairs cheaply. */
+  readonly contactRadius:number
   /** Yaw moment of inertia per kg for the impact solver. */
   readonly inertia:number
   readonly sprungMass:number
@@ -74,12 +78,14 @@ export class Car {
   private forceRoll=0
   private support=0
 
-  constructor(readonly body:Body='gt') {
-    const spec=this.spec=SPECS[body]
+  constructor(readonly body:Body='gt',spec:CarSpec=SPECS[body]) {
+    this.spec=spec
     const {front,wheelbase,track,mass,width,length}=spec
     this.transmission=new Powertrain(spec)
     this.cgForward=(front-.5)*wheelbase
-    this.inertia=(length*length+width*width)*spec.gyration
+    const diagonalSq=length*length+width*width
+    this.contactRadius=.5*Math.sqrt(diagonalSq)
+    this.inertia=diagonalSq*spec.gyration
     this.wheels=[-1,1,-1,1].map((side,i)=>new Corner(
       side*(i<2?track:spec.rearTrack??track-.008)*.5, wheelbase*(i<2?.5:-.5),
       (i<2?front:1-front)*.5,spec
@@ -93,6 +99,7 @@ export class Car {
   }
   reset(x:number,z:number,heading:number,ground:Ground=flat,speed=0) {
     this.x=x;this.z=z;this.heading=heading
+    this.tow=0
     this.vx=speed*Math.sin(heading);this.vz=-speed*Math.cos(heading)
     this.sprungVy=this.yawRate=this.pitchRate=this.rollRate=0
     this.steer=this.throttle=this.brake=this.handbrake=this.cornering=0
@@ -193,7 +200,7 @@ export class Car {
       // True Ackermann inside/outside angle around a common turn centre.
       w.steer=w.front?Math.atan2(spec.wheelbase*rack,spec.wheelbase-w.right*rack):0
       const split=w.front?this.brakeBias:1-this.brakeBias
-      const brakeNm=.5*spec.mass*13.4*split*this.brake*spec.radius
+      const brakeNm=.5*spec.mass*(spec.setup?.brake??13.4)*split*this.brake*spec.radius
       const esc=this.controls.correction
       const stabilise=w.front&&w.right*esc>0?Math.abs(esc)*w.load*spec.radius*.63:0
       const wx=u-yawRate*w.right,wy=v+yawRate*w.arm
@@ -232,7 +239,8 @@ export class Car {
     const s=Math.sin(this.heading),c=Math.cos(this.heading)
     this.vx+=(this.longitudinal*s+this.lateral*c)*dt
     this.vz+=(this.lateral*s-this.longitudinal*c)*dt
-    const drag=.613*spec.cdA*speed*speed
+    // A tow only reduces air resistance. No extra power, grip or speed cap.
+    const drag=.613*spec.cdA*speed*speed*(1-.30*this.tow)
     const keep=1-sat(dt*(drag+resistance)/(spec.mass*Math.max(1e-6,Math.hypot(this.vx,this.vz))))
     this.vx*=keep;this.vz*=keep
     if(this.support>.45&&speed<.17&&this.throttle<.03&&

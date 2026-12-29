@@ -8,7 +8,7 @@ import type {Island} from '../world/terrain'
 import {makeSea} from './baltic'
 import type {SkyFrame} from '../world/conditions'
 
-import {SUN,lightHours,selectLight,activateLight,alignEnvironment,skyUV,sunDirection,type Hour} from './lighting'
+import {SUN,lightHours,selectLight,activateLight,alignEnvironment,skyUV,sunDirection,rainfall,type Hour} from './lighting'
 import {BalticDay} from './skyClock'
 import {firmament} from './firmament'
 export {SUN} from './lighting'
@@ -134,6 +134,7 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
   }
   function setLight(index:number){
     const l=selectLight(index)
+    rainfall.value.set(0,0)
     applyLight(l)
     skyDome.sun.value.copy(SUN)
     skyDome.coverage.value=0;skyDome.extinction.value=0
@@ -143,6 +144,7 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
   function setConditions(frame:SkyFrame){
     const day=skyClock.sample(frame)
     const {time,wind,rain}=frame
+    rainfall.value.set(rain,time)
     const dt=live&&time>=lastTime?time-lastTime:0
     if(!live||time<lastTime){
       advect=time*.00064

@@ -6,6 +6,7 @@ import { Stage, decode, loadFiles, playCue, type Files, type Cue } from './voice
 import { DrivingMix, type Listening } from './driving'
 import { micHeading, trackLevel, type CameraEar } from './trackside'
 import { Roadside, type RoadSurvey } from './roadside'
+import { loadVenues, nearVenue, VenueMix } from './venues'
 
 export type { Cue, Listening }
 export type { RoadSurvey }
@@ -20,6 +21,8 @@ export class GameAudio {
   private building?: Promise<void>
   private stage?: Stage
   private mix?: DrivingMix
+  private venues?: VenueMix
+  private venuesAfter = 0
   private wing?: FlightMix
   private flightTrim = 1
   private flightRate = 1
@@ -50,7 +53,7 @@ export class GameAudio {
   }
 
   async preload(): Promise<void> {
-    if (!this.closed && !this.mix && !this.building) await this.fetch()
+    if (!this.closed && !this.muted && this.volume && !this.mix && !this.building) await this.fetch()
   }
 
   private async prepare(ctx: AudioContext, stage: Stage) {
@@ -68,7 +71,7 @@ export class GameAudio {
       // Do this before the first await: browsers consume the activation on this task.
       const unlocked = ctx.state === 'running' ? undefined : ctx.resume()
       const stage = this.stage ??= new Stage(ctx, this.muted ? 0 : this.volume, this.paused)
-      if (!this.mix) {
+      if (!this.mix && !this.muted && this.volume) {
         this.building ??= this.prepare(ctx, stage).finally(() => { this.building = undefined })
       }
       await Promise.all([unlocked, this.building])
@@ -82,6 +85,7 @@ export class GameAudio {
     this.muted = muted
     this.stage?.volume(muted ? 0 : this.volume)
     if (muted) this.clear()
+    else if (this.volume && this.stage && !this.mix) void this.resume()
   }
 
   /** Optional, once after the scene has positioned its signs and reflectors. */
@@ -94,6 +98,7 @@ export class GameAudio {
     this.volume = sat(level)
     if (!this.muted) this.stage?.volume(this.volume)
     if (!this.volume) this.clear()
+    else if (!this.muted && this.stage && !this.mix && !this.building) void this.resume()
   }
 
   setPaused(paused: boolean) {
@@ -113,7 +118,22 @@ export class GameAudio {
     if (this.paused || this.muted || !this.volume || this.ctx?.state !== 'running' || this.closed) return
     this.flightRate = this.flightTrim = 1
     this.lastCut = this.scrubUntil = -Infinity
-    this.mix?.frame(this.ctx.currentTime, player, others, options)
+    const now=this.ctx.currentTime
+    this.mix?.frame(now, player, others, options)
+    if(this.venues)this.venues.frame(now,player,options)
+    else if(this.stage && this.mix?.banks[2] && now>=this.venuesAfter){
+      // The decoded rain bank confirms Opus support. Leave distant
+      // island effects on disk until a race or a nearby town needs them.
+      if((options.race?.event.field??0)<2 && !nearVenue(player)){
+        this.venuesAfter=now+.8
+        return
+      }
+      this.venuesAfter=Infinity
+      const ctx=this.ctx, stage=this.stage
+      void loadVenues(ctx).then(bank=>{
+        if(!this.closed)this.venues=new VenueMix(stage,bank)
+      }).catch(()=>{this.venuesAfter=ctx.currentTime+60})
+    }
   }
 
   /** Supply a world-space camera measured in race seconds. On a seek,
@@ -121,6 +141,7 @@ export class GameAudio {
   replay(player: Car, others: readonly Car[], ear: CameraEar, rate: number, cut: boolean) {
     if (this.paused || this.muted || !this.volume || this.ctx?.state !== 'running' || this.closed) return
     const now=this.ctx.currentTime
+    if (this.venues?.busy) this.venues.clear(now)
     if (cut) {
       // Repeated seeks from dragging a playhead should never instantiate
       // dozens of fresh buffer readers every frame. Resume on settling.
@@ -164,6 +185,7 @@ export class GameAudio {
     this.lastCut = this.scrubUntil = -Infinity
     if (!this.ctx) return
     this.mix?.clear(this.ctx.currentTime)
+    this.venues?.clear(this.ctx.currentTime)
     this.wing?.clear(this.ctx.currentTime)
   }
 
@@ -174,6 +196,6 @@ export class GameAudio {
       this.clear()
       void this.ctx.close().catch(() => undefined)
     }
-    this.stage = this.mix = this.wing = this.ctx = this.files = undefined
+    this.stage = this.mix = this.venues = this.wing = this.ctx = this.files = undefined
   }
 }

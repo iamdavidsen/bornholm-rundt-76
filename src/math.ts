@@ -17,15 +17,17 @@ export function formatTime(s:number,prec=2){
   return (s<0&&ticks?'-':'')+Math.floor(ticks/(60*unit))+':'+String(Math.floor(ticks/unit)%60).padStart(2,'0')+fraction
 }
 export const credits=(v:number)=>Math.round(v).toLocaleString('en-GB')
-/** Stable per-cell RNG, independent of streamed loading order and graphics settings. */
+/** Stable per-cell RNG, independent of streamed loading order and graphics settings.
+ * A caller with a rewindable simulation can also retain the sequence cursor. */
+export function nextRandom(cursor:{seed:number}){
+  const state=cursor.seed=cursor.seed+0x6D2B79F5|0
+  let t=Math.imul(state^state>>>15,1|state)
+  t=t+Math.imul(t^t>>>7,61|t)^t
+  return ((t^t>>>14)>>>0)/4294967296
+}
 export function random(seed:number) {
-  let state=seed | 0
-  return ()=>{
-    state = state + 0x6D2B79F5 | 0
-    let t = Math.imul(state ^ state >>> 15, 1 | state)
-    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
-    return ((t ^ t >>> 14) >>> 0) / 4294967296
-  }
+  const cursor={seed:seed|0}
+  return ()=>nextRandom(cursor)
 }
 export function shuffled<T>(arr:readonly T[],rng:()=>number) {
   const values=arr.slice()

@@ -4,6 +4,7 @@ import {credits,formatDistance,formatTime} from '../math'
 const shapes={
   pin:'<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="2.6"/>',
   arrow:'<path d="M3 12h17m-7-7 7 7-7 7"/>',
+  rewind:'<path fill="currentColor" stroke="none" d="M21 5v14l-9-6.1V19L2 12 12 5v6.1z"/>',
   travel:'<path d="m3 6 6 6-6 6m8-12 6 6-6 6M21 5v14"/>',
   left:'<path d="m14 5-7 7 7 7"/>',
   right:'<path d="m10 5 7 7-7 7"/>',
@@ -84,4 +85,4 @@ export const jumpDistance=(m:number,c:Career,precision=1)=>c.options.units==='km
   m.toFixed(precision)+' m':(m/.3048).toFixed(precision)+' ft'
 export const optSpeed=(ms:number,c:Career)=>Math.round(ms*(c.options.units==='km/h'?3.6:2.236936))
 export const stamp=(n:number)=>formatTime(n,3)
-export type Screen='replay'|'trials'|'season'|'home'|'garage'|'map'|'play'|'pause'|'options'|'brief'|'results'|'photo'|'forecast'|'credits'|'wait'
+export type Screen='retake'|'replay'|'trials'|'season'|'home'|'garage'|'map'|'play'|'pause'|'options'|'brief'|'results'|'photo'|'forecast'|'credits'|'wait'

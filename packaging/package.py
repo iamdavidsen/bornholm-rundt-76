@@ -13,7 +13,7 @@ NAME = "Bornholm-Rundt-76"
 START = ("Play.command", "Play.py", "Play.bat", "Read me.txt")
 RUNTIME = ("index.html", "credits.html", "licenses/Three.txt", "licenses/Meshoptimizer.txt",
            "world/routes.json", "world/terrain.bin.gz", "world/trees.bin.gz", "world/stone.bin.gz",
-           "sound/paddock.wav", "sound/island.wav", "sound/rain.ogg", "audio/flight/intercept.wav",
+           "sound/paddock.wav", "sound/island.wav", "sound/rain.ogg", "sound/venues.ogg", "audio/flight/intercept.wav",
            "flight/squadron.bin.gz", "flight/liveries.webp", "flight/plumes.webp",
            "defence/patrol.bin.gz", "defence/felt.webp", "flotilla/hulls.bin", "flotilla/deck.webp",
            "cars/rolling.webp", "cars/soiling.webp", "world/hedgerow.webp", "world/swell.webp",

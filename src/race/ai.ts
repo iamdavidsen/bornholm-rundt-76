@@ -104,6 +104,8 @@ interface Traffic {
   gap: number
   side: number
   speed: number
+  /** Estimated loss of forward speed in m/s before the next manoeuvre. */
+  braking: number
   width: number
   length: number
   /** Lateral position a fraction of a second ahead, in the same road frame. */
@@ -235,7 +237,7 @@ export class Driver {
       }
       if (gap < -14 || gap > horizon || Math.abs(p.offset) > room + 4) continue
       const t = this.traffic[count++] ??= {
-        gap: 0, side: 0, speed: 0, width: 0, length: 0, projected: 0, car: other,
+        gap: 0, side: 0, speed: 0, braking: 0, width: 0, length: 0, projected: 0, car: other,
         pressure: 0, clearance: 0, parked: false, passSide: 0
       }
       t.car = other
@@ -249,10 +251,16 @@ export class Driver {
       // A spinning or sideways car can occupy more than twice its normal
       // lane width. Reserve room for the corners, not only the wheel tracks.
       const h = other.heading - p.heading
-      const c = Math.abs(Math.cos(h)), a = Math.abs(Math.sin(h))
+      const facing = Math.cos(h), c = Math.abs(facing), a = Math.abs(Math.sin(h))
       t.width = (car.spec.width + other.spec.width * c + other.spec.length * a) * .5
       t.length = (car.spec.length + other.spec.length * c + other.spec.width * a) * .5
-      const closing = car.speed - t.speed
+      // Brake lights are visible before the closing speed becomes large.
+      // Project a short part of the observed deceleration while still in
+      // the same lane. No knowledge of the opponent's next control input.
+      t.braking = gap > 0 && gap < t.length + 3 + .8 * car.speed && t.speed > 2 &&
+          other.brake > .48 && other.longitudinal < -3 && facing > .91 && clearance(t, side) < .3 ?
+        .39 * Math.min(10, -other.longitudinal) * sat((other.brake - .48) / .35) : 0
+      const closing = car.speed - t.speed + t.braking
       const slow = t.speed < .55 * car.speed
       const reach = 11 + car.speed * .32 + Math.max(0, closing) * (2.43 + .19 * this.attack)
       // Stick with the current pass until the rear bumper is clear. Otherwise
@@ -261,7 +269,7 @@ export class Driver {
       const nearer = !target || (target.car !== this.opponent && gap < target.gap)
       if (withinReach && gap > -t.length - 1.8 && (gap < t.length + 2 || car.speed > t.speed - .6) &&
           (other === this.opponent || (gap > 0 && nearer))) target = t
-      if (gap > -t.length - 2 && slow && clearance(t, side) < 1.7)
+      if (gap > -t.length - 2 && (slow || (t.braking > 2.65 && !junction)) && clearance(t, side) < 1.7)
         room = Math.max(room, Math.min(t.width + .61, edge - .62))
 
       // Wait behind moving traffic at a tight turn. For a stopped vehicle,
@@ -352,7 +360,7 @@ export class Driver {
           Math.hypot(car.x - t.car.x, car.z - t.car.z) > t.length + .5) continue
       // When running up on a much slower car with a clear lane beside it,
       // turn in immediately and leave grip for steering under braking.
-      const closing = car.speed - t.speed
+      const closing = car.speed - t.speed + t.braking * 1.5
       if (passing && closing > 5) {
         const time = Math.max(0, t.gap - t.length) / closing
         this.evade = Math.max(this.evade, sat((closing - 5) / 8) * sat((2.1 - time) * 1.3))
@@ -371,10 +379,11 @@ export class Driver {
         this.speedLimit = Math.min(this.speedLimit, yieldSpeed)
         continue
       }
+      const aheadSpeed = Math.max(0, t.speed - t.braking)
       if (space > 0) {
-        this.speedLimit = Math.min(this.speedLimit, Math.sqrt(Math.max(0, t.speed) ** 2 + 11 * space))
+        this.speedLimit = Math.min(this.speedLimit, Math.sqrt(aheadSpeed ** 2 + 11 * space))
       } else {
-        this.speedLimit = Math.min(this.speedLimit, Math.max(0, t.speed + .85 * space))
+        this.speedLimit = Math.min(this.speedLimit, Math.max(0, aheadSpeed + .85 * space))
       }
     }
   }

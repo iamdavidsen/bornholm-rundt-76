@@ -44,7 +44,7 @@ for(const data of ['terrain','stone','trees']){
   const name='world/'+data+'.bin.gz'
   assert.ok(gunzipSync(readFileSync(resolve(root,name))).length>100000,name)
 }
-for(const name of ['world/routes.json','sound/island.wav','sound/paddock.wav','sound/rain.ogg','world/baltic.hdr'])assert.ok(assets.has(name),name)
+for(const name of ['world/routes.json','sound/island.wav','sound/paddock.wav','sound/rain.ogg','sound/venues.ogg','world/baltic.hdr'])assert.ok(assets.has(name),name)
 assert.equal([...assets].filter(x=>/^cars\/.*\.glb$/.test(x)).length,10)
 for(const name of ['cars/rolling.webp','cars/soiling.webp','world/hedgerow.webp','world/swell.webp',
     'flight/liveries.webp','flight/plumes.webp','defence/felt.webp','flotilla/deck.webp',

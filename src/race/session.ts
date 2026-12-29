@@ -1,6 +1,8 @@
 import type {Event as RaceEvent} from './events'
 import {sample,project} from './line'
 import {Car,collideCars,FIXED_DT,type DriveInput} from '../drive/physics'
+import {chassisHeightGap} from '../drive/collision'
+import {updateTow} from '../drive/slipstream'
 import type {Body} from '../drive/spec'
 import {angle,clamp,distance,random,shuffled} from '../math'
 import {VEHICLES} from '../render/vehicles'
@@ -185,7 +187,7 @@ export class Session {
     for(const other of this.entrants){
       if(other===entry||other.finish)continue
       const b=other.car,x=b.x-c.x,z=b.z-c.z
-      if(x*x+z*z>36||Math.abs(c.y-b.y)>1.16)continue
+      if(x*x+z*z>36||chassisHeightGap(c,b)>1.16)continue
       const angle=b.heading-c.heading
       const along=Math.abs(Math.cos(angle)),across=Math.abs(Math.sin(angle))
       const width=(c.spec.width+b.spec.width*along+b.spec.length*across)*.5
@@ -285,6 +287,7 @@ export class Session {
       this.beforeSide[i]=dx*cs+dz*sn
       this.commands[i]=entry===player?input:entry.pace?.update(entry.car,entry.s,this.cars,player.s,dt)??stopped
     }
+    updateTow(list,dt)
     for(let i=0;i<list.length;i++){
       const entry=list[i]
       if(entry.finish)continue

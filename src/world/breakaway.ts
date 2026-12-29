@@ -60,6 +60,18 @@ export class Breakaways {
     for(let i=this.active.length-1;i>=0;i--)if(!this.active[i].source.motion)this.active.splice(i,1)
     this.serial++
   }
+  /** A retake restores fallen props to the original layout, except those
+   * already hit at the chosen moment. Keep their in-flight transforms too. */
+  resume(from:number,moving:readonly Strike[]){
+    this.restore(from)
+    this.active.length=0
+    for(const strike of moving){
+      const m={...strike}
+      m.source.motion=m
+      this.active.push(m)
+      if('sync' in m.source)m.source.sync?.()
+    }
+  }
   /** Negative means this contact still needs a static collision. Otherwise
    * the returned speed is the impulse actually transmitted to the chassis. */
   hit(o:Obstacle,c:Car,nx:number,nz:number,x:number,z:number){

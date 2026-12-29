@@ -31,8 +31,10 @@ try{
   assert.equal(fresh.cash,3500)
   await step('m','l')
   await snap('map')
+  const places=await page.evaluate(()=>window.game.drive.places.length)
+  assert.equal(places,23)
   const ids=new Set()
-  for(let i=0;i<19;i++){
+  for(let i=0;i<places;i++){
     const [id,card]=await page.evaluate(async()=>{
       const g=window.game
       const img=document.querySelector('.postcard img')
@@ -44,15 +46,17 @@ try{
     if(i===5)await snap('north')
     await key('ArrowRight')
   }
-  assert.equal(ids.size,19)
+  assert.equal(ids.size,places)
   assert.equal((await state()).id,'svaneke')
-  await step('ArrowRight','ArrowRight','Enter')
+  const steps=[...ids].indexOf('melsted')
+  assert.ok(steps>0)
+  await step(...Array(steps).fill('ArrowRight'),'Enter')
   let s=await state()
   assert.equal(s.target,'melsted')
   assert.ok(s.route>2000)
   await key('m')
   assert.equal((await state()).id,'melsted')
-  await step('ArrowLeft','ArrowLeft','Enter','i')
+  await step(...Array(steps).fill('ArrowLeft'),'Enter','i')
   await snap('gold')
   await key('i')
   await snap('blue')
@@ -101,7 +105,7 @@ try{
   assert.equal(s.light,2)
   assert.equal(s.cash,3950)
   await key('l')
-  for(let i=0;i<19&&(await state()).id!=='svaneke';i++)await key('ArrowRight')
+  for(let i=0;i<places&&(await state()).id!=='svaneke';i++)await key('ArrowRight')
   await snap('claimed')
   await click('visit')
   await page.waitForTimeout(600)
@@ -111,7 +115,7 @@ try{
   assert.equal(s.screen,'play')
   assert.ok(Math.hypot(s.x-7936,s.z-4888)<62)
   assert.equal(errors.length,0)
-  console.log('All 19 postcards, route selection, reward, repeat visit and time of day passed.')
+  console.log('All 23 postcards, route selection, reward, repeat visit and time of day passed.')
 }catch(e){
   await snap('error')
   console.log(await state().catch(()=>({})))

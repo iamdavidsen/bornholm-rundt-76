@@ -15,7 +15,7 @@ export const categories={
 }
 export type Category=keyof typeof categories
 const crossCountry={tide,harvest}
-type Card={
+export type Card={
   name:string
   place:string
   description:string
@@ -93,7 +93,7 @@ export const program:Card[]=[
 ]
 export type Gate=RoutePoint&{radius:number,finish:boolean,lap:number}
 export type Event=Card & {
-  special?:{kind:'cup',id:string,round:number,difficulty:number}|{kind:'solo'}
+  special?:{kind:'cup',id:string,round:number,difficulty:number}|{kind:'solo'}|{kind:'pin',gravel:number}
   line:RouteSample[]
   length:number
   lapLength:number
@@ -101,7 +101,7 @@ export type Event=Card & {
   gates:Gate[]
 }
 
-function checkpoints(line:RouteSample[],length:number,card:Card) {
+export function checkpoints(line:RouteSample[],length:number,card:Card) {
   const laps=card.laps??1
   const count=Math.ceil(length/laps/(card.kind==='cross'?card.spacing:228))
   const gates:Gate[]=[]

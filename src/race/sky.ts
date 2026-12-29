@@ -49,6 +49,10 @@ export class IslandClock{
   }
   private commit(p:SkyPlan,event?:string){
     if(this.locked)return
+    if(event?.startsWith('pin-')){
+      this.career.pinForecast={id:event,plan:{...p}}
+      return
+    }
     if(event){
       if(p.course&&p.hour===eventPlan(event).hour&&p.cycle===eventPlan(event).cycle)delete this.career.data.skies[event]
       else this.career.data.skies[event]={...p}
@@ -81,7 +85,7 @@ export class IslandClock{
   }
   reset(original=true){
     if(!this.locked){
-      this.draft=this.editing?original?eventPlan(this.editing):{...this.free}:worldPlan()
+      this.draft=this.editing?original&&!this.editing.startsWith('pin-')?eventPlan(this.editing):{...this.free}:worldPlan()
     }
     return this.sample()
   }

@@ -2,6 +2,8 @@ import type {Stage} from './render/stage'
 import {Quality} from './render/quality'
 import {Director} from './render/camera'
 import {RenderPoses} from './render/poses'
+import {Retakes} from './race/retake'
+import {RetakePanel} from './ui/retake'
 import {RaceTape} from './race/replay'
 import {SkyReplay} from './race/skyReplay'
 import {Telecast} from './render/telecast'
@@ -33,8 +35,9 @@ import {Hud} from './ui/hud'
 import {SavePanel} from './ui/saves'
 import {destination} from './race/sights'
 import {Atlas} from './ui/atlas'
+import {pinLegend} from './ui/pin'
 import {airfield} from './world/airfield'
-import {type Screen,$,el,bars} from './ui/elements'
+import {type Screen,$,el} from './ui/elements'
 import * as panels from './ui/panels'
 import {mod,clamp,sat,distance} from './math'
 import type {Network} from './world/network'
@@ -86,7 +89,9 @@ export class Game {
   private inProgress=false
   private onError:(e:unknown)=>void
   private readonly poses:RenderPoses
-  private recording?:{tape:RaceTape,air:SkyReplay,plan:SkyPlan,base:number,start:number}
+  private retake?:RetakePanel
+  private fromPause=false
+  private recording?:{tape:RaceTape,air:SkyReplay,plan:SkyPlan,base:number,start:number,states?:Retakes}
   private playback?:Playback
   private broadcast?:Telecast
   private reviewGeneration=-1
@@ -194,7 +199,11 @@ export class Game {
     const challenge=$<HTMLButtonElement>('[data-action="challenges"]')
     challenge.setAttribute('aria-pressed',String(trying))
     challenge.querySelector('span')!.textContent=trying?'Races':'Challenges'
-    el('map-legend').innerHTML=panels.legend(sight,trying)
+    const pin=this.atlas.pin,link=$<HTMLButtonElement>('.pin-link')
+    link.setAttribute('aria-pressed',String(pin.active))
+    link.querySelector('span')!.textContent=pin.active?'Races':'Quick race'
+    $('.map-hint').textContent=pin.active?'Drag to pan   ·   Click to move the finish':'Drag to pan   ·   Click to set a waypoint'
+    el('map-legend').innerHTML=pin.active?pinLegend(pin):panels.legend(sight,trying)
     this.drawMap()
     this.focused=-1
   }
@@ -261,13 +270,15 @@ export class Game {
       case 'pause':html=panels.pause(d,this.controls.gamepad);break
       case 'credits':html=panels.creditsView();break
       case 'saves':html=this.saves.view();break
+      case 'retake':html=this.retake!.view();break
       case 'replay':html=this.playback!.view();break
       case 'results':html=d.watch?this.trials.result():d.session!.event.special?.kind==='cup'?cupResult(d):panels.finish(d);break
-      case 'wait':html='<div class="wait"><div>'+bars+'Lining up</div></div>';break
+      case 'wait':html=panels.liningUp(d,this.event);break
     }
     this.root.innerHTML=html
     this.focused=-1
     if(this.screen==='garage')this.centreCar()
+    if(this.screen==='retake')this.retake!.bind()
     if(this.screen==='replay')this.playback!.bind(this.root)
     if(this.screen==='map')this.initMap()
     if(this.screen==='results'){
@@ -293,6 +304,11 @@ export class Game {
     if(this.screen==='saves'&&screen!=='saves')this.saves.clear()
     if(this.screen==='photo'&&!keepPose)this.clock.photograph(false)
     if(screen==='photo'&&!keepPose)this.clock.photograph(true)
+    if(this.screen==='retake'&&screen!=='retake'){
+      this.retake=undefined
+      this.effects.clear()
+      this.island.setConditions(this.clock.sample())
+    }
     if(this.screen==='replay'&&screen!=='replay'){
       this.playback=undefined;this.broadcast=undefined
       this.effects.clear()
@@ -316,7 +332,7 @@ export class Game {
         this.shopping=this.career.data.current
         this.buying=false
       }
-      if(screen==='map'){
+      if(screen==='map'&&(push||!this.atlas.pin.active)){
         this.atlas.centre()
         const i=this.drive.events.findIndex(e=>this.drive.guide?.target.id===e.id)
         this.atlas.select(i>=0?i:this.drive.events.indexOf(this.drive.closest))
@@ -375,7 +391,7 @@ export class Game {
     if(this.inProgress)return
     const solo=this.event.special?.kind==='solo'
     if(solo){this.inProgress=true;await this.trials.ready}
-    this.island.setConditions(this.clock.start(this.event.id,!!this.event.special))
+    this.island.setConditions(this.clock.start(this.event.id,solo||this.event.special?.kind==='cup'))
     if(!this.drive.begin(this.event,solo?this.trials.opponent:null,solo&&this.trials.guestActive)){
       this.inProgress=false
       this.island.setConditions(this.clock.finish())
@@ -383,13 +399,18 @@ export class Game {
     }
     const session=this.drive.session!
     this.recording={tape:new RaceTape(session,this.island),air:new SkyReplay(this.island),
-      plan:{...this.clock.live},base:this.time,start:session.elapsed}
+      plan:{...this.clock.live},base:this.time,start:session.elapsed,
+      states:solo?undefined:new Retakes(this.drive,this.clock,this.airshow.air)}
     this.inProgress=true
     this.screenTo('wait',true)
     this.effects.clear()
     this.fleet.clear()
-    await Promise.all([this.fleet.use(this.career.data.current),this.ghost.prepare(this.drive.watch?.opponent),
+    await Promise.all([new Promise(requestAnimationFrame),this.fleet.use(this.career.data.current),this.ghost.prepare(this.drive.watch?.opponent),
       this.fleet.prepare(this.drive.session!.ids.filter(id=>id!==this.career.data.current))])
+    // Submit the real grid (including cold shader variants) while the slate is
+    // visible. The 120 Hz clock, launch lights and audio all stay at rest.
+    this.render(0)
+    await new Promise(requestAnimationFrame)
     this.inProgress=false
     this.play()
   }
@@ -474,6 +495,7 @@ export class Game {
     switch(kind){
       case 'sound':o.muted=!o.muted;this.syncAudio();break
       case 'guide':o.racingLine=!o.racingLine;break
+      case 'spotter':o.spotter=!o.spotter;break
       case 'gearbox':o.manual=!o.manual;break
       case 'air':o.air=mod(o.air+delta,3) as 0|1|2;break
       case 'assist':o.handling=mod(o.handling+delta,handlingModes.length);break
@@ -538,6 +560,35 @@ export class Game {
     const d=this.drive,c=this.career,r=d.session,sc=this.screen
     const play=sc==='play',prev=key==='previous',next=key==='next'
     const dir=prev?-1:1
+    if(sc==='retake'){
+      if(key==='fullscreen'){this.fullscreen();return}
+      if(key==='confirm'){
+        const rec=this.recording!
+        const time=rec.states!.resume(this.retake!.index,rec.tape,rec.air)
+        if(time!==undefined)this.time=time
+        this.play()
+        this.audio.cue('confirm')
+      }else if(key==='back'||key==='cancel'||key==='pause'){
+        this.play()
+        if(this.fromPause)this.screenTo('pause')
+        this.audio.cue('back')
+      }else this.retake!.action(pad&&key==='garage'?'rewind':key)
+      return
+    }
+    if(key==='rewind'||pad&&key==='garage'&&r&&(play||sc==='pause')){
+      if(!r||!play&&sc!=='pause')return
+      const rec=this.recording
+      if(!rec?.states?.ready){
+        if(play&&!r.grid)d.message(d.watch?'Time trial':'Rewind',d.watch?'Rewind is off for timed runs':'Drive a little further',1.45)
+        return
+      }
+      this.fromPause=!play
+      this.retake=new RetakePanel(rec.states,rec.tape,c,this.controls.gamepad)
+      this.effects.clear()
+      this.screenTo('retake',true)
+      this.audio.cue('rewind')
+      return
+    }
     if(play&&d.trial){
       if(['cancel','pause','garage','tryCar'].includes(key)){this.returnCar();return}
       if(['practice','map','nextZone','confirm'].includes(key)){
@@ -574,6 +625,7 @@ export class Game {
       return
     }
     if(key==='trials'){
+      if(sc==='brief'&&this.event.special?.kind==='pin')return
       if(sc==='trials')this.closePanel()
       else if(!d.trial&&!r&&(play||sc==='pause'||sc==='home'||sc==='season'||sc==='brief')){
         this.trials.select(sc==='brief'?this.event:d.closest)
@@ -656,6 +708,11 @@ export class Game {
       if(sc==='options'||sc==='photo'||sc==='brief')this.paint()
       return
     }
+    if(sc==='map'&&!r&&!d.trial&&(key==='pin'||key==='tryCar'||pad&&key==='reset')){
+      this.atlas.togglePin()
+      this.career.pinForecast=undefined
+      this.selectEvent();this.audio.cue('click');return
+    }
     if(key==='challenges'&&!r&&!d.trial&&(sc==='map'||play||sc==='home')){
       if(sc!=='map'){
         this.screenTo('map')
@@ -710,7 +767,7 @@ export class Game {
       }
       if(sc==='home'){this.play();return}
       if(sc==='pause'||sc==='options'||sc==='controls'||sc==='credits'||sc==='saves'){this.closePanel();return}
-      if(sc==='map')key=this.atlas.practice?'skidpad':!this.atlas.custom&&distance(d.car,d.events[this.atlas.selected].marker)<39?'race':'route'
+      if(sc==='map')key=this.atlas.pin.active?'pinStart':this.atlas.practice?'skidpad':!this.atlas.custom&&distance(d.car,d.events[this.atlas.selected].marker)<39?'race':'route'
       if(sc==='forecast'){this.adjustForecast('weatherApply');return}
       if(sc==='brief')key='start'
       if(sc==='garage')key='selectCar'
@@ -755,6 +812,19 @@ export class Game {
       }
     }
     if(sc==='map'){
+      const pin=this.atlas.pin
+      if(pin.active){
+        if(key==='pinStart'){
+          if(pin.event){this.event=pin.event;this.screenTo('brief')}
+          return
+        }
+        if(key.startsWith('pin-')){pin.adjust(key);this.selectEvent();return}
+        if(prev||next){
+          pin.cycle(d,dir)
+          if(this.atlas.zoom>1.1)this.atlas.centre()
+          this.selectEvent();return
+        }
+      }
       switch(key){
         case 'previous':case 'next':
           if(this.atlas.challenging)this.atlas.selectChallenge(this.atlas.selectedChallenge+dir)
@@ -831,7 +901,7 @@ export class Game {
     const opt=this.career.options,d=this.drive
     const show=this.display,playing=this.screen==='play',photo=this.clock.photography
     const playback=this.screen==='replay'?this.playback:undefined
-    const review=playback?.advance(dt),frame=review?.frame
+    const review=playback?.advance(dt)??this.retake?.advance(dt),frame=review?.frame
     const sceneDt=review?.dt??(playing?dt:0)
     if(show||playing)this.time+=dt
     let time=this.time,sky=this.clock.sample()
@@ -860,7 +930,11 @@ export class Game {
     const hero=this.fleet.hero
     if(d.watch&&d.session)this.ghost.show(frame?.elapsed??(d.session.elapsed+this.accumulator-FIXED_DT),car)
     let cut=false
-    if(review)cut=this.broadcast!.shoot(review.frame,hero,playback!.mode,sceneDt,review.edit,this.controls,opt.motion)
+    if(this.retake&&review){
+      cut=review.cut
+      if(cut)this.camera.reset()
+      this.camera.drive(car,hero,opt.view,this.controls,dt,0,this.reviewGeneration)
+    }else if(review)cut=this.broadcast!.shoot(review.frame,hero,playback!.mode,sceneDt,review.edit,this.controls,opt.motion)
     else if(show){
       hero.setCockpit(false)
       this.camera.showroom(car,this.showroomTime,dt,this.controls,this.screen==='garage')
@@ -878,11 +952,12 @@ export class Game {
     this.airshow.update(sceneDt,car,sky,camera,opt.air,show,this.quality.tier,battle)
     if(d.session&&this.recording&&(playing||this.screen==='results'&&this.recording.tape.ready)){
       this.recording.air.record(d.session.result?.time??d.session.elapsed,this.airshow.air)
+      if(playing)this.recording.states?.capture(this.time)
     }
     shadows.update(this.fleet.cars,camera)
     probe.update(hero,this.fleet.visible,time,film.distance)
     this.stage.headlights.update(camera,this.fleet.visible,show||this.fleet.lights,opt.light,film.distance,sky)
-    this.stage.mirror.watch(hero,this.fleet.visible,time,this.quality.tier,playing||!!review,review?this.reviewGeneration:d.playerChanged)
+    this.stage.mirror.watch(hero,this.fleet.visible,time,this.quality.tier,playing||this.screen==='wait'||!!review,review?this.reviewGeneration:d.playerChanged)
     const shutter=!cut&&sceneDt>0?roadShutter(car.speed,opt.motion,dt):0
     this.stage.render(time,film.distance,shutter)
     if(playback){
@@ -894,7 +969,7 @@ export class Game {
     if(this.capturing)this.saveImage()
     if(playing){
       const land=this.island.land(car.x,car.z)
-      this.audio.update(car,this.fleet.cars,{view:cameraNames[opt.view],heading:this.camera.heading,
+      this.audio.update(car,this.fleet.cars,{race:d.session,view:cameraNames[opt.view],heading:this.camera.heading,
         strikes:d.obstacles.breakables.active,wet:sky.damp,rain:sky.rain,wind:sky.wind,night:sky.night,wiperPhase:this.effects.wiperPhase,town:land==='town'?.9:.05,coast:sat((8-car.y)/6)})
       this.audio.flight(this.airshow.air,car,this.camera.heading,hero.cockpit)
       this.hud.update(dt,camera,runs)
@@ -914,7 +989,7 @@ export class Game {
       if(document.hidden){this.lastTime=0;this.pacer.reset();requestAnimationFrame(this.frame);return}
       const real=this.lastTime?(now-this.lastTime)*.001:1/60
       const playing=this.screen==='play'
-      const live=playing||this.screen==='replay'&&!!this.playback?.rate||this.screen==='forecast'||this.screen==='photo'||this.screen==='garage'||this.screen==='home'
+      const live=playing||!!this.retake?.moving||this.screen==='replay'&&!!this.playback?.rate||this.screen==='forecast'||this.screen==='photo'||this.screen==='garage'||this.screen==='home'
       if(!this.pacer.draw(now,live)){requestAnimationFrame(this.frame);return}
       this.lastTime=now
       const dt=clamp(real,0,.17)

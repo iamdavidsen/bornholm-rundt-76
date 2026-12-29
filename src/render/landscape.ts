@@ -55,7 +55,7 @@ class Survey {
   }
 }
 const colors=['494637','788244','ac944c','56603a','d4be91','786b5d','887e70','929054','a18e76','c79f58'].map(s=>new T.Color('#'+s))
-const SIDE=128, CELLS=SIDE/PITCH
+const SIDE=128, CELLS=SIDE/PITCH, COLUMNS=WIDTH/SIDE
 const LAYOUT=18
 interface Chunk{mesh:T.Mesh|null;used:number}
 /** Every LOD has a shared boundary sampled at two metres. The intermediate
@@ -95,6 +95,8 @@ export class Landscape {
   private lastZ=-1e5
   private lastScale=0
   private active:T.Mesh[]=[]
+  private readonly pending:number[]=[]
+  private readonly reserve=new T.Box3()
   readonly group=new T.Group()
   private constructor(private island:Island,net:Network,private material:T.Material) {
     this.survey=new Survey(net)
@@ -116,6 +118,7 @@ export class Landscape {
     const {coords,indices}=layouts[level]
     const buf=new Float32Array((coords.length>>1)*LAYOUT)
     const {road,dirt,cover}=this.island
+    let lo=Infinity,hi=-Infinity
     for(let i=0,k=0;i<coords.length;i+=2,k+=LAYOUT){
       const col=coords[i],row=coords[i+1]
       const x=tx*SIDE+col*PITCH,z=tz*SIDE+row*PITCH
@@ -125,6 +128,7 @@ export class Landscape {
       const inv=1/Math.sqrt(nx*nx+nz*nz+16)
       const kind=cover[idx],c=colors[kind]
       buf[k]=x;buf[k+1]=h[idx]*.005;buf[k+2]=z
+      lo=Math.min(lo,buf[k+1]);hi=Math.max(hi,buf[k+1])
       buf[k+3]=nx*inv;buf[k+4]=4*inv;buf[k+5]=nz*inv
       buf[k+6]=road[idx]*.0625;buf[k+7]=dirt[idx]*.0625
       buf[k+8]=cover[idx]===5?1:cover[idx]===8?.7:0
@@ -150,21 +154,28 @@ export class Landscape {
     geo.setAttribute('meadow',new T.InterleavedBufferAttribute(v,3,14))
     geo.setAttribute('growth',new T.InterleavedBufferAttribute(v,1,17))
     geo.setIndex(new T.BufferAttribute(indices,1))
-    geo.computeBoundingBox()
-    geo.computeBoundingSphere()
+    // Every tessellation includes all four corners. Record the height
+    // extrema while writing the vertices and reuse the exact XZ span.
+    // Avoid three extra scans of the interleaved buffer on a camera cut.
+    const box=new T.Box3()
+    box.min.set(tx*SIDE,lo,tz*SIDE)
+    box.max.set((tx+1)*SIDE,hi,(tz+1)*SIDE)
+    geo.boundingBox=box
+    geo.boundingSphere=box.getBoundingSphere(new T.Sphere())
     const mesh=new T.Mesh(geo,this.material)
     mesh.matrixAutoUpdate=false
     mesh.receiveShadow=true
     mesh.name='Bornholm '+tx+'/'+tz+' L'+level
     return mesh
   }
-  /** Tile reuse avoids uploads on every frame. Only boundary crossings create work. */
+  /** Reuse the same tile geometry across frames and changes of direction. */
   update(x:number,z:number,scale:number){
     if(Math.abs(this.lastX-x)+Math.abs(this.lastZ-z)<20&&scale===this.lastScale)return
     this.lastX=x;this.lastZ=z;this.lastScale=scale
     this.frame++
     for(const m of this.active)m.visible=false
     this.active.length=0
+    this.pending.length=0
     const extent=1290*scale+105
     const i0=Math.max(0,Math.floor((x-extent)/SIDE)),i1=Math.min(WIDTH/SIDE-1,Math.floor((x+extent)/SIDE))
     const j0=Math.max(0,Math.floor((z-extent)/SIDE)),j1=Math.min(DEPTH/SIDE-1,Math.floor((z+extent)/SIDE))
@@ -172,13 +183,13 @@ export class Landscape {
       const d=Math.hypot((i+.5)*SIDE-x,(j+.5)*SIDE-z)
       if(d>extent)continue
       const lod=d<125+130*scale?0:d<110+350*scale?1:d<100+690*scale?2:3
-      const k=(i+j*64)*4+lod
+      const k=(i+j*COLUMNS)*4+lod
       let item=this.cache.get(k)
       if(!item){
-        const mesh=this.build(i,j,lod)
-        item={mesh,used:this.frame}
-        this.cache.set(k,item)
-        if(mesh)this.group.add(mesh)
+        // Keep both high-detail rings, the wide rear camera, a full
+        // tile margin and the 20 m travel threshold resident.
+        if(d>586){this.pending.push(k);continue}
+        item=this.load(k)
       }
       item.used=this.frame
       if(item.mesh){
@@ -193,10 +204,43 @@ export class Landscape {
       this.cache.delete(k)
     }
   }
+  private load(k:number){
+    const tile=k>>2
+    const mesh=this.build(tile%COLUMNS,Math.floor(tile/COLUMNS),k&3)
+    const item={mesh,used:this.frame}
+    this.cache.set(k,item)
+    if(mesh)this.group.add(mesh)
+    return item
+  }
   /** Keep resident tiles ready for the mirror and instant look-back.
    * Layer zero controls only the main draw, unlike Mesh.visible which
    * the separate mirror scene uses to discover its own terrain. */
   cull(view:Visibility){
+    // Avoid constructing unseen distant terrain on a camera cut. Check
+    // pending tiles on every pan even with the car at rest. A full tile
+    // of padding builds ahead of the visible edge. The possible height
+    // range is bounded by the signed 16-bit island samples at 5 mm.
+    let waiting=0
+    const box=this.reserve
+    for(const k of this.pending){
+      const tile=k>>2,i=tile%COLUMNS,j=Math.floor(tile/COLUMNS)
+      box.min.set((i-1)*SIDE,-164,(j-1)*SIDE)
+      box.max.set((i+2)*SIDE,164,(j+2)*SIDE)
+      if(view.enabled&&!view.intersects(box)){
+        this.pending[waiting++]=k
+        continue
+      }
+      const {mesh}=this.load(k)
+      if(mesh)this.active.push(mesh)
+    }
+    this.pending.length=waiting
+    // Finish terrain around the car over the next few seconds, ensuring
+    // a sustained turn or look back finds it ready without delaying entry.
+    for(let n=0;n<5&&this.pending.length;n++){
+      const k=this.pending.pop()!
+      const {mesh}=this.load(k)
+      if(mesh)this.active.push(mesh)
+    }
     for(const mesh of this.active)mesh.layers.mask=!view.enabled||view.seesBox(mesh.geometry.boundingBox!)?1:0
   }
   dispose(){

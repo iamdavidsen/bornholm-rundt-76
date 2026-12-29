@@ -61,6 +61,8 @@ export interface CarSpec {
   setup?: {
     bump:number; unsprung:number; damper:number; bar:[number,number]
     sidewall:number; tread:[number,number]; rack:number; shift:number
+    /** Total brake force divided by vehicle mass, before tyre limits, in m/s². */
+    brake?:number
   }
   wheelbase: number
   track: number

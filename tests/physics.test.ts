@@ -57,6 +57,24 @@ for (const body of Object.keys(SPECS) as Body[]) {
     assert.ok(c.forwardSpeed > 2)
   })
 
+  test(body + ' | holding both brakes parks on a slope and releasing the handbrake starts a fresh reverse delay', () => {
+    const hill: Ground = (_, z) => ({ height: -.15 * z, surface: 'grass' })
+    for (const brake of [1, .23]) {
+      const c = new Car(body).reset(0, 0, 0, hill)
+      // Brake first, then press Space / RB just before reverse would engage.
+      run(c, { ...stop, brake }, .2, hill)
+      run(c, { ...stop, brake, handbrake: true }, 4, hill)
+      assert.equal(c.gear, 1)
+      assert.equal(c.throttle, 0)
+      assert.ok(Math.abs(c.z) < .1)
+      run(c, stop, .18, hill)
+      assert.equal(c.gear, 1)
+      run(c, stop, .8, hill)
+      assert.equal(c.gear, -1)
+      assert.ok(c.forwardSpeed < -1)
+    }
+  })
+
   test(body + ' | ballistic drop, controlled compression and settling', () => {
     const c = new Car(body)
     c.y = 7

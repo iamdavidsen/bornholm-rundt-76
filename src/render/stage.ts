@@ -88,7 +88,7 @@ export async function createStage(canvas:HTMLCanvasElement,island:Island,net:Net
   scene.add(farms.group,north.group,uplands.group,harbours.group,field.group,track.group,terrain.group,architecture.group,grove.group,shadows.mesh,meadow.group,streets.group,stone.group,roadside.group)
   const visibility=new Visibility(island,towns.plots)
   const dir=new T.Vector3()
-  const film=createFilm(renderer,scene,camera,backend==='WebGPU',sky.stock)
+  const film=createFilm(renderer,scene,camera,backend==='WebGPU',sky.stock,sky.sun)
   const headlights=new Headlights(scene,island,streets.lanterns,film.cinematic,ports)
   const probe=new Reflection(renderer,scene,island,towns,obstacles)
   probe.enabled=backend==='WebGPU'&&!new URLSearchParams(location.search).has('noprobe')

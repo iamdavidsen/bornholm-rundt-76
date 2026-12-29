@@ -1,4 +1,4 @@
-import {angle,clamp,damp,distSq,distance,ease,mix,random,sat,type XYZ} from '../math'
+import {angle,clamp,damp,distSq,distance,ease,mix,nextRandom,random,sat,type XYZ} from '../math'
 import {sample,type RouteSample} from './line'
 import {threshold} from '../world/taxi'
 import {catapult,launchCells} from '../world/flotilla'
@@ -159,7 +159,10 @@ export class Airspace {
   private ignition=0
   private pace=0
   private threat=0
-  private pick=random(76)
+  private readonly sequence={seed:76}
+  private pick=()=>nextRandom(this.sequence)
+  /** Nested mutable cursors for the race rewind buffer. */
+  get cursors(){return [this.focus,this.reference,this.sequence] as const}
   private focus={x:0,y:0,z:0,heading:0}
   private reference={x:0,y:0,z:0}
   private barrel={x:0,y:0,z:0}
@@ -200,7 +203,7 @@ export class Airspace {
     this.mode=mode;this.time=0;this.count=0;this.gate.serial=0
     this.cues.length=this.hits.length=this.targets.length=0
     this.ready.ronne=this.ready.deck=0
-    this.pick=random(331076^Math.round(p.x/32)^Math.round(p.z/32)*1024)
+    this.sequence.seed=331076^Math.round(p.x/32)^Math.round(p.z/32)*1024
     this.focus.x=this.reference.x=p.x;this.focus.y=this.reference.y=p.y
     this.focus.z=this.reference.z=p.z;this.focus.heading=p.heading
     this.threat=4;this.ignition=1.5;this.naval=1.1;this.pace=0

@@ -10,7 +10,7 @@ import {angle,mix,sat} from '../math'
  * instead of 2, 2, 2. Interpolate the last two completed solver states at
  * the actual presentation time. Camera, tyres, body, spray, lights and
  * contacts share the same sample. No writes back to the solver. */
-const chassis=['x','y','z','pitch','roll','steer','speed','forwardSpeed','yawRate','slip'] as const
+const chassis=['x','y','z','pitch','roll','steer','speed','forwardSpeed','yawRate','slip','tow'] as const
 const wheel=['x','y','z','spin','steer','offset'] as const
 function clone<T extends object>(source:T):T{
   return Object.assign(Object.create(Object.getPrototypeOf(source)),source)

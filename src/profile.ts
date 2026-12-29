@@ -49,7 +49,7 @@ export const steeringModes=[
 export const airModes=['Off','Flypast','Invasion'] as const
 export const cameraNames=['Chase','Low chase','Bonnet','Cockpit']
 export interface Preferences {
-  volume:number; muted:boolean; quality:number; resolution:number; light:number; wet:boolean; difficulty:number; view:number; racingLine:boolean; handling:number; steering:number; manual:boolean; units:'km/h'|'mph'; motion:number; bloom:number; air:0|1|2
+  volume:number; muted:boolean; quality:number; resolution:number; light:number; wet:boolean; difficulty:number; view:number; racingLine:boolean; spotter:boolean; handling:number; steering:number; manual:boolean; units:'km/h'|'mph'; motion:number; bloom:number; air:0|1|2
 }
 export interface RecordEntry {place:number;time:number;runs:number;earned:number;car:number}
 export interface Location {x:number;z:number;heading:number}
@@ -78,7 +78,7 @@ export interface Winnings {
 export function fresh():Progress{
   return {cash:3500,owned:['gt'],current:0,mileage:0,topSpeed:0,total:0,
     visited:['fyr'],spots:[],challenges:{},season:{},records:{},jumps:{},position:null,sky:worldPlan(),skies:{},options:{
-      volume:.84,muted:false,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65,air:2
+      volume:.84,muted:false,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,spotter:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65,air:2
     }}
 }
 function num(v:unknown,base=0){return typeof v==='number'&&Number.isFinite(v)?v:base}
@@ -119,7 +119,7 @@ export function restore(raw:string):Progress{
     volume:sat(num(opts.volume,.84)),muted:opts.muted===true,quality:clamp(num(opts.quality)|0,0,qualityNames.length-1),resolution:clamp(num(opts.resolution)|0,0,scaleNames.length-1),
     difficulty:clamp(num(opts.difficulty)|0,0,difficulty.length-1),view:clamp(num(opts.view)|0,0,cameraNames.length-1),
     steering:clamp(num(opts.steering,1)|0,0,steeringModes.length-1),
-    air:opts.air===0||opts.air===1?opts.air:2,
+    air:opts.air===0||opts.air===1?opts.air:2,spotter:opts.spotter!==false,
     light:clamp(num(opts.light)|0,0,lightNames.length-1),wet:opts.wet===true,manual:opts.manual===true,racingLine:opts.racingLine!==false,handling:clamp(num(opts.handling,1)|0,0,handlingModes.length-1),units:opts.units==='mph'?'mph':'km/h',motion:sat(num(opts.motion,.65)),bloom:sat(num(opts.bloom,.65))
   }
   s.sky=readPlan(data.sky,worldPlan(moments[s.options.light].hour,s.options.wet?'damp':'changing'))
@@ -176,7 +176,12 @@ export class Career {
     return this.persistent
   }
   get car(){return VEHICLES[this.data.current]}
-  forecast(id:string){return this.data.skies[id]?{...this.data.skies[id]}:eventPlan(id)}
+  // A road chosen on the map has no permanent event or save slot.
+  pinForecast?:{id:string,plan:SkyPlan}
+  forecast(id:string){
+    if(id.startsWith('pin-'))return {...(this.pinForecast?.id===id?this.pinForecast.plan:this.data.sky)}
+    return this.data.skies[id]?{...this.data.skies[id]}:eventPlan(id)
+  }
   get options(){return this.data.options}
   select(id:number){
     const car=VEHICLES[id]

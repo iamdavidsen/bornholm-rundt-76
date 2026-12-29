@@ -1,7 +1,7 @@
 import type * as T from 'three/webgpu'
 import {Break,Fn,If,Loop,dot,float,getScreenPositionAndDepth,getViewPosition,int,mix,reflect,
   smoothstep,uniform,unpackRGBToNormal,uv,vec2,vec3,vec4} from 'three/tsl'
-import {eclipse,twilight,wetness} from './lighting'
+import {eclipse,rainfall,twilight,wetness} from './lighting'
 
 /** Screen-space reflections for a damp road. Only the wet part of the road
  * carries a positive mask in velocity.b. Reuse the pre-existing lighting
@@ -64,16 +64,28 @@ export function wetRoad(camera:T.PerspectiveCamera,lit:T.Node<'vec4'>,beauty:T.T
           const q=origin.add(delta.mul(hi)).toVar()
           const d=sampleDepth(q).toVar()
           const gap=q.z.sub(d).mul(b).div(a.sub(q.z).mul(a.sub(d)).max(.0000001))
-          const coverage=smoothstep(.57,2.4,gap).oneMinus()
+          // A depth crossing on a back-facing polygon is typically the
+          // silhouette of an unrelated car or a curb hiding the road.
+          const surface=unpackRGBToNormal(normals.sample(q.xy).level(float(0)).rgb)
+          const front=smoothstep(.026,.419,dot(surface,ray)).oneMinus()
+          const coverage=smoothstep(.48,2.13,gap).oneMinus().mul(front)
           const edge=q.xy.min(q.xy.oneMinus())
           const bound=smoothstep(.001,.043,edge.x.min(edge.y))
           const fade=smoothstep(29,63,p.z.negate()).oneMinus().mul(smoothstep(.68,1,hi).oneMinus())
           const grazing=float(1).add(dot(n,view)).clamp(0,1)
-          const strength=wet.mul(grazing.mul(.43).add(.27))
+          // Standing water is much more reflective toward the horizon.
+          // Widen the lobe for a broken film or active rain. A short
+          // reflection under a tyre stays attached to its contact patch.
+          const fresnel=grazing.mul(grazing).mul(.56).add(grazing.mul(.112)).add(.134)
+          const strength=wet.mul(fresnel)
           const weight=strength.mul(bound).mul(coverage).mul(fade)
-          const spread=vec2(.00052,.0043).mul(float(1.34).sub(wet))
-          const tap=(coord:T.Node<'vec2'>)=>beauty.sample(coord).level(float(0)).rgb.min(5)
-          const reflection=tap(q.xy).mul(.52).add(tap(q.xy.add(spread)).add(tap(q.xy.sub(spread))).mul(.24))
+          const span=smoothstep(.005,.309,hi).mul(.73).add(.27)
+          const spread=vec2(.00077,.0064).mul(float(1.31).sub(wet).add(rainfall.x.mul(.6))).mul(span)
+          const tap=(coord:T.Node<'vec2'>)=>beauty.sample(coord).level(float(0)).rgb.min(8.5)
+          const coarse=tap(q.xy.add(spread)).add(tap(q.xy.sub(spread)))
+          const soft=spread.mul(vec2(-.791,.396))
+          const fine=tap(q.xy.add(soft)).add(tap(q.xy.sub(soft)))
+          const reflection=tap(q.xy).mul(.34).add(fine.mul(.219)).add(coarse.mul(.111))
           rgb.assign(mix(rgb,reflection,weight))
         }).ElseIf(eclipse.w.greaterThan(1).and(twilight.greaterThan(.03)),()=>{
           // The nearest 32 m remain in charge of car and street reflections.

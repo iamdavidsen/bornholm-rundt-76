@@ -1,0 +1,86 @@
+button.pin-link svg,.pin-key,.pin-empty .tag,.pin-race .tag{color:var(--gold)}
+button.pin-link[aria-pressed=true]{color:var(--ink);background:var(--gold)}
+button.pin-link[aria-pressed=true] svg{color:inherit}
+.pin-key.alt{color:#7defee}
+.pin-race .tag,.pin-empty .tag{gap:.47rem;letter-spacing:.085em}
+.pin-race h3,.pin-empty h3{margin:.46rem 0 .76rem;overflow-wrap:anywhere}
+.pin-race p,.pin-empty p{font-size:.87rem;max-width:28em}
+.pin-empty p{margin-bottom:1.55rem}
+.pin-empty .bare{margin-top:.7rem;width:100%}
+.pin-race .pin-line{display:flex;align-items:center;justify-content:space-between;margin:1.28rem 0 .47rem}
+.pin-line small{letter-spacing:.09em}
+.pin-line span{font-size:.78rem;color:#b9d1da;font-weight:700}
+.pin-paths,.pin-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:.31rem}
+.pin-grid{grid-template-columns:repeat(4,1fr);margin-bottom:.49rem}
+.pin-race .pin-path,.pin-grid button{padding:.49rem .81rem;background:#173748;border:1px solid #c8eeff21;border-radius:.16rem}
+.pin-race .pin-path{display:grid;text-align:left;justify-content:stretch;gap:.07rem;font-size:.81rem}
+.pin-path span{font-size:.69rem;color:#adf6f0;text-transform:uppercase;letter-spacing:.064em}
+.pin-path b{font-weight:800;font-size:1.23rem;letter-spacing:-.03em;line-height:1.2}
+.pin-grid button{font-size:1.02rem;font-weight:800;height:2.68rem}
+.pin-race button[aria-pressed=false]:enabled:hover{background:#21566a}
+.pin-race button[aria-pressed=true]{color:#091d29;background:var(--gold);border-color:#ffcd75}
+.pin-race button[aria-pressed=true] span{color:inherit}
+.pin-race button:disabled{opacity:.41;cursor:default}
+.pin-race .purse{padding:.92rem 0 1.08rem}
+@container(max-width:750px){
+ .map-modes kbd{display:none}
+ .map-modes{left:2.96rem;gap:.31rem}
+ .map-modes button.practice-link{font-size:.76rem;padding:0 .7rem;gap:.39rem}
+ .map-hint{display:none}
+}
+@container(max-width:520px){
+ .map-modes{left:2.78rem;gap:.27rem;right:4.08rem;justify-content:flex-start}
+ .map-modes button svg{display:none}
+ .map-modes button.practice-link{font-size:min(.75rem,2.4cqw);padding:0 .46rem;white-space:nowrap;letter-spacing:0}
+}
+@container(max-width:385px){
+ .map-modes{left:2.92rem;right:.7rem}
+ .map-modes button.practice-link{flex:1;font-size:2.54cqw;padding:0 .33rem}
+ .map-tools{top:3.72rem;right:.74rem}
+}
+@media(min-height:701px) and (max-height:980px){
+ .map-panel:has(.pin-race) .map-title{margin:1rem 0 .64rem}
+ .map-panel:has(.pin-race) .map-tabs{margin-bottom:1.24rem}
+ .map-panel:has(.pin-race) .pane-footer{padding-top:.91rem}
+ .pin-race .pin-line{margin:.98rem 0 .38rem}
+}
+@media(max-height:700px),(orientation:portrait) and (max-width:740px){
+ .map-panel:has(.pin-race) .map-title,.map-panel:has(.pin-race) .pane-footer{display:none}
+ .map-panel:has(.pin-race) .map-tabs{margin-bottom:.66rem}
+ .pin-race .pin-line{margin:.56rem 0 .31rem}
+ .pin-race h3,.pin-empty h3{font-size:1.81rem;margin:.23rem 0 .32rem}
+ .pin-race .purse{padding:.48rem 0 .56rem}
+ .pin-race .pin-path{padding:.4rem .67rem}
+ .pin-race p{font-size:.79rem}
+ .pin-grid{margin-bottom:.08rem}
+}
+@media(max-height:515px),(orientation:portrait) and (max-width:740px){
+ .pin-race .pin-line{margin:.4rem 0 .31rem}
+ .pin-race p{display:none}
+ .pin-race .pin-path{display:flex;justify-content:space-between;align-items:baseline;padding:.53rem .54rem;gap:.25rem}
+ .pin-path b{font-size:1rem}
+ .pin-grid button{height:2.29rem}
+ .map-panel:has(.pin-race) .map-tabs{margin-bottom:.55rem}
+ .pin-race .primary{height:3.12rem}
+ .map-panel:has(.pin-race) .tag{font-size:.63rem}
+}
+@media(orientation:portrait) and (max-width:740px){
+ .map-panel:has(.pin-race){height:clamp(22rem,41dvh,26rem);padding-top:.91rem;padding-bottom:.85rem}
+ .pin-race .pin-path{padding:.55rem .74rem}
+ .pin-race p{display:block;font-size:.76rem}
+}
+@media(orientation:portrait) and (max-width:740px) and (max-height:804px){
+ .map-panel:has(.pin-race){height:clamp(22.7rem,41dvh,25rem)}
+ .map-panel:has(.pin-race) .map-tabs{margin-bottom:.38rem}
+ .pin-race p{display:none}
+ .pin-race .pin-line{margin:.32rem 0 .22rem}
+ .pin-race .pin-path{padding:.49rem .61rem}
+ .pin-race .purse{padding:.32rem 0 .42rem}
+}
+@media(max-height:432px) and (orientation:landscape){
+ .map-panel:has(.pin-race) .bank{display:none}
+ .map-panel:has(.pin-race) .pane-title{position:absolute;top:1.28rem}
+ .map-panel:has(.pin-race) .back kbd{display:none}
+ .map-panel:has(.pin-race) .map-tabs{margin:.1rem 0 .68rem 5.2rem}
+ .pin-race .pin-path{padding:.52rem .58rem}
+}

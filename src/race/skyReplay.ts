@@ -141,12 +141,12 @@ export class SkyReplay {
     data[i]=this.segment;data[i+1]=reused?s.born:time;data[i+2]=n;data[i+4]=this.born[n]
     data[i+5]=s.x;data[i+6]=s.y;data[i+7]=s.z;data[i+8]=reused?event.handoff:event.expiry
   }
-  record(elapsed:number,a:Airspace){
+  record(elapsed:number,a:Airspace,branch=false){
     if(!Number.isFinite(elapsed)||elapsed<this.end)return
     const last=this.last,i=last<0?0:this.offset(last),prev=last<0?undefined:this.data(last)
     const mode=prev?.[i+1]??0
     if(!a.mode&&!mode)return
-    const reset=!prev||a.mode!==mode||a.time+1e-4<prev[i]
+    const reset=branch||!prev||a.mode!==mode||a.time+1e-4<prev[i]
     if(!reset&&elapsed===this.end)return
     let changed=reset
     if(reset){this.segment++;this.hitId=this.cueId=0;this.born.fill(-1)}
@@ -190,6 +190,32 @@ export class SkyReplay {
     this.cursor=write(page.data,this.cursor,a,this.segment,this.tail,count)
     this.pending=!changed&&elapsed+1e-8<this.next
     if(!this.pending)this.next=elapsed+1/hz
+  }
+
+  /** Cut back to the last frame before a retake. Leave the journal
+   * monotone, so removed sound and impact events cannot acquire a second
+   * life when recording catches up. The next frame starts a new segment. */
+  branch(elapsed:number,a:Airspace){
+    if(!Number.isFinite(elapsed))return
+    const old=this.last
+    while(this.last>=this.first&&this.times[this.last%slots]>=elapsed)this.last--
+    for(let n=this.last+1;n<=old;n++){
+      const page=this.pages[Math.floor(this.addresses[n%slots]/pageWords)]
+      page.last=Math.min(page.last,this.last)
+    }
+    if(this.last<this.first){
+      this.last=-1;this.first=this.page=this.cursor=0
+      for(const page of this.pages)page.last=-1
+    }else{
+      const k=this.offset(this.last)
+      this.page=Math.floor(this.addresses[this.last%slots]/pageWords)
+      this.cursor=k+ordnance+round*this.data(this.last)[k+4]
+      this.pages[this.page].last=this.last
+    }
+    this.pending=false
+    this.next=this.played=-Infinity
+    this.playedSegment=-1
+    this.record(elapsed,a,true)
   }
 
   private poses(out:Airspace,a:Float32Array,i:number,b:Float32Array,j:number,u:number){

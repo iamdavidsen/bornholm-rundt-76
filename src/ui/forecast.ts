@@ -56,8 +56,8 @@ export function conditionsSheet(clock:IslandClock,name:string){
     `<div class="forecast-current">${icon(mark)}${weatherNames[w]}</div>`}
     <div class="forecast-note">${icon('route')}<strong>${road}</strong><span>${note}</span></div>
     ${edit?`<div class="forecast-shortcuts">
-      ${event?button('islandWeather','Match free roam','map','','bare'):''}
-      ${button('originalWeather',event?'Use event forecast':'Reset','reset','','bare')}</div>
+      ${event&&!clock.editing?.startsWith('pin-')?button('islandWeather','Match free roam','map','','bare'):''}
+      ${button('originalWeather',event?clock.editing?.startsWith('pin-')?'Match free roam':'Use event forecast':'Reset','reset','','bare')}</div>
       ${button('weatherApply',clock.photography?'Use in photo':event?'Set start conditions':'Apply','check','Enter','primary')}`:
       `<p>Race conditions follow the forecast for everyone. You can set a different start time and weather before entering an event.</p>
       ${button('back','Back','exit','Esc','primary')}`}

@@ -216,7 +216,11 @@ button.explore-link[aria-pressed=true] svg{color:inherit}
 }
 @media (max-width:366px){.photo-tools .tool{display:none}}
 .wait{position:fixed;inset:0;display:grid;place-items:center;background:#091b2ada;font:var(--heavy);font-size:2rem;text-transform:uppercase;letter-spacing:-.03em}
-.wait .bars{margin-right:.5em;animation:pulsate .7s ease-in-out infinite alternate}
+.wait section{display:flex;align-items:center;gap:1.55rem;max-width:92vw;text-align:left}
+.wait section .route-badge{width:min(9rem,20vw);height:auto;color:var(--cat)}
+.wait h3{font-size:clamp(1.43rem,4vw,2.38rem)}
+.wait small{display:flex;align-items:center;font:800 .76rem/1.2 Montserrat,sans-serif;letter-spacing:.11em;margin-bottom:.6rem;color:var(--cat)}
+.wait .bars{margin-right:.65rem;animation:pulsate .7s ease-in-out infinite alternate}
 @keyframes pulsate{to{opacity:.55}}
 @media(max-height:780px),(max-width:1070px){
  .map-panel{padding:1.05rem 1.85rem}

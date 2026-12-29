@@ -75,10 +75,22 @@ function extent(car: Car, nx: number, nz: number) {
     car.spec.length * Math.abs(s * nx - c * nz))
 }
 
+// Use the same body plane as the wheel mounts. On a slope, two touching
+// bumpers may belong to cars whose axle midpoints are metres apart vertically.
+function chassisHeight(car: Car, x: number, z: number) {
+  const dx = x - car.x, dz = z - car.z, s = Math.sin(car.heading), c = Math.cos(car.heading)
+  return car.y + (dx * s - dz * c) * Math.sin(car.pitch) + (dx * c + dz * s) * Math.sin(car.roll)
+}
+
+/** Vertical separation at the contact, or midway between two nearby cars. */
+export function chassisHeightGap(a: Car, b: Car, x = (a.x + b.x) * .5, z = (a.z + b.z) * .5) {
+  return Math.abs(chassisHeight(a, x, z) - chassisHeight(b, x, z))
+}
+
 /** Oriented chassis boxes. Returns the closing speed in m/s, or zero without an impact. */
 export function collideCars(a: Car, b: Car): number {
   const dx = a.x - b.x, dz = a.z - b.z
-  if (dx * dx + dz * dz > 30 || Math.abs(a.y - b.y) > 1.16 || a === b) return 0
+  if (dx * dx + dz * dz > (a.contactRadius + b.contactRadius) ** 2 || a === b) return 0
   let nx = 0, nz = 0, depth = Infinity
   for (let i = 0; i < 4; i++) {
     const h = (i < 2 ? a : b).heading + (i % 2) * Math.PI / 2
@@ -97,5 +109,7 @@ export function collideCars(a: Car, b: Car): number {
   const t = -nz * dx + nx * dz
   const mid = .5 * (Math.max(t - ta, -tb) + Math.min(t + ta, tb))
   const n = extent(b, nx, nz) - depth * .5
-  return resolveContact(a, nx, nz, depth, b.x + n * nx - mid * nz, b.z + n * nz + mid * nx, .22, b)
+  const x = b.x + n * nx - mid * nz, z = b.z + n * nz + mid * nx
+  if (chassisHeightGap(a, b, x, z) > 1.16) return 0
+  return resolveContact(a, nx, nz, depth, x, z, .22, b)
 }

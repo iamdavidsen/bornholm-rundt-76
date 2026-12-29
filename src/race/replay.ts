@@ -28,7 +28,7 @@ const pulses=['impact','landing','shiftTime'] as const
 const progress=['s','timeLost','hiddenFor'] as const
 const body=['x','y','z','pitch','roll','vx','vy','vz','yawRate','pitchRate','rollRate',
   'speed','forwardSpeed','sideSpeed','steer','rpm','throttle','brake','handbrake',
-  'cornering','longitudinal','lateral','slip','skid','soil','dust','airTime','flightMetres'] as const
+  'cornering','longitudinal','lateral','slip','skid','soil','dust','airTime','flightMetres','tow'] as const
 const tyre=['offset','steer','slip','load','fx','fy','scrubbing','damp','rain'] as const
 const headingColumn=4+stepped.length,progressColumn=headingColumn+2
 const bodyColumn=progressColumn+progress.length+pulses.length
@@ -144,6 +144,7 @@ export class RaceTape {
   private readonly capacity:number
   private readonly playerOffset:number
   private readonly frame:ReplayFrame
+  private oldest=0
   private last=-1
   private next=-Infinity
   private complete=false
@@ -163,7 +164,7 @@ export class RaceTape {
   }
   private page(n:number){return Math.floor(n%this.capacity/pageSize)}
   private time(n:number){return this.pages[this.page(n)].times[n%pageSize]}
-  private get first(){return Math.max(0,this.last+1-this.capacity)}
+  private get first(){return Math.max(this.oldest,this.last+1-this.capacity)}
   get start(){return this.time(this.first)}
   get end(){return this.time(this.last)}
   get duration(){return this.end-this.start}
@@ -202,6 +203,24 @@ export class RaceTape {
     this.impactStamp=c.impactStamp
     this.next=t+1/hz
     this.complete=!!s.result
+  }
+
+  /** A retake replaces the abandoned future. Remember the high-water mark
+   * of the ring so a backwards seek cannot resurrect overwritten frames. */
+  branch(){
+    const t=this.session.elapsed
+    if(this.complete||this.session.result||t<this.start||t>this.end+.2)return false
+    this.oldest=this.first
+    this.last=this.lower(t)
+    for(let i=0;i<this.tracks.length;i++){
+      const row=this.session.entrants[i],track=this.tracks[i]
+      track.splits.length=0
+      track.capture(row)
+    }
+    this.next=-Infinity
+    this.frame.elapsed=NaN
+    this.record()
+    return true
   }
 
   private bounded(time:number){return Number.isNaN(time)?this.start:clamp(time,this.start,this.end)}

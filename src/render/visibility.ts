@@ -245,6 +245,8 @@ export class Visibility{
     if(this.occlusion)this.horizon.begin(camera.position,scale)
     this.tests=this.blocked=this.outside=this.shadows=0
   }
+  /** Conservative prefetch test. Actual draws also test the horizon. */
+  intersects(b:T.Box3){return this.frustum.intersectsBox(b)}
   seesBox(b:T.Box3){
     if(!this.frustum.intersectsBox(b))return false
     const dx=b.max.x-b.min.x,dz=b.max.z-b.min.z

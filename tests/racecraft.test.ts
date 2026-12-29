@@ -173,6 +173,26 @@ test('a recovery stays non-contact while a faster car passes through the return 
   assert.ok(other.s>race.player.s+10)
 })
 
+test('a rival still on the same steep slope keeps recovery protection until its bumper clears',()=>{
+  const event=events.find(e=>e.id==='duel')!
+  const race=new Session(event,career(),island,new Obstacles())
+  race.elapsed=32
+  const me=race.player,other=race.entrants.find(e=>e!==me)!
+  const gap=(me.car.spec.length+other.car.spec.length)*.5-.04
+  me.s=100
+  other.s=me.s-gap
+  const p=sample(event.line,me.s),sin=Math.sin(p.heading),cos=Math.cos(p.heading)
+  const base=island.height(p.x,p.z)
+  const slope:Ground=(x,z)=>({height:base+.36*((x-p.x)*sin-(z-p.z)*cos),surface:'grass'})
+  me.car.reset(p.x,p.z,p.heading,slope)
+  other.car.reset(p.x-gap*sin,p.z+gap*cos,p.heading,slope,23)
+  assert.ok(Math.abs(me.car.y-other.car.y)>1.16)
+  me.hiddenFor=dt
+  race.tick({steer:0,throttle:0,brake:0,handbrake:true})
+  assert.ok(me.hiddenFor>0)
+  assert.equal(me.car.impactStamp,0)
+})
+
 test('a reversed cup grid preserves driver pace and the registered difficulty',()=>{
   const profile=career()
   profile.options.difficulty=0

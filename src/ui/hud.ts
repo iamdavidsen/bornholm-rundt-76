@@ -9,6 +9,7 @@ import {categories} from '../race/events'
 import {ChallengeHUD} from './challenges'
 import type {Atlas} from './atlas'
 import {project} from '../race/line'
+import {Spotter} from '../race/spotter'
 import {Directions} from '../race/directions'
 import {timeText,type SkyPlan} from '../world/conditions'
 import {weatherMark} from './forecast'
@@ -81,6 +82,8 @@ export class Hud {
   private intro=0
   private positionTick=0
   private directions=new Directions()
+  private spotter=new Spotter()
+  private rewind!:HTMLButtonElement
   private challenges:ChallengeHUD
   constructor(private drive:Drive,private atlas:Atlas,private controls:Controls){
     this.root.innerHTML=`
@@ -96,10 +99,11 @@ export class Hud {
       <div class="hud-buttons"><div class="bank" id="cash"></div>
         <button id="sky-readout" class="tool" data-action="forecast" aria-label="Time and weather" title="Time and weather"></button>
         ${tool('nextZone','travel','Change test area','K')}${tool('map','map','Island map','M')}${tool('garage','garage','Garage','G')}
-        ${tool('camera','cameraView','Change camera','C')}${tool('pause','pause','Pause','Esc')}
+        ${tool('rewind','rewind','Rewind race','⌫')}${tool('camera','cameraView','Change camera','C')}${tool('pause','pause','Pause','Esc')}
       </div>
     </div>
     <div class="nav" id="nav"></div>
+    <div id="blind" hidden aria-hidden="true"><i id="port"></i><i id="starboard"></i></div>
     <div id="marker"></div><div id="checkpoint"></div>
     <div class="radar"><canvas width="380" height="380" id="radar"></canvas></div>
     <div class="dash"><canvas width="500" height="500" id="tach"></canvas>
@@ -118,6 +122,7 @@ export class Hud {
       <div class="mobile-fns"><button class="tool" aria-label="Shift down" data-action="gearDown">−</button><button class="tool" aria-label="Shift up" data-action="gearUp">+</button>${tool('reset','reset','Reset car')}<button class="tool" aria-label="Look behind" data-pedal="back">${icon('eye')}</button></div>
     </div>`
     for(const n of this.root.querySelectorAll<HTMLElement>('[id]'))this.node[n.id]=n
+    this.rewind=this.root.querySelector<HTMLButtonElement>('[data-action=rewind]')!
     this.root.appendChild(this.dynamics.canvas)
     this.challenges=new ChallengeHUD(this.root)
     controls.bindTouch(this.root)
@@ -132,6 +137,10 @@ export class Hud {
   enter(){
     const d=this.drive,r=d.session
     this.race=!!r
+    this.spotter.clear()
+    this.node.blind.hidden=true
+    this.rewind.hidden=!r||!!d.watch
+    this.rewind.disabled=!r||r.elapsed<.75
     this.root.classList.toggle('race',this.race)
     this.root.classList.toggle('trying',!!d.trial)
     this.root.classList.toggle('manual',d.career.options.manual)
@@ -273,7 +282,19 @@ export class Hud {
     this.text('speed',String(optSpeed(c.speed,d.career)))
     this.text('dial-gear',c.gear<0?'R':(manual?'M':'')+String(c.gear))
     n['dial-gear'].classList.toggle('redline',c.rpm>c.spec.redline*.94)
-    this.text('surface',c.airTime>.13?'Airborne':c.surface==='asphalt'?'':c.surface)
+    const q=this.spotter
+    if(r&&!r.grid&&!d.watch&&d.career.options.spotter){
+      q.update(dt,r.player,r.entrants,-camera.rotation.y)
+      n.blind.hidden=q.left<.05&&q.right<.05
+      if(!n.blind.hidden){
+        n.port.style.opacity=q.left.toFixed(2)
+        n.starboard.style.opacity=q.right.toFixed(2)
+        n.port.classList.toggle('overlap',q.left>.7)
+        n.starboard.classList.toggle('overlap',q.right>.7)
+      }
+    }else if(!n.blind.hidden||q.slipstream){n.blind.hidden=true;q.clear()}
+    n.surface.classList.toggle('tow',q.slipstream)
+    this.text('surface',c.airTime>.13?'Airborne':q.slipstream?'Slipstream':c.surface==='asphalt'?'':c.surface)
     if(r){
       if(d.watch){
         const diff=d.watch.delta(r),target=d.watch.opponent
@@ -281,6 +302,7 @@ export class Hud {
         this.text('pace-delta',diff===null?(target?'—':'Solo'):signed(diff))
         n['pace-delta'].className=diff===null?'':diff<=0?'quicker':'slower'
       }else this.text('place',String(r.position))
+      if(this.rewind.disabled!==(r.elapsed<.75))this.rewind.disabled=r.elapsed<.75
       const pct=sat(r.player.s/r.event.length)
       n.travelled.style.transform='scaleX('+pct+')'
       const laps=r.event.laps??1
@@ -298,7 +320,7 @@ export class Hud {
       const split=delta!==null?'   '+signed(delta)+' s':!d.watch&&r.position===1?'   Leading':''
       this.text('checkpoint',r.gateFlash>0?'✓   '+r.player.next+' / '+r.event.gates.length+split:'')
       this.text('alert',r.missed?'Missed checkpoint':r.wrongWay>.68?'Wrong way':r.offCourse>.76?'Off course':'')
-      this.text('instruction',r.grid?(pad?'Hold RT to launch':this.controls.touch?'Hold gas to launch':'Hold W to launch'):r.wrongWay>.68||r.offCourse>.76?(pad?'X to reset':'R to reset'):'')
+      this.text('instruction',r.grid?(pad?'Hold RT to launch':this.controls.touch?'Hold gas to launch':'Hold W to launch'):r.wrongWay>.68||r.offCourse>.76?(d.watch?(pad?'X to reset':'R to reset'):pad?'LB to rewind     /     X to reset':this.controls.touch?'Rewind or reset':'Backspace to rewind     /     R to reset'):'')
       n.invitation.hidden=n.hints.hidden=true
     }else{
       for(const k of ['countdown','alert','checkpoint'])this.text(k,'')
@@ -321,7 +343,7 @@ export class Hud {
         n.hints.innerHTML=pad?'RT &nbsp; Gas &nbsp; • &nbsp; LT &nbsp; Brake / reverse &nbsp; • &nbsp; RB &nbsp; Handbrake':
           `${kbd('W')} Gas ${kbd('S')} Brake / reverse ${kbd('A D')} Steer ${kbd('Space')} Handbrake`
       }
-      this.text('instruction',d.atJumps&&c.speed<3&&!this.controls.touch?(pad?'RT    Launch     /     Left for the high jump':'W   Launch     /     Take the left split for height'):d.trial?(this.controls.touch?'Garage to return':pad?'B    Return to garage     /     X    Reset':'Esc   Return to garage     /     R   Reset'):d.atAirfield&&c.speed<3&&!this.controls.touch?(c.spec.drive==='RWD'&&d.career.options.handling===1&&distance(c,airfield.pad)<156?(pad?'Donut    ·    Hold RT and steer hard':'Donut   ·   Hold W + A or D     /     T  Telemetry'):(pad?'X   Restart':'R  Restart     ·     T  Telemetry')):d.snap.distance>19&&c.speed<1.6&&!this.controls.touch?(pad?'X to reset':'R to reset'):'')
+      this.text('instruction',d.atJumps&&c.speed<3&&!this.controls.touch?(pad?'RT    Launch     /     Left for the high jump':'W   Launch     /     Take the left split for height'):d.trial?(this.controls.touch?'Garage to return':pad?'B    Return to garage     /     X    Reset':'Esc   Return to garage     /     R   Reset'):d.atAirfield&&c.speed<3&&!this.controls.touch?(c.spec.drive==='RWD'&&d.career.options.handling===1&&distance(c,airfield.pad)<156?(pad?'Donut    ·    Hold RT and steer hard':'Donut   ·   Hold W + A or D     /     T  Telemetry'):(pad?'X   Restart':'R  Restart     ·     T  Telemetry')):d.snap.distance>19&&c.speed<1.6&&!this.controls.touch?(d.watch?(pad?'X to reset':'R to reset'):pad?'LB to rewind     /     X to reset':this.controls.touch?'Rewind or reset':'Backspace to rewind     /     R to reset'):'')
     }
     this.target(camera)
     if((this.positionTick+=dt)>.1){this.arrows();this.positionTick=0}

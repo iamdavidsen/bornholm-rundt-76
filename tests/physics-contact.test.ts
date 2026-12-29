@@ -1,11 +1,49 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { Car, FIXED_DT, SPECS, type Body, type Ground, type Surface } from '../src/drive/physics'
+import { Car, collideCars, FIXED_DT, SPECS, type Body, type Ground, type Surface } from '../src/drive/physics'
+import { chassisHeightGap } from '../src/drive/collision'
 import { GROUND } from '../src/drive/wheel'
 
 const bodies = Object.keys(SPECS) as Body[]
 const coast = { throttle: 0, brake: 0, handbrake: false, steer: 0 }
 const deg = 180 / Math.PI
+
+test('bumper contact follows the road through a banked climb or descent for every body pairing', () => {
+  const heading = .83, sin = Math.sin(heading), cos = Math.cos(heading)
+  for (const grade of [-.35, .35]) {
+    const slope: Ground = (x, z) => ({
+      height: grade * (x * sin - z * cos) + .21 * (x * cos + z * sin), surface: 'grass'
+    })
+    for (const a of bodies) for (const b of bodies) {
+      const gap = (SPECS[a].length + SPECS[b].length) * .5 - .03
+      const follower = new Car(a).reset(0, 0, heading, slope, 20)
+      const leader = new Car(b).reset(gap * sin, -gap * cos, heading, slope, 10)
+      assert.ok(Math.abs(leader.y - follower.y) > 1.16)
+      assert.ok(chassisHeightGap(follower, leader) < .02)
+      assert.ok(collideCars(follower, leader) > 9.9, a + ' into ' + b)
+    }
+  }
+})
+
+test('the nose of a jumping car can clear a roof or clip it before the axle midpoint arrives', () => {
+  for (const body of bodies) for (const clear of [false, true]) {
+    const jumper = new Car(body).reset(0, 0, 0, undefined, 26)
+    const parked = new Car('gt').reset(0, -(jumper.spec.length + SPECS.gt.length) * .5 + .02, 0)
+    jumper.y = clear ? 1.05 : 1.42
+    jumper.pitch = clear ? .27 : -.22
+    jumper.grounded = false
+    const impact = collideCars(jumper, parked)
+    assert.equal(impact > 0, !clear, body)
+    if (clear) assert.equal(parked.speed, 0)
+  }
+})
+
+test('the outside corners of two long pickups still register a glancing strike', () => {
+  const parked = new Car('pickup')
+  const { width, length } = parked.spec
+  const moving = new Car('pickup').reset(width - .02, length - .015, 0, undefined, 10)
+  assert.ok(collideCars(parked, moving) > 9.9)
+})
 
 test('a moving reset follows the grade in both directions without an initial jump or hard landing', () => {
   for (const body of bodies) for (const grade of [-.15, .15]) for (const v of [100 / 3.6, -10]) {

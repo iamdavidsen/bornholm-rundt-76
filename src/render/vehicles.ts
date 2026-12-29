@@ -7,7 +7,7 @@ import {wetness,twilight} from './lighting'
 import {rollingWheel,wheelProfiles,axleSample} from './rolling'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { abs, attribute, clamp, dot, faceDirection, float, fract, mix, modelViewMatrix, screenCoordinate,
-  normalLocal, normalView, normalViewGeometry, positionLocal, positionViewDirection,
+  normalLocal, normalView, normalViewGeometry, positionLocal, positionViewDirection, reference,
   smoothstep, step, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 
 import {coachworks,coachOrder} from './coach'
@@ -449,6 +449,30 @@ function roadLayer(tile:THREE.Texture,state:THREE.Node<'vec4'>){
 }
 type Coating=ReturnType<typeof roadLayer>
 
+/** Use one graph for every rival. Geometry selects the UV set through
+ * the texture channel (paint 0, lookup 1). The material still owns its
+ * own lamps and the active mesh supplies the driver's exact livery and
+ * surface wear, including during the separate rear-camera pass. */
+function gridSurface(tile:THREE.Texture){
+  const road=roadLayer(tile,reference('userData.race.coating','vec4',null))
+  const table=reference('userData.race.table','texture',null) as unknown as THREE.Node<'vec4'>
+  const paint=reference('userData.race.paint','texture',null) as unknown as THREE.Node<'vec4'>
+  const body=step(.93,table.r)
+  const dirty=body.mul(road.amount)
+  const wet=body.mul(wetness)
+  const base=paint.rgb.mul(wet.mul(.075).oneMinus())
+  const hash=fract(fract(dot(screenCoordinate.xy,vec2(.06711056,.00583715))).mul(52.982))
+  return {
+    colorNode:mix(base,road.colour,dirty),
+    metalnessNode:table.b.add(body.mul(.062)).mul(dirty.oneMinus()),
+    roughnessNode:mix(table.g.mul(wet.mul(.32).oneMinus()),road.roughness,dirty),
+    clearcoatNode:table.r.mul(dirty.mul(.9).oneMinus()),
+    clearcoatRoughnessNode:wet.mul(-.054).add(.134).add(dirty.mul(.288)),
+    maskNode:hash.greaterThanEqual(reference('userData.race.cutoff','float',null))
+  }
+}
+let sharedGrid:ReturnType<typeof gridSurface>|undefined
+
 /** Hero finishes share the two UV sets, bind-space weather masks and
  * ray-baked cavity shading. The final coating is evaluated in car space,
  * so orange peel, brake dust and glove grain follow every moving part. */
@@ -739,7 +763,7 @@ export class VehicleVisual {
   private readonly wheelSets=new Map<number,THREE.Mesh[]>()
   private readonly material: THREE.MeshPhysicalNodeMaterial
   private readonly glazing: THREE.MeshPhysicalMaterial
-  private readonly cutoff=uniform(0)
+  private readonly race:{paint:THREE.Texture,table:THREE.Texture,coating:THREE.Vector4,cutoff:number,wheel:THREE.Material['userData']}
   private readonly coating=uniform(new THREE.Vector4())
   private readonly finish?: Finish
   private readonly rolling: ReturnType<typeof rollingWheel>
@@ -772,30 +796,17 @@ export class VehicleVisual {
     this.bulbs=new Lamps(lib.info)
     this.orm=paintTable(lib.info,spec)
     this.coating.value.set(0,0,spec.wheelbase*.5,spec.length*.5)
-    const road=roadLayer(tile,this.coating)
-    if(fields)this.finish=finishMaterials(fields,map,this.orm,this.bulbs,road)
+    if(fields)this.finish=finishMaterials(fields,map,this.orm,this.bulbs,roadLayer(tile,this.coating))
     this.rolling=rollingWheel(spec.body,lib.info.keys,profiles,map,this.orm,this.finish?.trim,this.coating)
-    // Close rivals keep a wet clear layer, lamp and grime in the single
-    // combined body draw. The red lookup channel identifies paintwork.
-    const table=texture(this.orm,uv(1))
-    const body=step(.93,table.r)
-    const dirty=body.mul(road.amount)
-    const wet=body.mul(wetness)
-    const base=texture(map,uv()).rgb.mul(wet.mul(.075).oneMinus())
+    this.race={paint:map,table:this.orm,coating:this.coating.value,cutoff:0,wheel:this.rolling.userData}
     this.material=new THREE.MeshPhysicalNodeMaterial({
       name:this.root.name+' / paint and trim',clearcoat:1,metalness:1,roughness:1,
       emissive:0xffffff,emissiveMap:this.bulbs.texture,emissiveIntensity:4.15,
       vertexColors:true,side:THREE.DoubleSide
     })
-    this.material.colorNode=mix(base,road.colour,dirty)
-    this.material.metalnessNode=table.b.add(body.mul(.062)).mul(dirty.oneMinus())
-    this.material.roughnessNode=mix(table.g.mul(wet.mul(.32).oneMinus()),road.roughness,dirty)
-    this.material.clearcoatNode=table.r.mul(dirty.mul(.9).oneMinus())
-    this.material.clearcoatRoughnessNode=wet.mul(-.054).add(.134).add(dirty.mul(.288))
-    if(quality==='rival'){
-      const hash=fract(fract(dot(screenCoordinate.xy,vec2(.06711056,.00583715))).mul(52.982))
-      this.material.maskNode=this.rolling.maskNode=hash.greaterThanEqual(this.cutoff)
-    }
+    const {maskNode,...surface}=sharedGrid??=gridSurface(tile)
+    Object.assign(this.material,surface)
+    if(quality==='rival')this.material.maskNode=this.rolling.maskNode=maskNode
     this.glazing=new THREE.MeshPhysicalMaterial({
       name:'Laminated windshield',color:0xffffff,vertexColors:true,
       transparent:true,opacity:.372,depthWrite:false,forceSinglePass:true,
@@ -818,7 +829,7 @@ export class VehicleVisual {
   }
 
   fraction(opacity:number){
-    this.cutoff.value=1-opacity
+    this.race.cutoff=1-opacity
     this.glazing.opacity=.372*opacity
   }
   get lod() {return this.current}
@@ -840,6 +851,7 @@ export class VehicleVisual {
     surface.emissiveIntensity=3.12
     const model=new THREE.Mesh(body,surface)
     model.name='Following '+this.root.name
+    model.userData.race=this.race
     model.matrixAutoUpdate=false
     return model
   }
@@ -856,6 +868,7 @@ export class VehicleVisual {
         const set=this.wheels.map(({axle},i)=>{
           const rim=new THREE.Mesh(geometry,level===this.nearest?this.rolling:this.material)
           rim.name='Wheel'
+          rim.userData.race=this.race
           rim.userData.roll=new THREE.Vector3(0,1,0)
           if (i%2===0) rim.rotation.y=Math.PI
           if (i>=2) rim.scale.x=info.widthRatio
@@ -871,6 +884,7 @@ export class VehicleVisual {
         part==='glass' ? this.glazing : this.material
       const mesh=new THREE.Mesh(geometry,finish)
       mesh.name=part
+      mesh.userData.race=this.race
       const center=info.pivots[part]?.at
       if (center)mesh.position.fromArray(center)
       // The exterior already encloses the cabin. Exclude its tiny fittings

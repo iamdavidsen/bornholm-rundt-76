@@ -173,7 +173,9 @@ export class Actuators {
     if(gas>.015||stop>.015||c.speed>.4)this.parked=false
     c.handbrake = damp(c.handbrake,hand,hand>c.handbrake ? 30 : 18,dt)
     if (!this.reverse) {
-      this.dwell = stop>.12 && gas<.05 && speed<.55 ? this.dwell+dt : 0
+      // Holding both brakes on a hill means hold the car. Start counting
+      // the brake-to-reverse delay only after the handbrake is released.
+      this.dwell = stop>.12 && hand<.1 && gas<.05 && speed<.55 ? this.dwell+dt : 0
       if(this.dwell>=.28){this.reverse=true;this.dwell=0}
     } else if (gas > .05 && u > -.4) this.reverse = false
     const demand = this.reverse ? stop : gas, pedal = this.reverse ? gas : stop

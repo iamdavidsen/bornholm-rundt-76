@@ -1,6 +1,8 @@
 import type { Car } from '../drive/physics'
 import { clamp, ease, random, sat, TAU } from '../math'
 import { motors } from './bank'
+import { blipDemand, engage, selectorPitch, shaftSpeed } from './gearbox'
+import { treadPitch } from './grip'
 import { passTime } from './roadside'
 import { tapePitch, trackside, trackLevel, type CameraEar } from './trackside'
 import { Layer, filter, gain, move, pan, shot, type Banks, type Clip } from './voices'
@@ -12,8 +14,19 @@ const timbre = {
   dune:[85,27,1.03,1.08],pickup:[56,22,.80,.81],sprint:[91,38,1.33,1.07],
   muscle:[59,26,.76,.95],arrow:[76,41,1.16,1.17],estate:[69,31,.94,.92]
 } as const
+// Intake tract centre at mid revs, resonance at open throttle, transient
+// bite, outlet X positions in metres and the first spark recording.
+// Twin tips on the same side stay there. Single pipes use one position.
+const intake = {
+  gt:     [ 815,2.4,3.8,[-.531,.531],2],  rs:    [ 624,2.6,3.4,[-.519,-.376],3],
+  rally:  [1330,3.9,4.6,[-.447,-.304],0], wedge: [ 761,2.8,4.1,[-.582,.582],5],
+  dune:   [ 421,3.3,3.5,[.503],4],        pickup:[ 358,2.2,2.6,[-.779,.779],3],
+  sprint: [1250,2.7,4.4,[-.427],1],       muscle:[ 446,3.2,3.7,[-.55,.55],4],
+  arrow:  [1480,2.4,4.7,[-.355,.355],1],  estate:[ 569,1.7,2.3,[-.535,-.402],0]
+} as const
 const shifts = ['shift0', 'shift1', 'shift2', 'shift3'] as const
 const sparks = ['pop0', 'pop1', 'pop2', 'pop3', 'pop4', 'pop5'] as const
+const orders = [1,2,4] as const
 
 /** Geometric (frequency-ratio) crossfade between neighbouring crank recordings. */
 export function weights(rpm: number, track: number, bands: readonly (readonly [string, number])[]) {
@@ -50,16 +63,18 @@ function flywheel(bus: AudioNode, at: number, hz: number) {
 /**
  * Each motor has six overlapping exhaust layers. The player also has two
  * off-throttle takes, body resonance and straight-cut transmission whine.
- * One set of buffer readers lives for the lifetime of the car, including shifts.
+ * The crank phases persist across shifts, even for inaudible bands.
  */
 export class Motor {
   private readonly profile
   private readonly loops: Layer[]
   private readonly throat: BiquadFilterNode
+  private readonly intake?: BiquadFilterNode
   private readonly pipe: GainNode
   private readonly far: BiquadFilterNode
   private readonly bus: GainNode
   private readonly position: StereoPannerNode
+  private readonly outlets?: GainNode
   private readonly shaft?: ReturnType<typeof flywheel>[]
   private readonly scrub?: Layer
   private readonly draft?: Layer
@@ -69,16 +84,23 @@ export class Motor {
   private turbo?: ReturnType<typeof flywheel>
   private release?: Layer
   private surge=0
+  private heat=0
+  private attack=0
+  private spread=0
+  private rear=0
   private readonly random: () => number
   private readonly phase: number
   private readonly bias: number
+  private readonly linkage: number
+  private readonly tread: number
   private readonly hero: boolean
   private prevGear: number
   private prevLoad: number
   private prevImpact: number
   private liftPeak = 0
-  private revMatch = -1
-  private lastLift = -1
+  private revMatch = 0
+  private downshift = false
+  private liftCooldown = 0
   private lastKnock = -1
   private nextPass = 0
   private event = 0
@@ -91,6 +113,8 @@ export class Motor {
     this.random = random(3974 + seed * 263)
     this.phase = this.random() * TAU
     this.bias = hero ? 1 : .98 + .04 * this.random()
+    this.linkage=selectorPitch(car)
+    this.tread=hero===true?1:.5*(treadPitch(car,0)+treadPitch(car,2))
     this.previous = at
     this.oldX = car.x
     this.oldZ = car.z
@@ -100,14 +124,21 @@ export class Motor {
     this.profile = motors[car.body]
     this.position = pan(bus)
     this.bus = gain(this.position, 0)
+    // Keep the crank path mono. A temporary stereo source before its
+    // panner would switch the centre from equal-power mono to stereo and
+    // change the whole motor level by 3 dB on the first exhaust pop.
+    this.bus.channelCountMode='explicit'
+    this.bus.channelCount=1
     this.far = filter(this.bus, 14900)
-    this.throat = filter(this.far, 3900)
+    if(hero)this.intake=filter(this.far,intake[car.body][0],'peaking',1.22)
+    this.throat = filter(this.intake ?? this.far, 3900)
     this.pipe = gain(this.throat, 0)
     this.loops = this.profile.slice(0, hero ? 8 : 6).map(([name, rpm]) =>
       new Layer(banks, name, this.pipe, at, car.rpm * this.bias / rpm, this.random() * .96))
     // At trackside we keep all eight exhaust bands on the featured car,
     // replacing transmission and cabin detail with external tyre sound.
     if (hero === true) {
+      this.outlets=gain(bus,1)
       this.shaft = [1,2,4,30].map(order => flywheel(this.far, at, car.rpm / 120 * order))
       if(car.body==='estate'){
         this.turbo=flywheel(this.far,at,930)
@@ -120,16 +151,32 @@ export class Motor {
     }
   }
 
-  private fx(key: Clip, at: number, level: number, pitch: number) {
-    shot(this.far, this.banks, key, at+this.delay, level, pitch)
+  private fx(key: Clip, at: number, level: number, pitch: number, side?:number) {
+    const target=side===undefined ? this.far : this.outlets ?? this.far
+    shot(target, this.banks, key, at+this.delay, level, pitch, side)
   }
 
-  private mechanical(at: number, dt: number, n: number, doppler: number, cabin: boolean) {
+  /** One short crack at ignition cut, then occasionally unburned fuel
+   * ignites at the second outlet. Keep the first flash on the same clock
+   * as TyreEffects.engine, even during slow-motion playback. */
+  private pop(at:number,level:number,pitch:number,repeat:number,speed:number){
+    const [,,,pipes,start]=intake[this.car.body]
+    const first=(this.event+start)%sparks.length
+    const side=(i:number)=>this.outlets?this.rear+this.spread*pipes[i%pipes.length]:undefined
+    this.fx(sparks[first],at,level,pitch,side(this.event+1))
+    if(this.hero&&repeat>0&&this.random()<repeat){
+      this.fx(sparks[(first+4)%sparks.length],at+.099/speed,level*(.27+.24*this.heat),
+        pitch*(.92+.19*this.random()),side(this.event))
+    }
+  }
+
+  private mechanical(at: number, dt: number, n: number, doppler: number, cabin: boolean, speed: number) {
     const car = this.car
     const change = car.gear !== this.prevGear
     const hot = n > .48 && car.gear > 0
     const lift = this.liftPeak > .61 && car.throttle < .20
     const pitch = doppler * timbre[car.body][2]
+    this.liftCooldown=Math.max(0,this.liftCooldown-dt)
     if(this.turbo){
       const pressure=car.transmission.boost
       if(change||lift)this.surge=Math.max(this.surge,pressure*pressure)
@@ -141,26 +188,29 @@ export class Motor {
     if (change) {
       const up = car.gear > this.prevGear
       const moving = car.gear > 0 && this.prevGear > 0
-      const click = this.hero ? (cabin ? .327 : .211) : .093
-      this.fx(shifts[this.event % 4], at, click * (moving ? 1 : .48),
-        doppler * (.95 + .17 * this.random()))
-      if (moving && !up) this.revMatch = at
+      const click = this.hero ? (cabin ? .310 : .177) : .082
+      const tone=this.linkage*doppler*(.956+.092*this.random())
+      const sample=(this.event+intake[car.body][4]+(up?0:2))%shifts.length
+      this.fx(shifts[sample],at,click*(moving?.75+.19*n+.14*this.prevLoad:.46),tone)
+      if(moving&&this.hero){
+        const force=(cabin?.214:.134)*ease((n-.18)/.47)*(.52+.48*this.prevLoad)
+        engage(this.far,this.banks,car,at+this.delay,tone,speed,force,(this.event*.398+this.phase/TAU)%1)
+      }
+      this.downshift=moving&&!up
+      this.revMatch=0
       if (moving && hot && (this.hero || this.random() > .31)) {
-        const main = (up ? .382 + .157 * this.prevLoad : .374) * (this.hero ? 1 : .74)
-        this.fx(sparks[this.event % 6], at + .023, main, pitch * (.88 + .20 * this.random()))
-        if (this.hero && this.random() > .40)
-          this.fx(sparks[(this.event + 4) % 6], at + .123, main * .38, pitch * 1.07)
+        const main = (up ? .19+.19*this.prevLoad+.219*this.heat : .122+.238*this.heat)
+        this.pop(at+.023/speed,main*(this.hero?1:.64),pitch*(.91+.18*this.random()),
+          this.heat*(up?.73:.41),speed)
       }
       this.event++
-      this.lastLift = at
+      this.liftCooldown = .47
       this.liftPeak = 0
-    } else if (lift && hot && this.hero && at - this.lastLift > .47) {
-      this.lastLift = at
+    } else if (lift && hot && this.hero && !this.liftCooldown) {
+      this.liftCooldown = .47
       this.liftPeak = 0
-      const level = .068 + .185 * n
-      this.fx(sparks[(this.event + 2) % 6], at + .044, level, pitch * (1.07 + this.random() * .23))
-      if (n > .72 && this.random() < .72)
-        this.fx(sparks[(this.event + 5) % 6], at + .104 + this.random() * .09, level * .67, pitch)
+      const level = .061 + .117*n + .165*this.heat
+      this.pop(at+.044/speed,level,pitch*(1.02+this.random()*.17),n>.72?.79*this.heat:0,speed)
       this.event++
     }
     const hit = car.impact
@@ -178,25 +228,29 @@ export class Motor {
     this.prevImpact = hit
   }
 
-  private resonance(at: number, rpm: number, n: number, level: number, load: number, cabin: boolean) {
+  private resonance(at: number, rpm: number, level: number, load: number, cabin: boolean, doppler: number, dip:number) {
     if (!this.shaft) return
-    const order = [1,2,4]
     const centre = timbre[this.car.body][0]
     for (let i=0; i<3; i++) {
       const tone = this.shaft[i]
-      const f = rpm * order[i] / 120
+      const f = rpm * orders[i] / 120
       const peak = Math.exp(-.5 * ((f-centre)/22)**2) * ease((f - 28)/17)
       move(tone.osc.frequency, f, at, .018)
       move(tone.amp.gain, level * peak * (.041 + load * .019) * (cabin ? 1.19 : 1), at)
     }
     const mesh = this.shaft[3], reverse = this.car.gear < 0
     const gearOrder = reverse ? 17 : timbre[this.car.body][1]
-    const roll = ease(this.car.speed / (reverse ? 4 : 15))
-    move(mesh.osc.frequency, rpm * gearOrder / 120 * (1 + .0021 * Math.sin(at*33)), at, .018)
-    move(mesh.amp.gain, (reverse ? .014 : cabin ? .0052 : .0027) * roll * (.36 + .64*n) * (.44+.56*load), at)
+    // Let wheelspin drive the gear note and let the clutch interrupt it.
+    // A stationary car revving on the grid has no loaded teeth in mesh.
+    const shaft=clamp(Math.abs(shaftSpeed(this.car)),0,1.27)
+    const teeth=shaft*this.car.spec.redline*gearOrder/120
+    const depth=reverse?.014:(cabin?.0076:.0039)*this.linkage
+    const roll=ease((shaft-.088)/.38)*(.37+.63*shaft)*(.45+.55*load)*(1-.91*dip)
+    move(mesh.osc.frequency, teeth*doppler*(1+.0021*Math.sin(at*33)),at,.014)
+    move(mesh.amp.gain,depth*roll,at,dip>.15?.006:.018)
   }
 
-  update(at: number, listener: CameraEar, heading: number, cabin: boolean, replayRate=0) {
+  update(at: number, listener: CameraEar, heading: number, cabin: boolean, replayRate=0,fieldGain=1) {
     const car = this.car
     const dt = clamp(at-this.previous, .001, .14)
     // A restart or teleport is not a gear change, impact or sudden lift.
@@ -205,7 +259,9 @@ export class Motor {
       this.prevImpact = car.impact
       this.prevLoad = car.throttle
       this.liftPeak = 0
-      this.revMatch = -1
+      this.revMatch = this.liftCooldown = 0
+      this.downshift = false
+      this.heat = this.attack = 0
     }
     this.previous = at
     this.oldX = car.x
@@ -220,6 +276,9 @@ export class Motor {
       const volume = replay ? trackLevel(b.distance, this.hero) :
         .79 * (1 - ease((b.distance - 71)/67)) / (1 + (b.distance/9.7)**1.39)
       level = volume * (.87 + .21 * tail)
+      // Keep the rush of an oncoming or rapidly passing car even when
+      // a cluster is driving alongside the player at the same speed.
+      if(fieldGain<1)level*=fieldGain+(1-fieldGain)*ease((Math.abs(b.receding)-4)/19)
       hz = (12900 - 4290 * sat(-b.front)) / (1 + b.distance * .029)
       if (cabin) level *= .63
       move(this.position.pan, clamp(1.14 * b.right,-.958,.958), at, .021)
@@ -235,7 +294,7 @@ export class Motor {
         if(grit && !this.grit)this.grit=new Layer(this.banks,'gravel',this.far,at,1,this.phase/TAU)
         this.grit?.set(at,grit*(.25*sat(car.speed/22)+.12*car.skid),(.56+car.speed/42)*doppler)
       }
-      this.scrub.set(at, (.282 - .079*wet) * ease(slip), .89 * doppler * (1+.19*slip))
+      this.scrub.set(at, (.282 - .079*wet) * ease(slip), .89 * doppler * this.tread * (1+.19*slip))
       // Keep the passage of a wet tyre attached to its own car, including
       // occlusion by the driver's cabin, direction and Doppler.
       if(wet && !this.spray)this.spray=new Layer(this.banks,'spray',this.far,at,1,this.phase/TAU)
@@ -262,23 +321,43 @@ export class Motor {
     const shake = .0028 * Math.sin(at * 48.21 + this.phase) +
       (.0023 + .011 * ease((1900-car.rpm)/900)) * Math.sin(at * 12.05 + this.phase)
     const rpm = clamp(car.rpm * this.bias * (1 + shake - .007 * cut), 770, Math.max(car.spec.redline*1.04,8500))
-    const dip = ease(car.shiftTime/.092)
     const throttle = car.throttle
-    const kick = sat((throttle-this.prevLoad)/dt/8)
-    this.mechanical(at,dt,n,doppler,cabin)
-    // On a downshift the driveline brings the shaft up to the lower gear's
-    // measured speed. Open the intake briefly during that actual rise.
-    const elapsed = at-this.revMatch
-    const blip = ease(elapsed/.062) * ease((.272-elapsed)/.201)
-    const load = Math.max(.73*blip, throttle * (1-.87*dip))
+    const speed = replayRate || 1
+    const elapsedRace = dt*speed
+    const kick = sat((throttle-this.prevLoad)/elapsedRace/8)
+    this.attack=Math.max(kick,this.attack*Math.exp(-elapsedRace*9.6))
+    const heatTarget=ease((n-.30)/.54)*ease((throttle-.12)/.73)
+    this.heat+=(heatTarget-this.heat)*(1-Math.exp(-elapsedRace*(heatTarget>this.heat?7.3:1.55)))
+    if(this.outlets){
+      this.spread=Math.cos(car.heading-heading)*(cabin?.15:.46)
+      this.rear=Math.sin(heading-car.heading)*(cabin?.18:.56)
+    }
+    this.mechanical(at,elapsedRace,n,doppler,cabin,speed)
+    // Let the intake close as the plates synchronise. The truck has
+    // a longer shift, a racing box takes up load much earlier.
+    const shift=(car.spec.setup?.shift??.168)*(this.downshift?.8:1)
+    const dip=ease(car.shiftTime/(.54*shift))
+    const demand=this.downshift?blipDemand(car):0
+    const blip=this.revMatch=Math.max(demand,this.revMatch*Math.exp(-elapsedRace/.047))
+    const load = Math.max(.57*blip, throttle * (1-.87*dip))
     const body = (.42 + .58 * Math.sqrt(n)) * (.448 + .552 * load**.58)
     const idle = .102 * ease((2100-car.rpm)/1050)
-    const voice = (.99 * body + idle + .093 * car.brake + .116 * kick + .032*blip)
+    // Keep a little more engine braking above the road rush when the
+    // butterflies close. No additional sample readers are required.
+    const drag = .089*ease((n-.26)/.44)*(1-load)**2
+    const voice = (.967 * body + idle + drag + .072 * car.brake + .074*this.attack + .032*blip)
       * (1-.39*dip*(1-blip)) * (1-.29*cut) * (car.grounded ? 1 : .86)
     move(this.pipe.gain, voice, at, dip > .25 ? .009 : .018)
     const freq = 1940 + 1050*n + load * (4610 + 5490*n)
     move(this.throat.frequency, Math.min(this.bus.context.sampleRate*.46,freq*timbre[car.body][3]), at, .027)
-    this.resonance(at, rpm*doppler, n, voice, load, cabin)
+    if(this.intake) {
+      const [centre,open,bite]=intake[car.body]
+      const note=centre*(.76+.44*n+.09*load)
+      const lift=(open*load*(.75+.25*n)+bite*this.attack)*(.65+.35*n)-.54
+      move(this.intake.frequency,note*doppler,at,.036)
+      move(this.intake.gain,lift,at,this.attack>.2?.008:.039)
+    }
+    this.resonance(at,rpm*doppler,voice,load,cabin,doppler,dip)
     const coast = this.hero ? .78 * ease((rpm-1520)/1160) * (1-load)**1.42 : 0
     for (let j = 0; j < this.loops.length; j++) {
       const taper = j < 6 ? Math.sqrt(1-coast*coast) : coast
@@ -290,6 +369,7 @@ export class Motor {
 
   stop(at: number) {
     move(this.bus.gain, 0, at, .015)
+    if(this.outlets)move(this.outlets.gain,0,at,.01)
     for (const layer of this.loops) layer.stop(at+.145)
     this.scrub?.stop(at+.145)
     this.draft?.stop(at+.145)

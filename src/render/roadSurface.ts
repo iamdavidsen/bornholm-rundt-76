@@ -1,8 +1,8 @@
 import {MeshStandardNodeMaterial,SRGBColorSpace} from 'three/webgpu'
 import {attribute,mix,vec2,vec3,vec4,positionWorld,texture,normalView,normalWorldGeometry,cameraViewMatrix,
-  float,abs,max,smoothstep,fwidth,fract,floor,clamp,saturate,mrt,velocity,sin} from 'three/tsl'
+  float,abs,max,smoothstep,fwidth,fract,floor,clamp,saturate,mrt,velocity,sin,Fn,If,dot,dFdx,dFdy,sign} from 'three/tsl'
 import {map} from './maps'
-import {wetness} from './lighting'
+import {rainfall,wetness} from './lighting'
 
 /** One continuous terrain. Survey-aligned traffic, treads, paint and repairs
  * coexist with world-aligned minerals and natural cover through every bend. */
@@ -25,10 +25,13 @@ export async function makeGroundMaterial(){
   const detail=texture(meadowNormals,xy.div(5.25))
   const water=texture(weather,xy.div(13.45))
   const shade=water.b.sub(.5)
-  const rough=texture(aggregate,xy.div(4.5))
+  // Albedo, normal and roughness came from one scan. Anchor all three
+  // to the same stones. Broad irregularities break up the repeat.
+  const aggregateUV=xy.div(4.64).add(vec2(.037,-.051).mul(shade))
+  const rough=texture(aggregate,aggregateUV)
   const gritSample=texture(rubble,xy.div(3.7))
   const stone=gritSample.b
-  const asphalt=texture(bitumen,xy.div(5.4)).r
+  const asphalt=texture(bitumen,aggregateUV).r
   const noise=texture(weather,xy.div(4.75)).b.sub(.5)
   const grainFx=detail.b.sub(.50)
   const fescue=grain.rgb.mul(vec3(2.31,2.38,4.18)).clamp(.19,1.52)
@@ -131,13 +134,21 @@ export async function makeGroundMaterial(){
   const dust=smoothstep(-.891,.245,asphaltEdge.add(shade.mul(.887)).add(noise.mul(.42)))
     .mul(age.mul(.333).add(.118)).mul(built.oneMinus())
   const tar=mix(worn,shoulder,dust)
-  const edgeSize=clamp(fwidth(cover.x).mul(.6),.016,.26)
-  const sideline=smoothstep(float(.071).sub(edgeSize),edgeSize.add(.071),abs(cover.x.add(.38))).oneMinus()
+  // Integrate both edges independently. When a stripe becomes thinner
+  // than the pixel footprint its brightness now falls with its coverage.
+  const edgeSize=clamp(fwidth(cover.x).mul(.67),.016,1.63)
+  const flank=cover.x.add(.38)
+  const sideline=smoothstep(edgeSize.negate(),edgeSize,flank.add(.071))
+    .sub(smoothstep(edgeSize.negate(),edgeSize,flank.sub(.071)))
   const local=abs(track.x)
-  const fw=clamp(fwidth(track.x).mul(.65),.0025,.06)
-  const center=smoothstep(float(.015).sub(fw),fw.add(.015),local).oneMinus()
-  const dash=smoothstep(.22,.235,abs(fract(track.y.div(10)).sub(.5))).oneMinus()
-  const double=smoothstep(float(.011).sub(fw),fw.add(.011),abs(local.sub(.026))).oneMinus()
+  const fw=clamp(fwidth(track.x).mul(.71),.0025,.4)
+  const center=smoothstep(fw.negate(),fw,local.add(.015))
+    .sub(smoothstep(fw.negate(),fw,local.sub(.015)))
+  const along=fwidth(track.y).mul(.069).clamp(.004,.225)
+  const dash=smoothstep(float(.2275).sub(along),along.add(.2275),abs(fract(track.y.div(10)).sub(.5))).oneMinus()
+  const double=smoothstep(fw.negate(),fw,local.sub(.015))
+    .sub(smoothstep(fw.negate(),fw,local.sub(.037)))
+    .add(smoothstep(fw.negate(),fw,local.add(.037))).sub(smoothstep(fw.negate(),fw,local.add(.015)))
   const fragment=asphalt.add(noise.mul(.38)).add(mineral.mul(.139))
     .sub(seam.mul(.22)).sub(age.mul(.051)).sub(dust.mul(.137))
   // The nearest survey can change from one road to another across a
@@ -171,16 +182,19 @@ export async function makeGroundMaterial(){
   // The aggregate scan is almost uniformly rough. Keep the open summer
   // road matte at grazing angles. Concentrate the reflected sky in worn
   // wheel paths, sealed cracks and puddles.
-  const roadRoughness=clamp(float(.392).add(rough.b.mul(.36)).add(age.mul(.058))
-    .sub(patina.mul(.177)).sub(wet.mul(.189)).sub(seam.mul(.17)).sub(repair.mul(.103)).add(painted.mul(.142)),.431,.93)
-  const dirtRoughness=float(.915).sub(wheelTrack.mul(.21)).sub(mud.mul(.378)).add(mineral.mul(.24)).max(.369)
+  const roadRoughness=clamp(float(.423).add(rough.b.mul(.362)).add(age.mul(.054))
+    .sub(patina.mul(.16)).sub(wet.mul(.161)).sub(seam.mul(.163)).sub(repair.mul(.108))
+    .add(painted.mul(.114)).add(noise.mul(.055)),.498,.94)
+  // Dry, compacted ruts catch a broad sheen. Reserve sharp sun streaks
+  // for water collecting in the same grooves during or after a shower.
+  const dirtRoughness=float(.941).sub(wheelTrack.mul(.163)).sub(mud.mul(.174)).add(mineral.mul(.188)).max(.622)
   const sandRoughness=mix(float(.29),float(.89),dry).add(noise.mul(.069))
   const fieldRoughness=mix(mix(float(.953).sub(rockWeight.mul(.21)),sandRoughness,beach),dirtRoughness,gravelMix)
   const cured=mix(fieldRoughness,roadRoughness,macadam)
-  const gloss=mix(float(.453),float(.289),film).add(rough.b.sub(.93).mul(.37))
-    .sub(pool.mul(.154)).add(painted.mul(.054))
+  const gloss=mix(float(.466),float(.294),film).add(rough.b.sub(.93).mul(.37))
+    .sub(pool.mul(.141)).add(painted.mul(.054)).add(rainfall.x.mul(.056))
   const pitted=mix(fieldRoughness.sub(rockWeight.mul(.213)),float(.395).sub(film.mul(.083)),built)
-  const sodden=mix(pitted,dirtRoughness.mul(.79).sub(mud.mul(.116)),gravelMix).max(.211)
+  const sodden=mix(pitted,dirtRoughness.mul(.762).sub(mud.mul(.264)),gravelMix).max(.211)
   ground.roughnessNode=mix(cured,mix(sodden,gloss,macadam),wetness)
   const rockBump=texture(rockNormal,rockP.xz).rg.mul(axis.y)
     .add(texture(rockNormal,rockP.zy).gr.mul(axis.x)).add(texture(rockNormal,rockP.xy).rg.mul(axis.z)).sub(.5)
@@ -188,12 +202,49 @@ export async function makeGroundMaterial(){
   const shells=shell.rg.sub(.5).mul(dry.mul(1.21).add(.33))
   const turf=detail.rg.sub(.5).mul(1.12)
   const micro=mix(mix(mix(turf,shells,beach),rockBump.mul(1.26),rockWeight),turf,matting)
-  const gravelBump=gritSample.rg.sub(.5).mul(float(1.22).sub(wheelTrack.mul(.62)).sub(mud.mul(.38)))
+  const gravelBump=gritSample.rg.sub(.5).mul(float(1.05).sub(wheelTrack.mul(.527)).sub(mud.mul(.26)))
   const soil=mix(micro,gravelBump,gravelMix)
-  const tarBump=roadBump.mul(float(.98).sub(wet.mul(.52)).sub(patina.mul(.16)))
+  // A tar joint sinks a few millimetres. New patches and paint sit
+  // slightly proud. Convert their screen gradients back into metres
+  // along XZ so the bevel remains fixed when the camera rolls.
+  const du=dFdx(xy),dv=dFdy(xy),det=du.x.mul(dv.y).sub(du.y.mul(dv.x))
+  const height=seam.mul(.0038).sub(repair.mul(.0024)).sub(painted.mul(.00125))
+  const dx=dFdx(height),dy=dFdy(height)
+  const reliefFade=smoothstep(.031,.133,span).oneMinus().mul(jump.oneMinus())
+  const bevel=vec2(dx.mul(dv.y).sub(dy.mul(du.y)),dy.mul(du.x).sub(dx.mul(dv.x)))
+    .mul(sign(det)).div(abs(det).max(.000002)).clamp(-.086,.086).mul(reliefFade)
+  const tarBump=roadBump.mul(float(.783).sub(wet.mul(.386)).sub(patina.mul(.163))).add(bevel)
   const bump=mix(soil,tarBump,macadam)
-  const ripple=water.rg.sub(.5).mul(.008)
-  const enamel=tarBump.mul(float(.652).sub(film.mul(.286))).mul(float(1).sub(pool.mul(.915))).add(ripple)
+  // Each rain impact briefly tilts the normal of a puddle. Anchor the
+  // phase and centre to the pavement, and attenuate subpixel wave crests
+  // before they can break up a streetlight into a spray of fireflies.
+  const spread=smoothstep(.021,.083,span).oneMinus()
+  const strikes=Fn(()=>{
+    const slope=vec2(0).toVar()
+    const strength=rainfall.x.mul(wetness).mul(macadam).mul(spread)
+      .mul(pool.mul(.69).add(film.mul(.41)))
+    If(strength.greaterThan(.015),()=>{
+      const point=xy.mul(2.15),cell=floor(point)
+      const seed=fract(dot(cell,vec2(.06711056,.00583715)).mul(52.982))
+      const lifetime=rainfall.y.mul(2.34).add(seed)
+      const age=fract(lifetime)
+      const centre=fract(vec2(seed,floor(lifetime)).mul(vec2(31.7,73.41))
+        .add(vec2(.73,.41).mul(seed.add(floor(lifetime)))))
+      const d=fract(point).sub(.5).sub(centre.sub(.5).mul(.306))
+      const radius=d.length().max(.001)
+      const offset=radius.sub(age.mul(.258).add(.021))
+      const ring=offset.mul(17).clamp(-1,1).mul(smoothstep(.027,.109,abs(offset)).oneMinus())
+      const pulse=smoothstep(0,.083,age).mul(smoothstep(.087,.967,age).oneMinus())
+      // Capillary waves between the larger impacts follow the squall.
+      const drift=vec2(.031,-.017).mul(rainfall.y)
+      const wave=texture(weather,xy.div(.983).add(drift)).level(float(2)).rg.sub(.5)
+      const crest=d.div(radius).mul(ring).mul(pulse).mul(.063)
+      slope.assign(crest.add(wave.mul(.104)).mul(strength))
+    })
+    return slope
+  })()
+  const ripple=water.rg.sub(.5).mul(.008).add(strikes)
+  const enamel=tarBump.mul(float(.698).sub(film.mul(.315))).mul(float(1).sub(pool.mul(.831))).add(ripple)
   const relief=mix(bump,enamel,macadam.mul(wetness))
   ground.normalNode=normalView.add(cameraViewMatrix.mul(vec4(relief.x,0,relief.y,0)).xyz).normalize()
   // The spare motion buffer channel carries only visible asphalt. A wet

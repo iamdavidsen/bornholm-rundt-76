@@ -13,6 +13,9 @@ export const SUN=summer.clone()
 export const sunDirection=uniform(SUN)
 export const twilight=uniform(0)
 export const wetness=uniform(0)
+// Current shower and simulation seconds. A road may stay glossy for a
+// long time after the last drop, without any surface disturbance.
+export const rainfall=uniform(new T.Vector2())
 // World centre and aperture radius for long-distance wet-surface reflections.
 export const eclipse=uniform(new T.Vector4(0,0,0,0))
 // Lens scatter is independent of headlamp brightness. The urban night

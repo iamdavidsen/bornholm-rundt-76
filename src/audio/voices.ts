@@ -1,8 +1,8 @@
 import { dryClips, stereoClips } from './bank'
 import { showers } from './showers'
-import { clamp, random, sat } from '../math'
+import { clamp, ease, random, sat, TAU } from '../math'
 
-export type Cue = 'count' | 'go' | 'gate' | 'finish' | 'return' | 'photo' | 'click' | 'back' | 'confirm' | 'error'
+export type Cue = 'count' | 'go' | 'gate' | 'finish' | 'return' | 'photo' | 'click' | 'back' | 'confirm' | 'error' | 'rewind'
 export type Clip = keyof typeof dryClips
 type Sound = Clip | keyof typeof stereoClips | keyof typeof showers
 export type Files = readonly [ArrayBuffer, ArrayBuffer, ArrayBuffer | undefined]
@@ -47,58 +47,103 @@ export function filter(bus: AudioNode, hz: number, kind: BiquadFilterType = 'low
   return node
 }
 
-/** The game can run at different frame rates. Every move is smoothed on the audio clock. */
+/** The game can run at different frame rates. Every move is smoothed on
+ * the audio clock. Repeating the same target and time constant has no
+ * effect on that exponential, so don't requeue it on every video frame. */
+const targets=new WeakMap<AudioParam,{value:number,time:number}>()
 export function move(param: AudioParam, next: number, at: number, time = .022) {
-  param.setTargetAtTime(next, at, time)
+  const value=Math.fround(next),previous=targets.get(param)
+  if(previous?.value===value && previous.time===time)return
+  param.setTargetAtTime(value, at, time)
+  if(previous){previous.value=value;previous.time=time}
+  else targets.set(param,{value,time})
 }
 
-function startVoice(bus: AudioNode, banks: Banks, name: Sound, at: number,
-                    rate: number, loop: boolean, phase: number) {
-  const src = bus.context.createBufferSource()
+function region(banks: Banks,name: Sound) {
   const storm = name in showers && banks[2]
   const wide = name in stereoClips
   const frames = storm ? showers[name as keyof typeof showers]
     : wide ? stereoClips[name as keyof typeof stereoClips]
     : dryClips[name as Clip] ?? dryClips.spray
   const hz = storm ? 48000 : wide ? 24000 : 32000
-  const offset = frames[0] / hz, seconds = frames[1] / hz
-  src.buffer = storm || banks[wide ? 1 : 0]
+  return {buffer:storm||banks[wide ? 1 : 0],offset:frames[0]/hz,seconds:frames[1]/hz}
+}
+
+function startVoice(bus: AudioNode, clip: ReturnType<typeof region>, at: number,
+                    rate: number, loop: boolean, cursor=0) {
+  const src = bus.context.createBufferSource()
+  const {buffer,offset,seconds}=clip
+  src.buffer = buffer
   src.playbackRate.value = rate
   src.loop = loop
   src.loopStart = offset
   src.loopEnd = offset + seconds
   src.connect(bus)
-  src.start(at, offset + phase * seconds)
+  src.start(at, offset + cursor)
   if (!loop) src.stop(at + seconds / rate)
   return src
 }
 
-/** Long-running Web Audio voices share the bank memory. No mixing on the JS thread. */
+/** Silent engine bands and weather beds share the clock but don't occupy
+ * audio readers. Integrate the same exponential pitch glide as Web Audio
+ * so a waking band enters at its current crank or tread phase. Let a fade
+ * decay below -80 dB before retiring a reader. */
 export class Layer {
   readonly node: GainNode
-  readonly source: AudioBufferSourceNode
+  private source?: AudioBufferSourceNode
   private level = 0
-  private pitch: number
+  private cursor: number
+  private last: number
+  private actual: number
+  private glide = .027
+  private sleep = Infinity
+  private readonly clip
 
-  constructor(banks: Banks, name: Sound, bus: AudioNode, at: number, rate = 1, phase = 0) {
+  constructor(banks: Banks, name: Sound, bus: AudioNode, at: number, private pitch = 1, phase = 0) {
     this.node = gain(bus, 0)
-    this.source = startVoice(this.node, banks, name, at, rate, true, phase)
-    this.pitch = rate
+    this.clip = region(banks,name)
+    this.cursor = phase*this.clip.seconds
+    this.last = at
+    this.actual = pitch
   }
 
   set(at: number, level: number, pitch = this.pitch, attack = .023, glide = .027) {
+    const dt = Math.max(0,at-this.last)
+    this.last = at
+    this.cursor += this.pitch*dt
+    const delta = this.actual-this.pitch
+    if (Math.abs(delta) > .000001) {
+      const remain = delta*Math.exp(-dt/this.glide)
+      this.cursor += (delta-remain)*this.glide
+      this.actual = this.pitch+remain
+    } else this.actual = this.pitch
+    if (this.cursor >= this.clip.seconds) this.cursor %= this.clip.seconds
+    if (level < .00004) level=0
+    const changed=Math.abs(pitch-this.pitch)>.0002
+    if (changed) {
+      this.pitch=pitch
+      this.glide=glide
+    }
+    if (level && !this.source) {
+      this.source = startVoice(this.node,this.clip,at,this.actual,true,this.cursor)
+      if (Math.abs(this.actual-this.pitch) > .000001)
+        move(this.source.playbackRate,this.pitch,at,this.glide)
+    } else if (changed && this.source) {
+      move(this.source.playbackRate,pitch,at,glide)
+    }
     if (level !== this.level) {
       this.level = level
+      this.sleep = level ? Infinity : at+Math.max(.21,attack*10)
       move(this.node.gain, level, at, attack)
     }
-    if (Math.abs(pitch - this.pitch) > .0002) {
-      this.pitch = pitch
-      move(this.source.playbackRate, pitch, at, glide)
+    if (this.source && at >= this.sleep) {
+      this.source.stop(at)
+      this.source=undefined
     }
   }
 
   stop(at: number) {
-    this.source.stop(at)
+    this.source?.stop(at)
   }
 }
 
@@ -106,7 +151,7 @@ export function shot(bus: AudioNode, banks: Banks, effect: Sound, at: number, am
                      rate = 1, side?: number) {
   if (amplitude <= .00005) return
   const level = gain(side == null ? bus : pan(bus, side), amplitude)
-  startVoice(level, banks, effect, at, rate, false, 0)
+  startVoice(level,region(banks,effect),at,rate,false)
 }
 
 function earlyReflections(bus: AudioNode) {
@@ -222,6 +267,40 @@ function ping(bus: AudioNode, at: number, hz: number, width: number, power: numb
   sine.stop(at + width + .007)
 }
 
+/** A spring-loaded broadcast transport. The take-up reel and motor
+ * share an acceleration curve, then the brake catches the hub. Generate
+ * this small mono buffer once, independent of the driving sound bank. */
+const reels = new WeakMap<BaseAudioContext,AudioBuffer>()
+function rewind(bus:AudioNode, at:number) {
+  const ctx=bus.context
+  let clip=reels.get(ctx)
+  if (!clip) {
+    const hz=24000,rng=random(761007)
+    clip=ctx.createBuffer(1,Math.ceil(hz*.415),hz)
+    const data=clip.getChannelData(0)
+    let turns=0,hiss=0,body=0
+    for(let i=0;i<data.length;i++){
+      const t=i/hz
+      const speed=ease((t-.012)/.059)*ease((.397-t)/.294)
+      const contact=ease(t/.016)*ease((.407-t)/.072)
+      turns+=TAU*(3+26*speed)/hz
+      const gear=turns*31+.15*Math.sin(2*turns)
+      const drag=.5+.5*Math.cos(turns*2)
+      const n=2*rng()-1
+      hiss+=(n-hiss)*(.23+.53*speed)
+      body+=(hiss-body)*.18
+      const winding=.049*Math.sin(gear)+.024*Math.sin(gear*2)+.033*Math.sin(gear*5/31)
+      const friction=(hiss-body)*(.14+.066*drag+.085*speed)
+      data[i]=contact*(.24+.76*speed)*(winding+friction+.051*body)
+    }
+    reels.set(ctx,clip)
+  }
+  const src=ctx.createBufferSource()
+  src.buffer=clip
+  src.connect(bus)
+  src.start(at)
+}
+
 /** A rotary switch, short rally timing tones and a camera shutter at the stripe. */
 export function playCue(bus: AudioNode, banks: Banks | undefined, type: Cue, at: number) {
   const press = (strength: number, pitch: number) => {
@@ -229,6 +308,12 @@ export function playCue(bus: AudioNode, banks: Banks | undefined, type: Cue, at:
     else ping(bus, at, 970, .074, .063, 175)
   }
   switch (type) {
+    case 'rewind':
+      press(.194,.81)
+      rewind(bus,at)
+      if(banks)shot(bus,banks,'relay',at+.359,.153,1.35,.095)
+      else ping(bus,at+.359,614,.071,.047,122)
+      break
     case 'count':
       press(.115, 1.24)
       ping(bus, at, 739.99, .261, .121, 739.99, .072)

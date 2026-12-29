@@ -1,3 +1,6 @@
+import {routeBadge} from './routeBadge'
+import {pinCard} from './pin'
+import {surfaceName} from '../race/pinCourse'
 import {challengePanel} from './challenges'
 import {elevation} from './trials'
 import type {Drive} from '../race/drive'
@@ -94,10 +97,10 @@ export function eventDetails(d:Drive,e:RaceEvent,full=false){
   const a=categories[e.kind]
   const career=d.career
   const result=career.data.records[e.id]
-  const surface=e.kind==='cross'?(e.terrain==='sand'?'Sand':'Fields'):
+  const surface=e.special?.kind==='pin'?surfaceName(e.length,e.special.gravel):e.kind==='cross'?(e.terrain==='sand'?'Sand':'Fields'):
     e.kind==='rally'?'Gravel':e.kind==='tour'?'Mixed':'Road'
   return `<div class="event-copy" style="--cat:${a.color}">
-    <div class="tag">${icon(e.kind)}${a.name}<i>/</i>${e.place}</div>
+    <div class="tag">${icon(e.kind)}${e.special?.kind==='pin'?'Quick race':a.name}<i>/</i>${e.place}</div>
     <h3>${e.name}</h3>
     <p>${e.description}</p>
     <div class="specs">
@@ -108,7 +111,7 @@ export function eventDetails(d:Drive,e:RaceEvent,full=false){
     ${full?'':`<div class="event-sky">${icon(weatherMark(career.forecast(e.id)))}${skySummary(career.forecast(e.id),true)}</div>`}
     ${result?`<div class="record">${icon('watch')} Best &nbsp; ${stamp(result.time)}<b>${ordinal(result.place)}</b></div>`:''}
     <div class="purse"><span>${icon('cup')} Win payout</span> <b>${money(prize(career,e))}</b></div>
-    ${full&&!result?'<small class="bonus">Includes your 1,200 kr first finish bonus</small>':''}
+    ${full&&!result&&!e.special?'<small class="bonus">Includes your 1,200 kr first finish bonus</small>':''}
     </div>`
 }
 export function legend(exploring:boolean,challenging=false){
@@ -126,7 +129,7 @@ export function mapView(d:Drive){
     </div>
     <div class="map-plane">
       <canvas id="island-map" aria-label="Choose a race or mark a destination on Bornholm"></canvas>
-      <div class="map-modes">${button('explore','Explore','sight','L','practice-link explore-link')}${button('challenges','Challenges','bolt','Z','practice-link challenge-link')}${button('practice','Practice','wheel','K','practice-link')}</div>
+      <div class="map-modes">${button('pin','Quick race','sprint','X','practice-link pin-link')}${button('explore','Explore','sight','L','practice-link explore-link')}${button('challenges','Challenges','bolt','Z','practice-link challenge-link')}${button('practice','Practice','wheel','K','practice-link')}</div>
       <div class="map-tools">
         ${tool('zoomIn','plus','Zoom in')}${tool('zoomOut','minus','Zoom out')}
         ${tool('locate','target','Find my car')}${tool('fit','map','See full island')}
@@ -138,6 +141,7 @@ export function mapView(d:Drive){
   </div>`
 }
 export function mapCard(d:Drive,a:Atlas){
+  if(a.pin.active)return pinCard(d,a.pin)
   const e=d.events[a.selected]
   const visited=d.career.data.visited.includes(e.id)
   const clear=d.guide?button('clear','Clear GPS','x','','subtle'):''
@@ -189,7 +193,7 @@ export function mapCard(d:Drive,a:Atlas){
       <h3>${target}</h3>
       <p>Follow the GPS to the nearest road. You can leave the road to reach the final point.</p>
       <div class="specs">${stats(optDistance(length,d.career),'Driving distance')}</div></div>
-      ${forward('route','Set route')}${clear}`
+      <div class="map-actions">${forward('route','Set route')}${button('pin','Race here','sprint','X')}${clear}</div>`
   }
   return `${tabs}${eventDetails(d,e)}
     <div class="map-actions">
@@ -204,6 +208,13 @@ export function rivals(career:Career,locked=false){
     <div class="kicker">Opponents</div><div class="switches">${difficulty.map(({name},j)=>`<button data-action="difficulty-${j}" ${locked?'disabled':''} class="${j===i?'on':''}">${name}</button>`).join('')}</div>
     <p>${locked?'Choose your opponents before starting a race.':difficulty[i].tip}</p></div>`
 }
+export function liningUp(d:Drive,e:RaceEvent){
+  const solo=e.special?.kind==='solo'
+  return `<div class="wait" role="status"><section style="--cat:${categories[e.kind].color}">
+    ${routeBadge(e)}
+    <div><small>${bars}${solo?'Time trial':'Lining up'} &nbsp; / &nbsp; ${optDistance(e.length,d.career)}</small>
+    <h3>${e.name}</h3></div></section></div>`
+}
 export function brief(d:Drive,e:RaceEvent){
   const v=d.career.car
   return `<div class="veil"></div><div class="dialog racecard">
@@ -214,7 +225,7 @@ export function brief(d:Drive,e:RaceEvent){
         <div class="entry">${roundel(v)}<div><small>${v.team}</small><b>${v.model}</b></div>${tool('garage','garage','Garage','G')}</div>
         ${rivals(d.career)}
         ${timing(d.career.forecast(e.id),'Start conditions')}
-        <div class="grid-entry">${forward('start','Start race')}${button('trials','Time trials','watch','U','bare')}</div>
+        <div class="grid-entry">${forward('start','Start race')}${e.special?.kind==='pin'?'':button('trials','Time trials','watch','U','bare')}</div>
       </div>
     </div>
   </div>`
@@ -249,7 +260,7 @@ export function controls(pad:boolean,manual=false){
     ${control(pad?'A':manual?'Enter':'E / Enter','Enter event')}
     ${manual?control(pad?'D-pad ↓ ↑':'Q / E','Shift down / up'):''}
     ${control(pad?'View':'M','Island map')}
-    ${control(pad?'LB':'G','Garage')}
+    ${control(pad?'LB':'G',pad?'Garage / Race rewind':'Garage')}
     ${control(pad?'Y':'C','Change view')}
     ${control(pad?'R3':'Shift','Look back')}
     ${control(pad?'X':'R','Recover car')}
@@ -266,12 +277,14 @@ export function pause(d:Drive,pad:boolean,help=false){
     <p>Brake before a bend. Turn in, then add power to slide the rear of a rear-drive car. Ease off or steer into the slide to catch it. Choose Assisted in Settings for help with braking.</p>
     <p>Race a ghost in Time Trials ${pad?'from Championships':'with U'}. Finish races to earn kroner for new cars. Open Championships ${pad?'from Pause':'with Y'} to compete for driver and team titles. Points are 10, 7, 5, 3, 2 and 1.</p>
     <p>Open Explore ${pad?'on the map':'with L'} to find ${d.places.length} landmarks. Each discovery earns 450 kr. Visit race starts and landmarks to unlock fast travel.</p>
+    <p>Press X on the island map for a Quick race. Pick a finish, choose a route and set the grid. Follow closely on straights for a slipstream, then pull out to pass.</p>
+    <p>Press ${pad?'LB':'Backspace'} in a race to rewind. Pick your moment and press ${pad?'A':'Enter'} to drive again. Time trials run without rewind.</p>
     <p>Press ${pad?'Y':'V'} on a result screen to watch the replay. ${pad?'A':'Space'} pauses and ${pad?'Y':'C'} changes cameras. In Settings, choose Air show for Invasion, Flypast or Off.</p>
     <p>Open Challenges ${pad?'on the map':'with Z'} for speed traps and drift zones. Approach either end and race through both gates. New stars pay up to 1,400 kr per site.</p></div>`:''}
     <div class="action-list">
       ${forward('back',help?'Back':'Resume')}
       ${help?'':r?
-      button('replay','Restart race','reset')+button('leave','Leave event','exit'):
+      (!d.watch&&r.elapsed>.75?button('rewind','Rewind','rewind',pad?'LB':'⌫'):'')+button('replay','Restart race','reset')+button('leave','Leave event','exit'):
       button('map','Island map','map','M')+button('season','Championships','cup','Y')+button('garage','Garage','garage','G')}
       ${help?'':button('photo','Photo mode','camera','V')+button('settings','Settings','settings','O')}
       ${!r&&!help?button('home','Title screen','exit','','subtle'):''}
@@ -296,6 +309,7 @@ export function settings(d:Drive,backend:string,qualityInfo:string,clock:IslandC
         ${switcher('Camera','view',cameraNames[o.view])}
         ${switcher('Racing line','guide',o.racingLine?'On':'Off')}
         ${switcher('Speed units','units',o.units)}
+        ${switcher('Race cues','spotter',o.spotter?'On':'Off','Blind spots and slipstream')}
       </div>
       <div>
         ${rivals(c,!!d.session)}

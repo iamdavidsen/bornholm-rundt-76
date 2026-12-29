@@ -69,6 +69,19 @@ Try the runway near Hangar 01 at Rønne or look west from Hammershus
 toward Carrier 87. Choose O and Air show to switch to a peaceful Flypast
 or turn it Off. The battle cannot harm your car or change a race result.
 
+QUICK RACE AND REWIND
+
+Press M and then X for a Quick race. Click the map to pick a finish or use
+the arrows to cycle towns. Choose a quick or scenic route and a grid size.
+J sets the race forecast independently of free roam. Earn your payout at the
+finish and keep driving from there.
+
+Tuck in behind another car at speed to catch a tow. Check the side arrows
+before you pull out to pass. O and Race cues hides these indicators.
+Press Backspace or LB during a race to rewind up to eight seconds. Use the
+arrows or slider, then press Enter or A to resume. Esc or B cancels.
+Time trials run without rewind.
+
 CHAMPIONSHIPS, TIME TRIALS AND REPLAYS
 
 Y opens the four championships. Both drivers earn team points.
