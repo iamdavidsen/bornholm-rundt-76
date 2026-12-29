@@ -1,7 +1,8 @@
 /** Measure a live starting field. An ordinary AI driver supplies controls.
  * The player and all opponents keep the complete race and physics update.
  * WIDTH, HEIGHT, EVENTS (comma separated), SECONDS, FILM, VIEW, TIER,
- * RESOLUTION, LIGHT, WET, HOUR, WEATHER, SCHEDULE, OUT are optional environment settings. */
+ * RESOLUTION, LIGHT, WET, HOUR, WEATHER, SCHEDULE, OUT are optional environment settings.
+ * COMPLETE=1 runs the full race. TIMELIMIT sets a timeout in seconds for that mode. */
 import {openBrowser,gpuInfo} from './browser.mjs'
 import {writeFileSync,readFileSync,appendFileSync} from 'node:fs'
 import {strict as assert} from 'node:assert'
@@ -14,12 +15,12 @@ const override=process.env.SCHEDULE==='1'?null:{
   cycle: +(process.env.CYCLE??0),
   weather:process.env.WEATHER||(wet?'damp':'clear'),phase:0
 }
-const uri='http://127.0.0.1:5173/?test&'+(process.env.FILM||'')
+const uri='http://127.0.0.1:'+(process.env.PORT||5173)+'/?test&'+(process.env.FILM||'')
 const events=(process.env.EVENTS||'rundt,forest').split(',')
 const out=process.env.OUT||'grid'
 const {page,browser,errors}=await openBrowser({width,height,backend:process.env.BACKEND||'vulkan'})
 const data=[]
-const monitor=process.env.MEMORY==='1'
+const monitor=process.env.MEMORY==='1',complete=process.env.COMPLETE==='1'
 let poll
 if(monitor){
   const filename='artifacts/'+out+'-usage.csv'
@@ -88,18 +89,27 @@ try{
         check(dt,live)
       }
     },{id,view,tier,res,override})
-    await page.waitForFunction(time=>window.game.drive.session?.elapsed>=time,seconds,{timeout:1000*(seconds*3+30)})
+    if(complete)await page.waitForFunction(()=>window.game.screen==='results',null,{timeout:1000*+(process.env.TIMELIMIT||1500),polling:250})
+    else await page.waitForFunction(time=>window.game.drive.session?.elapsed>=time,seconds,{timeout:1000*(seconds*3+30)})
     const summary=await page.evaluate(()=>{
       const s=window.game.drive.session
-      return {sky:window.game.clock.live,backend:window.game.stage.backend,rows:s.entrants.length,samples:window.samples,quality:window.game.quality.label}
+      const finish=s.result&&{position:s.position,time:s.result.time,length:s.event.length,
+        resets:s.resets,totalResets:s.entrants.reduce((n,r)=>n+r.resets,0),checkpoints:s.player.gateTimes.length}
+      return {sky:window.game.clock.live,backend:window.game.stage.backend,rows:s.entrants.length,samples:window.samples,quality:window.game.quality.label,finish}
     })
     await page.screenshot({path:'artifacts/'+out+'-'+id+'.png'})
     const rows=summary.samples.filter(p=>p[0]>.25)
     const hz=(rows)=>rows.length*1000/rows.reduce((s,p)=>s+p[1],0)
     const percent=(n,pc)=>rows.map(p=>p[n]).sort((a,b)=>a-b)[Math.floor(pc*rows.length)]
     const changes=summary.samples.filter((v,i,a)=>i===0||v[4]!==a[i-1][4]||v[5]!==a[i-1][5]).map(v=>[v[0],v[4],v[5]])
+    if(complete){
+      assert.ok(summary.finish&&summary.finish.checkpoints>0)
+      assert.ok(Math.abs(rows.at(-1)[0]-summary.finish.time)<.2)
+      assert.ok(rows.at(-1)[9]>=summary.finish.length-6)
+    }
     const report={id,sky:summary.sky,backend:summary.backend,entrants:summary.rows,quality:summary.quality,
-      fps:hz(rows),last4seconds:hz(rows.filter(p=>p[0]>seconds-4)),p50:percent(1,.50),p95:percent(1,.95),p99:percent(1,.99),
+      finish:summary.finish,frames:rows.length,long:rows.filter(p=>p[1]>25).length,slowest:rows.reduce((n,r)=>Math.max(n,r[1]),0),
+      fps:hz(rows),last4seconds:hz(rows.filter(p=>p[0]>rows.at(-1)[0]-4)),p50:percent(1,.50),p95:percent(1,.95),p99:percent(1,.99),
       sim:percent(2,.50),sim95:percent(2,.95),submit:percent(3,.50),draw:percent(7,.5),tris:percent(6,.5),
       distance:rows.at(-1)[9],qualityChanges:changes}
     console.log(JSON.stringify(report,(_,v)=>typeof v==='number'?+v.toFixed(2):v))

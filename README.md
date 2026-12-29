@@ -1,5 +1,7 @@
 # Bornholm Rundt ’76
 
+[![The Sund Vind 6 leading a pack in the spray by Svaneke harbour](public/season/svaneke.webp)](https://iamdavidsen.github.io/bornholm-rundt-76/)
+
 **[Play in your browser](https://iamdavidsen.github.io/bornholm-rundt-76/)** · [Vehicle comparison](research/Vehicle-judge.md) · [Driving physics](Driving-model.md) · [Builds](https://github.com/iamdavidsen/bornholm-rundt-76/actions/workflows/pages.yml)
 
 A single-player, open-world driving game based on the original short film. Start at Svaneke Fyr in a rear-drive Sund Vind 6. Take a road to an event, race the other drivers on the same island, or head into the dunes, woods and fields.
@@ -73,6 +75,8 @@ Tarmac trades some top speed and grip on loose surfaces for shorter stops and fi
 
 There are 32 individual racing numbers from 16 fictional teams. The [keyboard assessment](research/Vehicle-judge.md) compares acceleration, braking, lift-off response, power slides and rough-ground performance. See [Driving model](Driving-model.md) for what the solver measures. Low-speed throttle can push a sapling or a small stone aside. Large trunks demand momentum and the rock face itself stays solid.
 
+The corner cue estimates braking distance for your setup and the current road conditions. When the red warning clears, aim for the indicated speed and keep turning towards the apex. A missed checkpoint clears the arrows and offers a rewind or automatic recovery in ordinary races.
+
 ## Graphics and weather
 
 **F3** reports the active renderer, frame rate, graphics preset and actual render size. WebGPU enables the full processing path, with temporal reconstruction, wet-road reflections, screen-space lighting, bloom, speed blur and the film colour transform. The renderer can fall back to WebGL 2. A browser exposing an interface called WebGPU does not guarantee a usable adapter.
@@ -82,6 +86,10 @@ Auto with Adaptive starts at native resolution. If the measured frame times stay
 Above 100 km/h the chase camera moves closer and lower as the field of view opens. Passing reflectors, fence posts and road repairs give a reference for speed. WebGPU uses per-pixel motion and depth. WebGL 2 uses a lighter blur at the sides of the view on Medium or higher. Set **O → Camera motion** to zero for a fixed field of view and no speed blur. Tyre noise and air rushing past the mirrors still build with speed.
 
 Rain, surface moisture, mist, clouds, wind, sunlight and night lighting share one simulation clock. Tyres sample the current surface under each wheel. A race has its own clock and weather sequence. Leaving it restores your free-roam forecast. Photo mode provides a temporary preview. Audio is a spatially panned stereo mix with dynamic engine load, wind, tyres, suspension, traffic, weather, breakaway objects and a separate cockpit perspective.
+
+Drive down a narrow street in Rønne and out onto the quay to hear the exhaust reflections fall away. Nearby walls and buildings affect the strength and direction of the echo. The direct sound stays centred in the chase view. The mixer approximates these reflections with a shared stereo impulse.
+
+The loading photograph is an in-engine frame at Svaneke. The coastline fills as the island loads. Leave the title untouched for 15 seconds to see four moving close-ups of your current car. **Camera motion** at zero or the operating system’s reduced-motion preference keeps this view still.
 
 After dark, the faster opponents make better use of clear straights. A damp road demands earlier braking. Fog and heavy rain reduce the advantage of choosing Pro.
 
@@ -97,6 +105,8 @@ In the Quick race release, a Radeon RX 9070 XT ran these 52-second starts at nat
 | Rønne Grand Prix | 7 | 59.98 | 16.8 ms | 16.8 ms |
 
 The forest run slowed when the CPU test suite ran concurrently. The repeat used the same route, time, conditions and settings. Scene switches can briefly take longer than a racing frame. Results depend on the browser, hardware, driver and background load. To repeat with a local development server, run `WIDTH=3840 HEIGHT=2160 RESOLUTION=1 TIER=4 WEATHER=damp HOUR=21.5 EVENTS=rundt,forest,town SECONDS=52 node tests/grid.mjs`.
+
+The subsequent finish-camera release averaged 59.98, 59.98 and 60.00 fps in isolation on the same three courses. To measure a complete circuit instead, use `EVENTS=rundt COMPLETE=1 MEMORY=1` with the same graphics settings.
 
 In paired cold starts with the local launcher and a simulated 60 Mbps, 45 ms connection, the packed edition used 96.6 MB across 88 requests through the opening grid at 1080p. The previous edition used 116.7 MB across 141. These are local encoded resource sizes. GitHub Pages also compresses individual models on older builds, so the public site's saving is smaller. To measure a production build on the default preview port, use `MBPS=60 RTT=45 node tests/startup.mjs`.
 

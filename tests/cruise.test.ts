@@ -19,6 +19,15 @@ function park(event = events[0]) {
   return new Car('wedge').reset(snap.x + 1.57 * Math.cos(h), snap.z + 1.57 * Math.sin(h), h, island.ground)
 }
 
+test('the first driver’s livery matches the one prepared during startup for every player',()=>{
+  const player=park()
+  for(const v of VEHICLES){
+    const traffic=cruise()
+    traffic.reset(player,v.id)
+    assert.equal(traffic.entrants[0].id,Cruise.firstRival(v.id))
+  }
+})
+
 test('all event arrivals are clear and a parked player is safe while teams go by', () => {
   const traffic = cruise()
   for (const event of events) {

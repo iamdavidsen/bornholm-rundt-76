@@ -104,7 +104,7 @@ try{
   await page.waitForFunction(()=>window.game.fleet.hero.spec.id===window.game.shopping)
   await click('workshop')
   await click('tune-gravel')
-  for(const [width,height] of [[1366,768],[1280,720],[844,390],[740,360],[390,844],[360,740],[320,640],[2560,1080],[1920,1080]]){
+  for(const [width,height] of [[1366,768],[1280,720],[844,390],[740,360],[390,844],[360,740],[320,640],[3440,1440],[2560,1080],[3840,2160],[2560,1440],[1920,1080]]){
     await page.setViewportSize({width,height})
     await page.waitForTimeout(100)
     await shot('gravel-'+width)

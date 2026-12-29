@@ -403,9 +403,16 @@ export class Defence {
   private readonly dust:Dust
   private readonly pacing:{delay:number,rate:number}[]
   private previous=0
-  static async create(drive:Drive){
+  private static ready?:Promise<MotorPool>
+  static assets(){
+    return this.ready??=this.loadPool().catch(error=>{this.ready=undefined;throw error})
+  }
+  private static async loadPool(){
     const [data,map]=await Promise.all([unpack(),new T.TextureLoader().loadAsync('./defence/felt.webp')])
-    return new Defence(drive,new MotorPool(data,map))
+    return new MotorPool(data,map)
+  }
+  static async create(drive:Drive){
+    return new Defence(drive,await this.assets())
   }
   /** Reuse all decoded meshes and materials. Rewinding an event must not
    * change a live unit's position, firing cadence or selected target. */

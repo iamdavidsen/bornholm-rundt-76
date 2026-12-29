@@ -37,6 +37,68 @@ try{
     const bank=await decode(new OfflineAudioContext(2,128,hz),await loadFiles())
     const site=await loadVenues(new OfflineAudioContext(2,128,hz))
     const models=['gt','rs','rally','wedge','dune','pickup','sprint','muscle','arrow','estate']
+    // At 160 km/h the wedge used to ring nearly 11 dB louder on the
+    // second harmonic than at its V8 firing rate. Check the actual PCM
+    // in both bands, with the road and reflections disconnected.
+    const {Motor}=await import('/src/audio/motor.ts')
+    const car=new Car('wedge').reset(0,0,0,undefined,160/3.6)
+    car.throttle=1
+    const ctx=new OfflineAudioContext(2,hz*2,hz)
+    const pipe=ctx.createGain(),pair=ctx.createChannelMerger(2)
+    const motor=new Motor(car,pipe,bank,0,0,true)
+    for(let i=0;i<2;i++){
+      const tone=ctx.createBiquadFilter()
+      tone.type='bandpass'
+      tone.Q.value=24
+      tone.frequency.value=car.rpm*8*(i+1)/120
+      pipe.connect(tone).connect(pair,0,i)
+    }
+    pair.connect(ctx.destination)
+    for(let frame=0;frame<120;frame++)motor.update(frame/60,car,0,false)
+    const pcm=await ctx.startRendering()
+    const power=ch=>pcm.getChannelData(ch).subarray(hz/2).reduce((sum,x)=>sum+x*x,0)
+    const octave=10*Math.log10(power(1)/power(0))
+    if(!(octave> -4&&octave<4))throw Error('Wedge octave imbalance '+octave+' dB')
+
+    // Keep the town flag, car and asphalt identical. Listen first across
+    // an apron, then beside one wall and between a pair of houses.
+    const {Obstacles}=await import('/src/world/obstacles.ts')
+    window.street=async view=>{
+      async function pass(walls,heading=0,channels=2,tripod=false){
+        const ctx=new OfflineAudioContext(channels,hz*1.6,hz)
+        const mix=new DrivingMix(new Stage(ctx,.84,false),bank)
+        const solids=new Obstacles()
+        if(walls)solids.add('building',106,0,100,2,80,0,5)
+        if(walls===2)solids.add('building',94,0,100,2,80,0,5)
+        mix.roadside.set({boards:[],posts:[]},solids)
+        const speed=100/3.6,car=new Car().reset(100,122,0,undefined,speed)
+        car.throttle=1
+        for(let i=0;i<96;i++){
+          const at=i/60
+          car.z=122-at*speed
+          if(view==='trackside')mix.replay(at,car,[],{
+            x:car.x,y:1,z:car.z,vx:0,vz:-speed,heading,tripod,tripodHeading:0
+          },1,i===0)
+          else mix.frame(at,car,[],{view,town:.9,heading})
+        }
+        const data=await ctx.startRendering()
+        const l=data.getChannelData(0),r=channels===2?data.getChannelData(1):l
+        let mid=0,side=0,left=0,right=0
+        for(let i=hz*.4;i<l.length;i++){
+          mid+=(l[i]+r[i])**2
+          side+=(l[i]-r[i])**2
+          left+=l[i]**2
+          right+=r[i]**2
+        }
+        return {mid,side,pan:10*Math.log10(right/left)}
+      }
+      const open=await pass(0),street=await pass(2),mono=await pass(2,0,1)
+      const front=await pass(1),rear=await pass(1,Math.PI)
+      const fixed=view==='trackside'?await pass(1,Math.PI,2,true):front
+      return {width:10*Math.log10(street.side/street.mid*open.mid/open.side),
+        fold:10*Math.log10(mono.mid/street.mid),balance:front.pan-rear.pan,
+        locked:fixed.pan-front.pan,correlation:(street.mid-street.side)/(street.mid+street.side)}
+    }
     document.querySelector('button').onclick=()=>{
       window.unlocked=(async()=>{
         const request=window.fetch,files=[]
@@ -298,6 +360,12 @@ try{
   const files=await page.evaluate(()=>window.unlocked)
   assert.deepEqual(files,['paddock.flac','island.flac','rain.ogg','venues.ogg',
     'paddock.flac','island.flac','rain.ogg','island.wav','paddock.wav'])
+  for(const view of ['chase','cockpit','trackside']){
+    const result=await page.evaluate(name=>window.street(name),view)
+    assert.ok(result.width>3&&result.correlation>.25,view)
+    assert.ok(Math.abs(result.fold)<.1,view)
+    assert.ok(result.balance>.65&&Math.abs(result.locked)<.05,view)
+  }
   if(process.argv.includes('--course'))for(const id of ['harbour','rundt']){
     const {audio,...r}=await page.evaluate(opts=>window.course(opts),{id,save:!!out})
     if(audio)await writeFile(join(out,id+'.wav'),Buffer.from(audio,'base64'))

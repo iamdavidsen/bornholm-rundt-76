@@ -5,7 +5,7 @@ import { clamp, ease, random, sat } from '../math'
 import { Motor } from './motor'
 import { TyreVoice } from './grip'
 import { Roadside } from './roadside'
-import { TracksideAir, type CameraEar } from './trackside'
+import { micHeading, TracksideAir, type CameraEar } from './trackside'
 import { Layer, filter, gain, move, pan, shot, type Banks, type Stage } from './voices'
 
 export interface Listening {
@@ -403,7 +403,8 @@ export class DrivingMix {
       this.road = new Road(this.stage,this.banks,at)
     }
     if (at >= this.selectionTime || this.count !== others.length) this.select(at, player, others)
-    this.stage.view(at, view, town)
+    const street=this.roadside.street
+    this.stage.view(at,view,street?.read(player,heading) ?? town,street?.side)
     if(options.strikes)for(const m of options.strikes){
       this.loose(at,player,heading,cabin,m,false)
       this.loose(at,player,heading,cabin,m,true)
@@ -430,7 +431,9 @@ export class DrivingMix {
       else this.track = new TracksideAir(this.stage,this.banks,at)
     }
     if (at >= this.selectionTime || this.count !== others.length) this.select(at, player, others, ear)
-    this.stage.view(at,view,.35*(1-ease((ear.y-player.y-4)/28)))
+    const street=this.roadside.street
+    const room=street?.read(cabin?player:ear,micHeading(ear)) ?? .35*(1-ease((ear.y-player.y-4)/28))
+    this.stage.view(at,view,room,street?.side)
     this.driver.update(at,ear,ear.heading,cabin,rate)
     this.track?.update(at,player,ear)
     if (this.road) {

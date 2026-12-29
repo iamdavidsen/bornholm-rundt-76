@@ -17,6 +17,7 @@ import {weatherMark} from './forecast'
 import {airfield} from '../world/airfield'
 import {Dynamics} from './dynamics'
 import {pacePlan} from '../race/pace'
+import {BrakeGuide} from '../race/brakeGuide'
 import {sat,clamp,formatTime,credits,distance,TAU} from '../math'
 import {$,el,setText,kbd,bars,roundel,icon,jumpDistance,optDistance,optSpeed,tool} from './elements'
 
@@ -26,9 +27,10 @@ class Tach {
   private start=.784*Math.PI
   private end=2.2*Math.PI
   private a(n:number){return this.start+(this.end-this.start)*n}
-  private marks(line:number){
+  private marks(line:number,size:number){
     const c=this.cache.getContext('2d')!
-    this.cache.width=this.cache.height=500
+    this.cache.width=this.cache.height=size
+    c.scale(size/500,size/500)
     c.translate(250,250)
     const b=c.createRadialGradient(0,0,45,0,0,247)
     b.addColorStop(0,'rgba(8,21,32,.48)');b.addColorStop(.63,'rgba(7,21,31,.56)');b.addColorStop(.88,'rgba(5,14,24,.34)');b.addColorStop(1,'rgba(5,15,28,0)')
@@ -55,15 +57,16 @@ class Tach {
   }
   draw(canvas:HTMLCanvasElement,car:Car){
     const line=car.spec.redline
-    if(line!==this.lastLine)this.marks(line)
+    const size=canvas.width,scale=size/500
+    if(line!==this.lastLine||size!==this.cache.width)this.marks(line,size)
     const c=canvas.getContext('2d')!
-    c.clearRect(0,0,500,500);c.drawImage(this.cache,0,0)
+    c.clearRect(0,0,size,size);c.drawImage(this.cache,0,0)
     const rpm=this.a(sat(car.rpm/(line*1.065)))
-    c.save();c.translate(250,250)
+    c.save();c.scale(scale,scale);c.translate(250,250)
     c.lineCap='butt';c.lineWidth=13
     c.beginPath();c.arc(0,0,192,this.start,rpm)
     c.strokeStyle=car.rpm>line*.93?'#ff643a':'#ffe6a0'
-    c.shadowBlur=10;c.shadowColor='#ffbe49';c.stroke();c.shadowBlur=0
+    c.shadowBlur=10*scale;c.shadowColor='#ffbe49';c.stroke();c.shadowBlur=0
     c.rotate(rpm)
     c.fillStyle='#ff4b29';c.fill(new Path2D('M150 -5 L228 -2 228 3 150 6Z'))
     c.restore()
@@ -84,6 +87,7 @@ export class Hud {
   private intro=0
   private positionTick=0
   private directions=new Directions()
+  private brakeGuide=new BrakeGuide()
   private spotter=new Spotter()
   private rewind!:HTMLButtonElement
   private challenges:ChallengeHUD
@@ -128,6 +132,21 @@ export class Hud {
     this.root.appendChild(this.dynamics.canvas)
     this.challenges=new ChallengeHUD(this.root)
     controls.bindTouch(this.root)
+    const instruments=()=>{
+      // Keep high-density instruments crisp without scaling the 3D framebuffer.
+      const k=innerWidth*devicePixelRatio>3000&&innerHeight*devicePixelRatio>1500?1.5:1
+      const tach=this.node.tach as HTMLCanvasElement,radar=this.node.radar as HTMLCanvasElement
+      if(tach.width===500*k)return
+      tach.width=tach.height=500*k
+      radar.width=radar.height=380*k
+      this.lastRadar=this.lastTach=-1
+    }
+    instruments()
+    window.addEventListener('resize',instruments)
+  }
+  warm(){
+    this.tach.draw(this.node.tach as HTMLCanvasElement,this.drive.car)
+    this.atlas.radar(this.node.radar as HTMLCanvasElement,[])
   }
   toggleStats(){
     this.node.statistics.hidden=!this.node.statistics.hidden
@@ -219,15 +238,16 @@ export class Hud {
     if(g&&g.remaining<14)return
     if((r||intro)&&d.career.options.racingLine){
       if(r&&(r.wrongWay>.35||r.missed))return
-      const plan=pacePlan(line,d.island.damp,d.island.rain),v=d.car.speed
-      const bend=plan.next(s,v)
-      if(!bend)return
+      const plan=pacePlan(line,d.island.damp,d.island.rain,d.car.spec)
+      const {bend,brake:urgent,first}=this.brakeGuide.update(line,plan,s,d.car.speed)
+      if(!bend||intro&&bend.s>225)return
       const away=Math.round((bend.s-s)/5)*5
       const limit=Math.round(optSpeed(bend.speed,d.career)/5)*5
-      const urgent=v>1.026*plan.limit(s+v*.32)&&v>bend.speed*1.03
-      const direction=bend.direction<0?(bend.angle>1.8?'hairLeft':'bendLeft'):(bend.angle>1.8?'hairRight':'bendRight')
+      const now=first??bend
+      const direction=now.direction<0?(now.angle>1.8?'hairLeft':'bendLeft'):(now.angle>1.8?'hairRight':'bendRight')
       const turn=bend.angle>1.8?'Hairpin':bend.direction<0?'Left':'Right'
-      const html=`${icon(direction)}<div><small>${urgent?'Brake':turn}</small><b>${limit} ${d.career.options.units}</b></div><strong>${away<=0?'Apex':optDistance(away,d.career)}</strong>`
+      const action=first?(bend.direction<0?'Brake · then left':'Brake · then right'):urgent?'Brake':turn
+      const html=`${icon(direction)}<div><small>${action}</small><b>${limit} ${d.career.options.units}</b></div><strong>${away<=0?'Apex':optDistance(away,d.career)}</strong>`
       if(nav.dataset.html!==html){nav.innerHTML=html;nav.dataset.html=html}
       nav.className=urgent?'nav pace brake':'nav pace'
       nav.hidden=false
@@ -242,7 +262,7 @@ export class Hud {
       nav.hidden=false
       return
     }
-    const {wrongWay,bend,brake,relative,s:along,remaining}=this.directions.update(g,d.car,this.positionTick,d.island.damp,d.island.rain)
+    const {wrongWay,bend,brake,relative,s:along,remaining}=this.directions.update(g,d.car,this.positionTick,d.island.damp,d.island.rain,d.career.options.racingLine)
     let html:string
     if(wrongWay)html=`${icon('reset')}<span>Turn around</span>`
     else if(bend){
@@ -323,9 +343,13 @@ export class Hud {
       n.countdown.classList.toggle('go',r.go)
       const delta=d.watch?d.watch.split(r):r.checkpointDelta
       const split=delta!==null?'   '+signed(delta)+' s':!d.watch&&r.position===1?'   Leading':''
-      this.text('checkpoint',r.gateFlash>0?'✓   '+r.player.next+' / '+r.event.gates.length+split:'')
-      this.text('alert',r.missed?'Missed checkpoint':r.wrongWay>.68?'Wrong way':r.offCourse>.76?'Off course':'')
-      this.text('instruction',r.grid?(pad?'Hold RT to launch':this.controls.touch?'Hold gas to launch':'Hold W to launch'):r.wrongWay>.68||r.offCourse>.76?(d.watch?(pad?'X to reset':'R to reset'):pad?'LB to rewind     /     X to reset':this.controls.touch?'Rewind or reset':'Backspace to rewind     /     R to reset'):'')
+      const alert=r.missed?(r.gate.finish?'Missed finish':'Missed checkpoint'):r.wrongWay>.68?'Wrong way':r.offCourse>.76?'Off course':''
+      this.text('checkpoint',!alert&&r.gateFlash>0?'✓   '+r.player.next+' / '+r.event.gates.length+split:'')
+      this.text('alert',alert)
+      const instruction=r.grid?(pad?'Hold RT to launch':this.controls.touch?'Hold gas to launch':'Hold W to launch')
+        :r.missed?(d.watch||r.elapsed<.75?'Auto reset':pad?'LB to rewind    /    Auto reset':this.controls.touch?'Rewind    /    Auto reset':'Backspace to rewind    /    Auto reset')
+        :r.wrongWay>.68||r.offCourse>.76?(d.watch?(pad?'X to reset':'R to reset'):pad?'LB to rewind     /     X to reset':this.controls.touch?'Rewind or reset':'Backspace to rewind     /     R to reset'):''
+      this.text('instruction',instruction)
       n.invitation.hidden=n.hints.hidden=true
     }else{
       for(const k of ['countdown','alert','checkpoint'])this.text(k,'')

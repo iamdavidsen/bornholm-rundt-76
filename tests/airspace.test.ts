@@ -44,6 +44,21 @@ test('pilots lead upcoming bends but let go of an unplanned turn, shortcut or sp
   assert.ok(reverse.vz>10&&reverse.vx<0)
 })
 
+test('formations already airborne have a continuous slip trail before the first tick',()=>{
+  const a=new Airspace(island),p=onRoad(0)
+  a.advance(0,p,2)
+  const f=a.aircraft[0]
+  assert.equal(f.left.count,12)
+  assert.equal(f.right.count,f.left.count)
+  const w=f.left,old=w.at(11),latest=w.at(0)
+  for(const [axis,v] of [f.vx,f.vy,f.vz].entries())
+    assert.ok(Math.abs(w.data[latest+axis]-w.data[old+axis]-.55*v)<.002)
+  assert.ok(w.data[latest+3]<0)
+  assert.equal(a.time,0)
+  a.advance(dt,p,2)
+  assert.ok(w.data[w.at(0)+3]>0)
+})
+
 test('pause freezes the battle and switching modes clears targets, shots and wakes',()=>{
   const a=new Airspace(island),p=onRoad(0)
   a.advance(.75,p,2)

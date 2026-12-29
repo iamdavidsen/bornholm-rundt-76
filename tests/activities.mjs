@@ -4,7 +4,7 @@ import {mkdirSync} from 'node:fs'
 import {strict as assert} from 'node:assert'
 const dst='artifacts/'+(process.env.OUT||'season/activities')
 mkdirSync(dst,{recursive:true})
-const {browser,page,errors}=await openBrowser({width:1720,height:960})
+const {browser,page,errors}=await openBrowser({width:+(process.env.WIDTH||1720),height:+(process.env.HEIGHT||960)})
 try{
   await page.routeWebSocket('**/*',()=>{})
   const until=async scr=>page.waitForFunction(scr=>window.game?.screen===scr,scr,{timeout:85000})

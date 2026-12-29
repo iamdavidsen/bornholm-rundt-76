@@ -283,9 +283,32 @@ function library(key: VehicleBody) {
   return load
 }
 
+// Cache encoded colours, never the large ImageBitmaps from previous
+// selections. The 22 alternative team WebPs total less than 13 MB.
+const liveries=new Map<number,Promise<Blob>>()
+function sheet(id:number,lib:BodyLibrary){
+  if(id===lib.info.base)return lib.atlas()
+  let loading=liveries.get(id)
+  if(!loading){
+    loading=request(String(id).padStart(2,'0')+'.webp').then(r=>r.blob())
+      .catch(e=>{liveries.delete(id);throw e})
+    liveries.set(id,loading)
+  }
+  return loading
+}
+
+/** Use the time spent reading a race card. No speculative GPU textures,
+ * and a failed fetch can retry normally if the driver starts the race. */
+export function prepareGrid(ids:number[],player:number){
+  const device=navigator as Navigator&{connection?:{saveData?:boolean}}
+  if(device.connection?.saveData)return
+  for(const id of ids)if(id!==player){
+    void library(VEHICLES[id].body).then(lib=>sheet(id,lib)).catch(()=>{})
+  }
+}
+
 async function makeMap(info: VehicleSpec, lib: BodyLibrary, quality: VehicleQuality) {
-  const image = info.id === lib.info.base ? lib.atlas()
-    : await (await request(String(info.id).padStart(2,'0')+'.webp')).blob()
+  const image = await sheet(info.id,lib)
   const size = quality === 'hero' ? 3072 : 896
   const pixels = await createImageBitmap(image, {
     premultiplyAlpha: 'none', colorSpaceConversion: 'none',
@@ -344,13 +367,26 @@ function borrow(spec: VehicleSpec, lib: BodyLibrary, quality: VehicleQuality): P
 
 function release(entry: PaintRef) {
   if (--entry.users === 0) {
-    paints.delete(entry.key)
+    if(paints.get(entry.key)===entry)paints.delete(entry.key)
     entry.map.then(map=>{
       const pixels = map.image as ImageBitmap
       map.dispose()
       pixels.close()
     }).catch(()=>{})
   }
+}
+
+/** Let the first traffic car join the shader warmup. Share the bitmap
+ * with the fleet even when the island finishes loading before the paint. */
+export function prepareArrival(id:number){
+  const spec=VEHICLES[id]
+  const loading=library(spec.body).then(lib=>{
+    const ref=borrow(spec,lib,'rival')
+    // A speculative failure may be retried by loadVehicle.
+    void ref.map.catch(()=>{})
+    return ref
+  }).catch(()=>undefined)
+  return ()=>{void loading.then(ref=>{if(ref)release(ref)})}
 }
 
 function lookup(name:string, size=8) {

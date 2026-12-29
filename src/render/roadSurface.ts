@@ -58,10 +58,40 @@ export async function makeGroundMaterial(){
     .add(texture(granite,rockP.zy).rgb.mul(axis.x)).add(texture(granite,rockP.xz).rgb.mul(axis.y))
   const slope=normalWorldGeometry.y.oneMinus()
   const cap=smoothstep(.031,.248,slope)
+  // Two sets of joints follow the bedrock. Warp the strike and dip
+  // separately so their intersections don't form a repeating diamond grid.
+  // Fade the narrow cuts before they cross below a pixel, even on a wall.
+  const span=fwidth(xy.x).add(fwidth(xy.y)).max(.0001)
+  const resolved=smoothstep(.078,.391,span.add(fwidth(positionWorld.y))).oneMinus()
+  const strike=positionWorld.z.mul(.119).sub(positionWorld.x.mul(.077)).add(positionWorld.y.mul(.032))
+    .add(atmosphere.mul(3.21)).add(shade.mul(.541)).add(noise.mul(.131)).add(grainFx.mul(.055))
+  const bedding=positionWorld.y.mul(.277).add(positionWorld.x.mul(.037)).sub(positionWorld.z.mul(.058))
+    .sub(atmosphere.mul(1.37)).add(shade.mul(.313)).add(noise.mul(.127)).add(grainFx.mul(.061))
+  const channels=vec2(strike,bedding)
+  const fault=fract(channels.add(.5)).sub(.5)
+  const joints=smoothstep(vec2(.006,.011),vec2(.073,.124),abs(fault)).oneMinus()
+  const crease=smoothstep(-.228,.091,shade.add(noise.mul(.65)).add(grainFx.mul(.31)))
+  const cracks=joints.mul(vec2(crease,crease.oneMinus())).mul(resolved)
+  const occlusion=max(cracks.x.mul(.674),cracks.y.mul(.834))
+  const face=fract(dot(floor(channels.add(.5)),vec2(.618,.4142))).sub(.5).mul(resolved)
+  const bank=smoothstep(.014,.122,slope.add(cover.z.mul(.029))).mul(beach.oneMinus())
+  const wearLayer=shade.mul(1.69).add(atmosphere.mul(.62)).add(noise.mul(1.24)).add(grainFx.mul(.8))
+  const cut=mix(vec3(.566,.604,.666),vec3(1.067,.984,.852),face.add(.5))
+    .mul(occlusion.oneMinus()).mul(wearLayer.add(.624).clamp(.27,1.32))
+  // The blue channel in the normal scan records crustose lichen. Blend
+  // it with the same growth field as the heather rooted in the cracks.
+  const nx=texture(rockNormal,rockP.zy),ny=texture(rockNormal,rockP.xz),nz=texture(rockNormal,rockP.xy)
+  const wax=nx.b.mul(axis.x).add(ny.b.mul(axis.y)).add(nz.b.mul(axis.z))
+  const weathered=mix(vec3(1),cut,bank)
+  const roots=shade.mul(.82).add(wax).add(growth.mul(.315)).add(occlusion.mul(.22))
+  const moss=smoothstep(.41,.638,roots).mul(smoothstep(.29,.64,slope).oneMinus())
   const lichen=smoothstep(.081,.287,shade.add(grainFx.mul(.54)).add(growth.mul(.37)).sub(cap.mul(.14)))
-  const rock=rockTex.mul(vec3(.711,.736,.784)).mul(atmosphere.mul(.968).add(.442))
+    .max(bank.mul(smoothstep(-.421,-.073,wearLayer).oneMinus()).mul(.86))
+  const mineralTex=rockTex.mul(vec3(.711,.736,.784)).mul(atmosphere.mul(.968).add(.442))
     .mul(mix(vec3(1),vec3(.629,.824,.346),lichen))
-  const exposure=cover.z.mul(cap.mul(.56).add(.44))
+  const leaves=mix(vec3(.026,.037,.008),vec3(.106,.123,.039),smoothstep(.247,.661,wax.add(grainFx)))
+  const rock=mix(mineralTex,leaves,moss.mul(bank).mul(.926)).mul(weathered)
+  const exposure=cover.z.mul(cap.mul(.56).add(.44)).add(bank.mul(.47))
   const rockWeight=smoothstep(.04,.77,exposure.add(smoothstep(.183,.48,slope)).add(noise.mul(.49)).add(shade.mul(.71)))
   const pathTex=texture(cobble,xy.div(1.46)).rgb
   const pavers=pathTex.mul(pathTex).mul(vec3(.86,.95,1.08)).mul(atmosphere.mul(.27).add(.79))
@@ -154,7 +184,6 @@ export async function makeGroundMaterial(){
   // The nearest survey can change from one road to another across a
   // triangle at a fork. A legitimate change in road chainage is close to
   // walking distance. Suppress false centre lines across a survey jump.
-  const span=fwidth(xy.x).add(fwidth(xy.y)).max(.0001)
   const jump=smoothstep(span.mul(1.43),span.mul(1.91),fwidth(track.y))
   const clear=smoothstep(.817,2.117,cover.x.negate()).mul(jump.oneMinus())
   const painted=max(sideline,mix(center.mul(dash),double,smoothstep(.87,.99,track.z)).mul(clear))
@@ -196,8 +225,9 @@ export async function makeGroundMaterial(){
   const pitted=mix(fieldRoughness.sub(rockWeight.mul(.213)),float(.395).sub(film.mul(.083)),built)
   const sodden=mix(pitted,dirtRoughness.mul(.762).sub(mud.mul(.264)),gravelMix).max(.211)
   ground.roughnessNode=mix(cured,mix(sodden,gloss,macadam),wetness)
-  const rockBump=texture(rockNormal,rockP.xz).rg.mul(axis.y)
-    .add(texture(rockNormal,rockP.zy).gr.mul(axis.x)).add(texture(rockNormal,rockP.xy).rg.mul(axis.z)).sub(.5)
+  // The second component of a vertical projection tilts the normal up.
+  const a=nx.rg.sub(.5).mul(axis.x),b=ny.rg.sub(.5).mul(axis.y),c=nz.rg.sub(.5).mul(axis.z)
+  const rockBump=vec2(b.x.add(c.x),b.y.add(a.x))
   const roadBump=rough.rg.sub(.5)
   const shells=shell.rg.sub(.5).mul(dry.mul(1.21).add(.33))
   const turf=detail.rg.sub(.5).mul(1.12)
@@ -246,7 +276,14 @@ export async function makeGroundMaterial(){
   const ripple=water.rg.sub(.5).mul(.008).add(strikes)
   const enamel=tarBump.mul(float(.698).sub(film.mul(.315))).mul(float(1).sub(pool.mul(.831))).add(ripple)
   const relief=mix(bump,enamel,macadam.mul(wetness))
-  ground.normalNode=normalView.add(cameraViewMatrix.mul(vec4(relief.x,0,relief.y,0)).xyz).normalize()
+  const dip=fault.mul(vec2(31,20)).clamp(-1,1).mul(cracks)
+  const seamNormal=vec3(-.241,.106,.347).mul(dip.x).add(vec3(.065,.473,-.101).mul(dip.y))
+  const facetNormal=seamNormal.add(vec3(.326,.162,-.381).mul(face))
+    .add(vec3(water.r.sub(.5),noise,water.g.sub(.5)).mul(resolved.mul(.607)))
+  const outcrop=rockWeight.mul(matting.oneMinus()).mul(macadam.oneMinus()).mul(gravelMix.oneMinus()).mul(built.oneMinus())
+  const ridge=facetNormal.mul(bank).add(vec3(0,a.y.add(c.y).mul(1.26),0)).mul(outcrop)
+  const tilt=vec3(relief.x,0,relief.y).add(ridge)
+  ground.normalNode=normalView.add(cameraViewMatrix.mul(vec4(tilt,0)).xyz).normalize()
   // The spare motion buffer channel carries only visible asphalt. A wet
   // reflection can never appear on car glass, white beach sand or foliage.
   const layer=macadam.mul(film.mul(.353).add(.068).add(pool.mul(.584))).mul(wetness)

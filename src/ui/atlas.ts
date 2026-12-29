@@ -252,7 +252,12 @@ export class Atlas {
   radar(canvas:HTMLCanvasElement,runners:readonly Entry[]){
     const c=canvas.getContext('2d')!
     const d=this.drive,car=d.car
-    const r=canvas.width*.5
+    const r=190,density=canvas.width/(r*2)
+    if(this.miniBase.width!==800*density){
+      this.miniBase.width=this.miniBase.height=800*density
+      this.lastK=0
+    }
+    c.setTransform(density,0,0,density,0,0)
     // At road speeds, give the next bend more room. Across open country
     // widen the view enough to retain a road even when it is behind us.
     const roadRange=198+56*ease((car.speed-19)/19)
@@ -273,6 +278,7 @@ export class Atlas {
     const zoom=k/this.lastK
     if(zoom<.76||zoom>1.31||Math.hypot(car.x-this.lastX,car.z-this.lastZ)*this.lastK>96){
       const b=this.miniBase.getContext('2d')!
+      b.setTransform(density,0,0,density,0,0)
       b.clearRect(0,0,800,800)
       b.save();b.translate(400,400);b.scale(k,k);b.translate(-car.x,-car.z)
       this.model.draw(b,car.x,car.z,800,800,k,true)
@@ -358,23 +364,21 @@ export class Atlas {
     circle(c,x,y,18,'#102632')
     c.fillStyle=colours.paper;c.textAlign='center';c.font='800 23px Montserrat';c.fillText('N',x,y+8)
   }
-  private drawWater(c:Pen,w:number,h:number,k:number){
+  private drawWater(c:Pen,w:number,h:number,k:number,density:number){
     const g=c.createLinearGradient(0,0,w,h)
     g.addColorStop(0,'#1c4b57');g.addColorStop(1,'#0e2939')
     c.fillStyle=g;c.fillRect(0,0,w,h)
     c.lineWidth=1;c.strokeStyle='rgba(204,231,218,.07)'
     const unit=1000*k
     c.beginPath()
-    for(let i=this.sx(0)%unit;i<w;i+=unit){c.moveTo(i,0);c.lineTo(i,h)}
-    for(let j=this.sy(0)%unit;j<h;j+=unit){c.moveTo(0,j);c.lineTo(w,j)}
+    for(let i=this.sx(0)/density%unit;i<w;i+=unit){c.moveTo(i,0);c.lineTo(i,h)}
+    for(let j=this.sy(0)/density%unit;j<h;j+=unit){c.moveTo(0,j);c.lineTo(w,j)}
     c.stroke()
   }
   private ox=0
   private oy=0
   private cx=4165
   private cz=4580
-  private w=1
-  private h=1
   private k=1
   zoom=1
   readonly pin=new PinPlanner()
@@ -488,22 +492,26 @@ export class Atlas {
   }
   render(canvas:HTMLCanvasElement){
     const d=this.drive,q=Math.min(2,devicePixelRatio)
-    const w=this.w=canvas.clientWidth,h=this.h=canvas.clientHeight
+    // Keep pan, zoom and hit testing in CSS pixels. On large displays,
+    // draw routes, symbols and labels in the same units as the menu text.
+    const density=Math.max(1,parseFloat(getComputedStyle(document.documentElement).fontSize)/20)
+    const w=canvas.clientWidth/density,h=canvas.clientHeight/density
     if(!w||!h)return
     // On small displays a fit-to-island view must leave the coast clickable.
     // Share the fitted origin with the pointer and wheel zoom transforms.
     const menu=canvas.parentElement?.querySelector<HTMLElement>('.map-modes')
-    const top=Math.max(0,(menu?menu.offsetTop+menu.offsetHeight:0)+19-h*.076)
+    const top=Math.max(0,(menu?(menu.offsetTop+menu.offsetHeight)/density:0)+19-h*.076)
     const bottom=Math.max(0,46-h*.077),right=Math.max(0,66-w*.074)
-    this.ox=(w-right)*.5
-    this.oy=(h+top-bottom)*.5
-    const k=this.k=Math.max(.011,Math.min((w-right)/9090,(h-top-bottom)/9950))*this.zoom
-    canvas.width=w*q;canvas.height=h*q
+    const ox=(w-right)*.5,oy=(h+top-bottom)*.5
+    const k=Math.max(.011,Math.min((w-right)/9090,(h-top-bottom)/9950))*this.zoom
+    this.ox=ox*density;this.oy=oy*density;this.k=k*density
+    const sx=(x:number)=>this.sx(x)/density,sy=(z:number)=>this.sy(z)/density
+    canvas.width=canvas.clientWidth*q;canvas.height=canvas.clientHeight*q
     const c=canvas.getContext('2d')!
-    c.scale(q,q)
-    this.drawWater(c,w,h,k)
+    c.scale(q*density,q*density)
+    this.drawWater(c,w,h,k,density)
     c.save()
-    c.translate(this.ox,this.oy);c.scale(k,k);c.translate(-this.cx,-this.cz)
+    c.translate(ox,oy);c.scale(k,k);c.translate(-this.cx,-this.cz)
     this.model.draw(c,this.cx,this.cz,w,h,k)
     const race=d.events[this.selected]
     const sight=d.places[this.selectedSpot]
@@ -548,17 +556,17 @@ export class Atlas {
     const taken=this.icons=[] as {x:number,y:number,r:number,id:number}[]
     if(this.challenging){
       d.challenges.sites.forEach((site,i)=>{
-        const x=this.sx(site.x),y=this.sy(site.z)
+        const x=sx(site.x),y=sy(site.z)
         const r=i===this.selectedChallenge?size+5:size+1
         taken.push({x,y,r,id:CHALLENGE_ID-i})
         challengePin(c,site,x,y,r,starsFor(site,d.career.data.challenges[site.id]??0),i===this.selectedChallenge)
       })
     }else if(!planning&&!this.exploring)d.events.forEach((e,id)=>{
-      const x=this.sx(e.marker.x),y=this.sy(e.marker.z)
+      const x=sx(e.marker.x),y=sy(e.marker.z)
       const r=this.selected===id&&!this.custom?size+4:size
       taken.push({x,y,r,id})
     })
-    const fx=this.sx(airfield.pad.x),fy=this.sy(airfield.pad.z),ar=size+(this.practice?4:0)
+    const fx=sx(airfield.pad.x),fy=sy(airfield.pad.z),ar=size+(this.practice?4:0)
     if(!planning&&!this.exploring&&!this.challenging){
     taken.push({x:fx,y:fy,r:ar,id:PAD_ID})
     c.save();c.translate(fx,fy);c.scale(ar/14,ar/14)
@@ -574,14 +582,14 @@ export class Atlas {
     if(this.exploring)order.unshift(...order.splice(this.selectedSpot,1))
     for(const i of order){
       const p=d.places[i]
-      const u=this.sx(p.x),v=this.sy(p.z)
+      const u=sx(p.x),v=sy(p.z)
       const active=i===this.selectedSpot
       const r=active?size+3:this.exploring?size-1:9
       let x=u,y=v
       const blocked=()=>taken.some(q=>(q.x-x)**2+(q.y-y)**2<(q.r+r+4)**2)
       if(blocked()){
         if(!this.exploring&&this.zoom<2.8)continue
-        const base=Math.atan2(v-this.oy,u-this.ox)
+        const base=Math.atan2(v-oy,u-ox)
         for(let a=0;a<42;a++){
           const theta=base+(a%2?1:-1)*Math.ceil((a%14)*.5)*Math.PI/7
           const length=(r+8)*(1.26+Math.floor(a/14)*.84)
@@ -601,11 +609,11 @@ export class Atlas {
     const occupied:number[][]=[]
     if(planning){
       const target=plan?.finish??this.pin.target!
-      const x=this.sx(target.x),y=this.sy(target.z)
-      const px=this.sx(d.car.x),py=this.sy(d.car.z)
+      const x=sx(target.x),y=sy(target.z)
+      const px=sx(d.car.x),py=sy(d.car.z)
       occupied.push([x,y,28],[px,py,22])
       if(plan){
-        const ax=this.sx(plan.marker.x),ay=this.sy(plan.marker.z)
+        const ax=sx(plan.marker.x),ay=sy(plan.marker.z)
         if(Math.hypot(ax-px,ay-py)>15){
           c.beginPath();c.moveTo(px,py);c.lineTo(ax,ay)
           c.strokeStyle=colours.paper;c.setLineDash([2,4]);c.lineWidth=2;c.stroke();c.setLineDash([])
@@ -619,7 +627,7 @@ export class Atlas {
     for(const {x,z,name} of d.net.towns){
       const [u,v,level]=townGuide[name]??[1,0,3]
       if(level===3&&this.zoom<1.6)continue
-      let tx=this.sx(x)+u*(size+9),ty=this.sy(z)+v*(size+3)
+      let tx=sx(x)+u*(size+9),ty=sy(z)+v*(size+3)
       const main=level===1
       c.font='800 '+(main?clamp(w/61,10,14):clamp(w/74,9,12))+'px Montserrat'
       const label=main?name.toUpperCase():name
@@ -635,7 +643,7 @@ export class Atlas {
     }
     if(plan||(!planning&&!this.custom&&!race.laps)){
       const end=plan?.finish??race.gates.at(-1)!
-      let x=this.sx(end.x),y=this.sy(end.z)
+      let x=sx(end.x),y=sy(end.z)
       // At island scale the Dueodde start pin covers the beach finish.
       // Move only the checkerboard, keeping the route and hit areas fixed.
       const pin=race.kind==='cross'&&taken.find(p=>p.id>=0&&Math.hypot(p.x-x,p.y-y)<p.r+14)
@@ -665,10 +673,10 @@ export class Atlas {
       }
     }
     if(this.custom&&!this.practice&&!this.exploring&&(!selected||distance(selected,this.custom)>size*2/k)){
-      const x=this.sx(this.custom.x),y=this.sy(this.custom.z)
+      const x=sx(this.custom.x),y=sy(this.custom.z)
       circle(c,x,y,12,colours.ink);circle(c,x,y,9,colours.amber);circle(c,x,y,4,colours.ink)
     }
-    const px=this.sx(d.car.x),py=this.sy(d.car.z)
+    const px=sx(d.car.x),py=sy(d.car.z)
     if(taken.some(t=>Math.hypot(t.x-px,t.y-py)<t.r+7)){
       c.strokeStyle='#fff3db';c.setLineDash([3,3]);c.lineWidth=1.5
       const ofs=py>h*.87?-1:1
@@ -683,5 +691,6 @@ export class Atlas {
     c.fillText(unit>=1000?'1 km':unit+' m',22,h-28)
     c.textAlign='center';c.font='800 12px Montserrat';c.fillText('N',19,28)
     c.fill(new Path2D('M19 33L12 52L19 48L26 52Z'))
+    if(density!==1)for(const p of taken){p.x*=density;p.y*=density;p.r*=density}
   }
 }

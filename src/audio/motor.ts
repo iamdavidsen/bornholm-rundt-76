@@ -14,15 +14,24 @@ const timbre = {
   dune:[85,27,1.03,1.08],pickup:[56,22,.80,.81],sprint:[91,38,1.33,1.07],
   muscle:[59,26,.76,.95],arrow:[76,41,1.16,1.17],estate:[69,31,.94,.92]
 } as const
+// Firing pulses per two revolutions, trim in dB and engine braking level.
+// The wedge has an exceptionally strong octave above its V8 note, so the
+// correction follows that harmonic (16) and leaves the eight underneath.
+const exhaust = {
+  gt:     [6,6.4,.132],   rs:    [8,2.1,.139], rally: [4,1.3,.118],
+  wedge:  [16,-8.7,.132], dune:  [4,1.8,.121], pickup:[8,1.6,.147],
+  sprint: [4,1.1,.114],   muscle:[8,3.8,.158], arrow: [12,4.6,.116],
+  estate: [5,1.4,.124]
+} as const
 // Intake tract centre at mid revs, resonance at open throttle, transient
 // bite, outlet X positions in metres and the first spark recording.
 // Twin tips on the same side stay there. Single pipes use one position.
 const intake = {
   gt:     [ 815,2.4,3.8,[-.531,.531],2],  rs:    [ 624,2.6,3.4,[-.519,-.376],3],
-  rally:  [1330,3.9,4.6,[-.447,-.304],0], wedge: [ 761,2.8,4.1,[-.582,.582],5],
+  rally:  [1330,3.9,4.6,[-.447,-.304],0], wedge: [ 468,3.8,4.1,[-.582,.582],5],
   dune:   [ 421,3.3,3.5,[.503],4],        pickup:[ 358,2.2,2.6,[-.779,.779],3],
   sprint: [1250,2.7,4.4,[-.427],1],       muscle:[ 446,3.2,3.7,[-.55,.55],4],
-  arrow:  [1480,2.4,4.7,[-.355,.355],1],  estate:[ 569,1.7,2.3,[-.535,-.402],0]
+  arrow:  [1230,2.15,4.7,[-.355,.355],1], estate:[ 569,1.7,2.3,[-.535,-.402],0]
 } as const
 const shifts = ['shift0', 'shift1', 'shift2', 'shift3'] as const
 const sparks = ['pop0', 'pop1', 'pop2', 'pop3', 'pop4', 'pop5'] as const
@@ -80,6 +89,7 @@ export class Motor {
   private readonly loops: Layer[]
   private readonly throat: BiquadFilterNode
   private readonly intake?: BiquadFilterNode
+  private readonly manifold?: BiquadFilterNode
   private readonly pipe: GainNode
   private readonly far: BiquadFilterNode
   private readonly bus: GainNode
@@ -95,6 +105,7 @@ export class Motor {
   private release?: Layer
   private surge=0
   private heat=0
+  private fuel=0
   private attack=0
   private spread=0
   private rear=0
@@ -120,9 +131,12 @@ export class Motor {
 
   constructor(readonly car: Car, bus: AudioNode, private banks: Banks, at: number, seed: number, hero: boolean | 'trackside' = false) {
     this.hero = !!hero
-    this.random = random(3974 + seed * 263)
-    this.phase = this.random() * TAU
-    this.bias = hero ? 1 : .98 + .04 * this.random()
+    // Keep the crank offsets stable while varying the order of small
+    // mechanical details between cars on the same sequence of controls.
+    const phase = random(3974 + seed * 263)
+    this.random = random(car.spec.redline + seed * 263)
+    this.phase = phase() * TAU
+    this.bias = hero ? 1 : .98 + .04 * phase()
     this.linkage=selectorPitch(car)
     this.tread=hero===true?1:.5*(treadPitch(car,0)+treadPitch(car,2))
     this.previous = at
@@ -140,11 +154,15 @@ export class Motor {
     this.bus.channelCountMode='explicit'
     this.bus.channelCount=1
     this.far = filter(this.bus, 14900)
-    if(hero)this.intake=filter(this.far,intake[car.body][0],'peaking',1.22)
+    if(hero){
+      const [order,trim]=exhaust[car.body]
+      this.manifold=filter(this.far,car.rpm*order/120,'peaking',trim<0?4.1:2.2)
+      this.intake=filter(this.manifold,intake[car.body][0],'peaking',1.22)
+    }
     this.throat = filter(this.intake ?? this.far, 3900)
     this.pipe = gain(this.throat, 0)
     this.loops = this.profile.slice(0, hero ? 8 : 6).map(([name, rpm]) =>
-      new Layer(banks, name, this.pipe, at, car.rpm * this.bias / rpm, this.random() * .96))
+      new Layer(banks, name, this.pipe, at, car.rpm * this.bias / rpm, phase() * .96))
     // At trackside we keep all eight exhaust bands on the featured car,
     // replacing transmission and cabin detail with external tyre sound.
     if (hero === true) {
@@ -156,8 +174,8 @@ export class Motor {
         this.release=new Layer(banks,'wind',air,at,1.7)
       }
     } else {
-      this.scrub = new Layer(banks, 'squeal', this.far, at, 1, this.random())
-      this.draft = new Layer(banks, 'paving', this.far, at, 1, this.random())
+      this.scrub = new Layer(banks, 'squeal', this.far, at, 1, phase())
+      this.draft = new Layer(banks, 'paving', this.far, at, 1, phase())
     }
   }
 
@@ -187,6 +205,14 @@ export class Motor {
     const lift = this.liftPeak > .61 && car.throttle < .20
     const pitch = doppler * timbre[car.body][2]
     this.liftCooldown=Math.max(0,this.liftCooldown-dt)
+    // Power under load fills the exhaust over roughly half a second.
+    // Heat lingers between taps. Discard the spent charge even if the
+    // last release fell inside the cooldown and made no sound.
+    if(this.hero){
+      const feed=ease((n-.26)/.46)*ease((this.prevLoad-.32)/.44)
+      const flow=1.4+car.spec.power/410
+      this.fuel=this.prevLoad<.2 && car.throttle>=.2 ? 0 : sat(this.fuel+dt*(flow*feed-.38))
+    }
     if(this.turbo){
       const pressure=car.transmission.boost
       if(change||lift)this.surge=Math.max(this.surge,pressure*pressure)
@@ -198,29 +224,32 @@ export class Motor {
     if (change) {
       const up = car.gear > this.prevGear
       const moving = car.gear > 0 && this.prevGear > 0
-      const click = this.hero ? (cabin ? .310 : .177) : .082
+      const click = this.hero ? (cabin ? .337 : .229) : .082
       const tone=this.linkage*doppler*(.956+.092*this.random())
       const sample=(this.event+intake[car.body][4]+(up?0:2))%shifts.length
       this.fx(shifts[sample],at,click*(moving?.75+.19*n+.14*this.prevLoad:.46),tone)
       if(moving&&this.hero){
-        const force=(cabin?.214:.134)*ease((n-.18)/.47)*(.52+.48*this.prevLoad)
+        const force=(cabin?.284:.198)*ease((n-.18)/.47)*(.52+.48*this.prevLoad)
         engage(this.far,this.banks,car,at+this.delay,tone,speed,force,(this.event*.398+this.phase/TAU)%1)
       }
       this.downshift=moving&&!up
       this.revMatch=0
       if (moving && hot && (this.hero || this.random() > .31)) {
-        const main = (up ? .19+.19*this.prevLoad+.219*this.heat : .122+.238*this.heat)
-        this.pop(at+.023/speed,main*(this.hero?1:.64),pitch*(.91+.18*this.random()),
-          this.heat*(up?.73:.41),speed)
+        const main = up ? .126+.147*this.prevLoad+.15*this.heat : .075+.181*this.heat
+        this.pop(at+.023/speed,main*(this.hero?1:.90),pitch*(.91+.18*this.random()),
+          this.fuel*this.heat*(up?.55:.29),speed)
       }
       this.event++
       this.liftCooldown = .47
       this.liftPeak = 0
+      this.fuel *= up && moving ? .34 : 0
     } else if (lift && hot && this.hero && !this.liftCooldown) {
       this.liftCooldown = .47
       this.liftPeak = 0
-      const level = .061 + .117*n + .165*this.heat
-      this.pop(at+.044/speed,level,pitch*(1.02+this.random()*.17),n>.72?.79*this.heat:0,speed)
+      const charge=ease((this.fuel-.12)/.74)
+      const level=(.061+.117*n+.165*this.heat)*(.18+.82*charge)
+      this.pop(at+.044/speed,level,pitch*(1.02+this.random()*.17),n>.72&&charge>.6?.51*charge*this.heat:0,speed)
+      this.fuel = 0
       this.event++
     }
     const hit = car.impact
@@ -274,7 +303,7 @@ export class Motor {
       this.liftPeak = 0
       this.revMatch = this.liftCooldown = 0
       this.downshift = false
-      this.heat = this.attack = 0
+      this.heat = this.attack = this.fuel = 0
     }
     this.previous = at
     this.oldX = car.x
@@ -357,10 +386,19 @@ export class Motor {
     const idle = .102 * ease((2100-car.rpm)/1050)
     // Keep a little more engine braking above the road rush when the
     // butterflies close. No additional sample readers are required.
-    const drag = .089*ease((n-.26)/.44)*(1-load)**2
+    const drag = (this.hero?exhaust[car.body][2]:.089)*ease((n-.26)/.44)*(1-load)**2
     const voice = (.967 * body + idle + drag + .072 * car.brake + .074*this.attack + .032*blip)
       * (1-.39*dip*(1-blip)) * (1-.29*cut) * (car.grounded ? 1 : .86)
-    move(this.pipe.gain, voice, at, dip > .25 ? .009 : .018)
+    let levelTrim=1
+    if(this.manifold){
+      const [order,trim]=exhaust[car.body]
+      const db=trim*ease((n-.34)/.35)*(.44+.56*load)
+      move(this.manifold.frequency,rpm*doppler*order/120,at,.018)
+      move(this.manifold.gain,db,at,.027)
+      // Compensate part of the change in overall level under load.
+      levelTrim-=db*(db<0?.033:.008)
+    }
+    move(this.pipe.gain, voice*levelTrim, at, dip > .25 ? .009 : .018)
     const freq = 1940 + 1050*n + load * (4610 + 5490*n)
     move(this.throat.frequency, Math.min(this.bus.context.sampleRate*.46,freq*timbre[car.body][3]), at, .027)
     if(this.intake) {
@@ -371,7 +409,7 @@ export class Motor {
       move(this.intake.gain,lift,at,this.attack>.2?.008:.039)
     }
     this.resonance(at,rpm*doppler,voice,load,cabin,doppler,dip)
-    const coast = this.hero ? .78 * ease((rpm-1520)/1160) * (1-load)**1.42 : 0
+    const coast = this.hero ? .89 * ease((rpm-1520)/1160) * (1-load)**1.25 : 0
     for (let j = 0; j < this.loops.length; j++) {
       const taper = j < 6 ? Math.sqrt(1-coast*coast) : coast
       const weight = weights(rpm, j, this.profile) * taper

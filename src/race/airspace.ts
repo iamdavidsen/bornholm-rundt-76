@@ -233,6 +233,12 @@ export class Airspace {
       f.moving(speed,p.heading+yaw*RAD)
       f.goal=localPoint(f,f.heading,0,speed*run+110,18)
       f.nextFire=.37+idx*.262
+      // A formation already overhead has left a short trail before the
+      // first frame. New launches and portal arrivals still start clean.
+      if(f.kind!=='anvil'){
+        f.left.next=f.right.next=-1
+        for(let i=12;i>0;i--)this.vapor(f,-i*.05)
+      }
     }
     place(0,-153,206,39,73,125,2.52)
     place(1,326,327,68,-76,146,3.8)
@@ -416,15 +422,15 @@ export class Airspace {
     f.x+=f.vx*dt;f.y=Math.max(now-4,f.y+f.vy*dt);f.z+=f.vz*dt
     if(f.engaged&&toCentre>1340&&!big&&!f.alien){f.phase='inbound';f.since=t}
   }
-  private vapor(f:Craft){
+  private vapor(f:Craft,offset=0){
     const k=f.kind
     const x=k==='lark'?5.325:k==='mako'?5.41:k==='needle'?7.81:k==='talon'?10.49:51.5
     const behind=k==='lark'?-3.07:k==='mako'?-4.216:k==='needle'?.733:k==='talon'?-7.19:-11.8
     const up=k==='lark'?.048:k==='mako'?-.181:k==='needle'?.855:k==='talon'?-1.92:11
     const p=f.mark(-x*f.size,behind*f.size,up*f.size,this.barrel)
-    f.left.add(this.time,p.x,p.y,p.z,.042)
+    f.left.add(this.time+offset,p.x+f.vx*offset,p.y+f.vy*offset,p.z+f.vz*offset,.042)
     f.mark(x*f.size,behind*f.size,up*f.size,p)
-    f.right.add(this.time,p.x,p.y,p.z,.042)
+    f.right.add(this.time+offset,p.x+f.vx*offset,p.y+f.vy*offset,p.z+f.vz*offset,.042)
   }
   private find(f:Craft,limit:number,min:number){
     const big=f.kind==='anvil'

@@ -7,6 +7,7 @@ import { Stage, decode, loadFiles, playCue, type Files, type Cue } from './voice
 import { DrivingMix, type Listening } from './driving'
 import { micHeading, trackLevel, type CameraEar } from './trackside'
 import { Roadside, type RoadSurvey } from './roadside'
+import type { Reflectors } from './street'
 import { loadVenues, nearVenue, VenueMix } from './venues'
 
 export type { Cue, Listening }
@@ -91,9 +92,9 @@ export class GameAudio {
     else if (this.volume && this.stage && !this.mix) void this.resume()
   }
 
-  /** Optional, once after the scene has positioned its signs and reflectors. */
-  setRoadside(survey: RoadSurvey) {
-    this.roadside.set(survey)
+  /** Optional, once the scene has placed its signs, reflectors and walls. */
+  setRoadside(survey: RoadSurvey, obstacles?: Reflectors) {
+    this.roadside.set(survey,obstacles)
   }
 
   setVolume(level: number) {

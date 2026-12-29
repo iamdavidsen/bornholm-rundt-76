@@ -1,9 +1,11 @@
 import {Game} from './game'
+import {Cruise} from './race/cruise'
+import {prepareAir} from './render/airshow'
 import {Island} from './world/terrain'
 import {Network} from './world/network'
 import {Career} from './profile'
 import {GameAudio} from './audio'
-import {loadVehicle} from './render/vehicles'
+import {loadVehicle,prepareArrival} from './render/vehicles'
 import {createStage} from './render/stage'
 import {el} from './ui/elements'
 
@@ -38,7 +40,7 @@ async function boot(){
     const label=loaded>2000000&&n<85?title+'  ·  '+Math.floor(loaded/1e6)+' MB':title
     el('status').textContent=label
     if(pct!==last){
-      el('meter').style.width=pct+'%'
+      el('meter').style.strokeDashoffset=String(100-pct)
       el('percent').textContent=pct+'%'
       last=pct
     }
@@ -57,6 +59,20 @@ async function boot(){
   }
   report('Preparing Bornholm',8)
   const career=new Career()
+  if(career.data.mileage>300){
+    const tips=[
+      'Catch another driver to challenge them to a sprint.',
+      'Choose a finish on the map to set up a Quick race.',
+      'Try Gravel in the workshop before racing White Sands.',
+      'Save a clean photo at the finish, then watch the replay.',
+      'Use Photo mode to follow the aircraft above you.',
+      'Test any car for free at Rønne Airfield.',
+      'Mix slides, passes and jumps to build a skill chain.',
+      'Race your best time or load a friend’s ghost in Time trials.',
+      'Change the time and weather from a race briefing.'
+    ]
+    el('tip').textContent=tips[Math.floor(career.data.mileage/700)%tips.length]
+  }
   const audio=new GameAudio()
   const early=()=>{void audio.resume()}
   window.addEventListener('keydown',early,{once:true})
@@ -72,14 +88,16 @@ async function boot(){
   await frame()
   const world=el('world') as HTMLCanvasElement
   const output=createStage(world,island,net)
-  await driver
+  // Give the map and the player’s car priority over the air show.
+  prepareAir(career.options.air)
+  const release=prepareArrival(Cruise.firstRival(career.data.current))
   report('Loading the scenery',57)
   const [stage,hero]=await Promise.all([output,driver,faces])
   stage.renderer.onDeviceLost=(info)=>failed(new Error('Graphics connection lost. '+info.message))
   report('Starting the engine',86)
   const game=new Game(stage,island,net,career,audio,hero,failed)
   await frame()
-  game.run()
+  await game.run(()=>report('Opening the island',95)).finally(release)
   await frame()
   await frame()
   report('Svaneke  ·  Danmark',100)

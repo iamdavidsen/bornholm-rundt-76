@@ -1,5 +1,6 @@
 import type { Car } from '../drive/physics'
 import { ease, sat, type XZ } from '../math'
+import { Street, type Reflectors } from './street'
 import { shot, type Banks } from './voices'
 
 export interface RoadSurvey {
@@ -31,8 +32,10 @@ const key = (x: number,z: number) => (x >> 5) + 1024 * (z >> 5)
  * reflector and sign positions as the rendered scenery, including actual gaps. */
 export class Roadside {
   private bins = new Map<number,Fixture[]>()
+  street?: Street
 
-  set(survey: RoadSurvey) {
+  set(survey: RoadSurvey, obstacles?: Reflectors) {
+    this.street = obstacles && new Street(obstacles)
     this.bins.clear()
     const add = (site: XZ, board: boolean) => {
       // Real reflector pairs can pass every third of a second. Vary their

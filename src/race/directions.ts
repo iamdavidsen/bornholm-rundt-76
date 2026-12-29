@@ -2,8 +2,10 @@ import type {Guidance} from './drive'
 import {angle,clamp,distance,type XZ} from '../math'
 import {project,sample} from './line'
 import {pacePlan} from './pace'
+import {BrakeGuide} from './brakeGuide'
+import type {CarSpec} from '../drive/spec'
 
-interface Vehicle extends XZ{heading:number;speed:number}
+interface Vehicle extends XZ{heading:number;speed:number;spec?:CarSpec}
 
 /** Navigation has its own update cadence. Project locally between route
  * searches. Comparing the car to the far side of the next junction will
@@ -12,7 +14,8 @@ export class Directions {
   private target:Guidance['target']|null=null
   private facingAway=0
   private wrongWay=false
-  update(g:Guidance,c:Vehicle,dt:number,wet:boolean|number=false,rain=0){
+  private brakeGuide=new BrakeGuide()
+  update(g:Guidance,c:Vehicle,dt:number,wet:boolean|number=false,rain=0,guide=true){
     if(this.target!==g.target){
       this.target=g.target;this.wrongWay=false;this.facingAway=0
     }
@@ -28,13 +31,14 @@ export class Directions {
     this.facingAway=clamp(this.facingAway+dt*(opposite?1:-3),0,.38)
     if(this.facingAway>=.34)this.wrongWay=true
     if(this.facingAway<=.04||off||tail)this.wrongWay=false
-    const plan=pacePlan(line,wet,rain)
-    const bend=tail||off?undefined:plan.next(s,c.speed)
+    const plan=pacePlan(line,wet,rain,guide?c.spec:undefined)
+    const note=tail||off||!guide?undefined:this.brakeGuide.update(line,plan,s,c.speed)
+    const bend=tail||off?undefined:note?note.first??note.bend:plan.next(s,c.speed)
     const lead=clamp(7+c.speed*.92,12,44)
     const goal=tail?g.target:sample(line,s+lead)
     const relative=angle(Math.atan2(goal.x-c.x,c.z-goal.z)-c.heading)
-    const upcoming=bend&&bend.angle>.46&&bend.s<=g.roadEnd+5?bend:undefined
-    const brake=!!upcoming&&c.speed>Math.max(1.05*plan.limit(s+c.speed*.32),upcoming.speed*1.08)
+    const upcoming=bend&&(bend.angle>.46||note?.brake||note?.held)&&bend.s<=g.roadEnd+5?bend:undefined
+    const brake=!!upcoming&&!!note?.brake&&!!note.bend&&note.bend.s<=g.roadEnd+5
     const remaining=tail?distance(c,g.target):line[line.length-1].s-s+at.distance
     return {wrongWay:this.wrongWay,bend:upcoming,brake,relative,s,remaining}
   }

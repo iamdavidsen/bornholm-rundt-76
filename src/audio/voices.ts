@@ -209,8 +209,17 @@ function earlyReflections(bus: AudioNode) {
     }
   }
   returnNode.buffer = ir
-  returnNode.connect(bus)
-  return filter(returnNode, 4750)
+  // Balance just the reflected sound. The direct signal, stereo timing
+  // and channel polarities stay intact, including on a mono downmix.
+  const split=ctx.createChannelSplitter(2),pair=ctx.createChannelMerger(2)
+  const left=ctx.createGain(),right=ctx.createGain()
+  returnNode.connect(split)
+  split.connect(left,0)
+  split.connect(right,1)
+  left.connect(pair,0,0)
+  right.connect(pair,0,1)
+  pair.connect(bus)
+  return {send:gain(filter(returnNode,4750),.21),left,right}
 }
 
 function softLimit(ctx: BaseAudioContext) {
@@ -232,11 +241,12 @@ export class Stage {
   readonly ui: GainNode
   readonly world: GainNode
   readonly motor: BiquadFilterNode
-  private readonly stone: GainNode
+  private readonly stone: ReturnType<typeof earlyReflections>
   private readonly cabin: GainNode
   private readonly dash: BiquadFilterNode
   private lastView: string | undefined
-  private lastTown = -1
+  private lastRoom = -1
+  private lastSide = 0
 
   constructor(ctx: BaseAudioContext, level: number, paused: boolean) {
     this.output = gain(ctx.destination, level)
@@ -254,8 +264,8 @@ export class Stage {
 
     this.dash = filter(this.world, 269, 'peaking', .83)
     this.motor = filter(this.dash, Math.min(16300, .44 * ctx.sampleRate))
-    this.stone = gain(earlyReflections(this.world), .21)
-    this.motor.connect(this.stone)
+    this.stone = earlyReflections(this.world)
+    this.motor.connect(this.stone.send)
     this.cabin = gain(this.world, 0)
     for (const [seconds, side] of [[.0032, -.82], [.0059, .71], [.0123, -.65], [.0199, .88]]) {
       const air = ctx.createDelay(.04)
@@ -265,16 +275,24 @@ export class Stage {
     }
   }
 
-  view(at: number, view: string, town: number) {
-    if (this.lastView === view && Math.abs(town - this.lastTown) < .014) return
+  view(at: number, view: string, room: number, side = 0) {
+    if (Math.abs(side-this.lastSide) >= .016 || (!side && this.lastSide)) {
+      this.lastSide = side
+      // Smooth on the audio clock as façades pass. The two positive
+      // gains have constant combined power as the listener turns.
+      const weight=.52*side, norm=1/Math.sqrt(1+weight*weight)
+      move(this.stone.left.gain,(1-weight)*norm,at,.091)
+      move(this.stone.right.gain,(1+weight)*norm,at,.091)
+    }
+    if (this.lastView === view && Math.abs(room - this.lastRoom) < .014) return
     this.lastView = view
-    this.lastTown = town
+    this.lastRoom = room
     const inside = view === 'cockpit', induction = view === 'bonnet' || view === 'hood'
     const close = view === 'low chase' || view === 'low'
     move(this.motor.frequency, inside ? 3650 : Math.min(16300, .44 * this.motor.context.sampleRate), at, .073)
     move(this.dash.frequency, induction ? 1570 : close ? 115 : 269, at, .049)
     move(this.dash.gain, inside ? 1.94 : induction ? 1.48 : close ? 2.45 : 0, at, .068)
-    move(this.stone.gain, (inside ? .14 : .25) + .38 * town, at, .132)
+    move(this.stone.send.gain, (inside ? .14 : .25) + .38 * room, at, .132)
     move(this.cabin.gain, inside ? .142 : 0, at, .054)
   }
 

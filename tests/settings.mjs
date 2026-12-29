@@ -34,7 +34,7 @@ try{
     showPanel('options')
     await document.fonts.ready
   })
-  for(const [width,height] of [[1920,1080],[1366,768],[1280,720],[1052,592],[1024,612],[910,690],[844,390],[740,360],[680,1000],[600,900],[390,844],[360,740],[320,640],[2560,1080]]){
+  for(const [width,height] of [[3840,2160],[2560,1440],[1920,1080],[1366,768],[1280,720],[1052,592],[1024,612],[910,690],[844,390],[740,360],[680,1000],[600,900],[390,844],[360,740],[320,640],[3440,1440],[2560,1080]]){
     await page.setViewportSize({width,height})
     for(const mode of ['options','home']){
       const measure=await page.evaluate(async mode=>{
@@ -53,7 +53,7 @@ try{
         return {over,scroll:root?root.scrollHeight-root.clientHeight:0}
       },mode)
       if(measure.over.length||width>1050&&height>=720&&measure.scroll>2)errors.push([width,mode,measure])
-      if([1920,1280,844,390,320].includes(width))await page.screenshot({path:out+'/'+mode+'-'+width+'.png'})
+      if([3840,1920,1280,844,390,320].includes(width))await page.screenshot({path:out+'/'+mode+'-'+width+'.png'})
       console.log(width,mode,measure)
     }
   }

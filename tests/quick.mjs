@@ -7,7 +7,7 @@ import {mkdirSync} from 'node:fs'
 
 const env=process.env,out='artifacts/'+(env.OUT||'quick')
 mkdirSync(out,{recursive:true})
-const {browser,page,errors}=await openBrowser({width:1920,height:1080})
+const {browser,page,errors}=await openBrowser({width:+(env.WIDTH||1920),height:+(env.HEIGHT||1080)})
 try{
   await page.routeWebSocket('**/*',()=>{})
   const until=async scr=>page.waitForFunction(scr=>window.game?.screen===scr,scr,{timeout:65000})
@@ -101,7 +101,7 @@ try{
   await click('pin-scenic')
   await click('pin-6')
   const angles=await status()
-  for(const [width,height] of [[1366,768],[1280,720],[844,390],[740,360],[390,844],[360,740],[320,640],[2560,1080],[1920,1080]]){
+  for(const [width,height] of [[1366,768],[1280,720],[844,390],[740,360],[390,844],[360,740],[320,640],[2560,1080],[3440,1440],[3840,2160],[1920,1080]]){
     await page.setViewportSize({width,height})
     await page.waitForTimeout(100)
     await shot('map-'+width)

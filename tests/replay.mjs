@@ -83,7 +83,7 @@ try{
     const bytes=readFileSync(output+'/crossing.png')
     assert.ok(bytes.length>95000&&bytes.readUInt32BE(16)===1920&&bytes.readUInt32BE(20)===1080)
     const issues=[]
-    for(const [width,height] of [[2560,1080],[1366,768],[1024,768],[864,620],[844,390],[640,320],[790,810],[390,844],[375,667],[320,568]]){
+    for(const [width,height] of [[3440,1440],[2560,1080],[1366,768],[1024,768],[864,620],[844,390],[640,320],[790,810],[390,844],[375,667],[320,568]]){
       await page.setViewportSize({width,height})
       await render(0,2)
       const problems=await page.evaluate(()=>{
@@ -162,7 +162,7 @@ try{
   await snap('clean')
   await page.mouse.click(100,100)
   assert.ok(await page.locator('.telecast').isVisible())
-  for(const [width,height] of [[1280,720],[375,812],[844,390],[320,640],[1920,1080]]){
+  for(const [width,height] of [[1280,720],[375,812],[844,390],[320,640],[3840,2160],[2560,1440],[1920,1080]]){
     await page.setViewportSize({width,height})
     await snap('size-'+width)
   }

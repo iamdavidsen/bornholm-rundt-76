@@ -10,6 +10,18 @@ import {foldShield,liftHeight,openDoors} from '../world/taxi'
 import type {SkyFrame} from '../world/conditions'
 import type {Stage} from './stage'
 
+let wingAssets:ReturnType<typeof loadSquadron>|undefined
+function aircraft(){
+  if(!wingAssets)wingAssets=loadSquadron().catch(error=>{wingAssets=undefined;throw error})
+  return wingAssets
+}
+/** Start optional downloads alongside the island, after the map and the
+ * selected car are in flight. Bad optional files must not block startup. */
+export function prepareAir(mode:AirMode){
+  if(mode)void aircraft().catch(()=>{})
+  if(mode===2)void Defence.assets().catch(()=>{})
+}
+
 /** These assets can finish in any order. A lost optional download
  * must never interrupt a race or load a bare island in its place. */
 export class AirShow{
@@ -35,7 +47,7 @@ export class AirShow{
   }
   preload(mode:AirMode){
     if(mode&&!this.loading){
-      this.loading=loadSquadron().then(data=>{
+      this.loading=aircraft().then(data=>{
         const wing=this.hangar=new Hangar(data,this.air)
         wing.group.visible=false
         this.stage.scene.add(wing.group)

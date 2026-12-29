@@ -5,6 +5,7 @@ import type {Stage} from './render/stage'
 import {Quality} from './render/quality'
 import {FinishCamera} from './render/finishCamera'
 import {Director} from './render/camera'
+import {Attract} from './render/attract'
 import {RenderPoses} from './render/poses'
 import {Retakes} from './race/retake'
 import {RetakePanel} from './ui/retake'
@@ -20,7 +21,8 @@ import {ChallengeGates} from './render/challenges'
 import {Course} from './render/course'
 import {AirShow} from './render/airshow'
 import {TyreEffects} from './render/tyres'
-import {VEHICLES,type VehicleVisual} from './render/vehicles'
+import {entryList} from './race/session'
+import {VEHICLES,prepareGrid,type VehicleVisual} from './render/vehicles'
 import {Drive,testAreas} from './race/drive'
 import {Cruise} from './race/cruise'
 import {duelEvent,duelRival} from './race/duel'
@@ -88,6 +90,7 @@ export class Game {
   private garagePose=-1
   private time=0
   private showroomTime=0
+  private readonly attract:Attract
   private lastTime=0
   private readonly pacer=new FramePacer()
   private accumulator=0
@@ -123,6 +126,7 @@ export class Game {
     this.quality=new Quality(stage,career)
     this.camera=new Director(stage.camera,island,stage.obstacles)
     this.controls=new Controls(stage.renderer.domElement)
+    this.attract=new Attract(stage.renderer.domElement)
     this.fleet=new Fleet(stage.scene,hero,island,net)
     this.course=new Course(stage.scene,island)
     this.airshow=new AirShow(stage,this.drive)
@@ -139,7 +143,7 @@ export class Game {
     this.saves=new SavePanel(this.drive,()=>this.paint())
     this.event=this.drive.nearby??this.drive.closest
     this.preview=new Car()
-    this.audio.setRoadside(stage.roadside.survey)
+    this.audio.setRoadside(stage.roadside.survey,stage.obstacles)
     this.audio.radio.onChange=id=>{
       career.options.radio=id
       if(this.screen==='options'||this.screen==='home')panels.trackLabel(id,this.audio.radio.failed)
@@ -149,7 +153,10 @@ export class Game {
     this.controls.onAction=(key,pad)=>this.action(key,pad)
     this.controls.onTouch=()=>document.documentElement.classList.add('touch')
     if(this.controls.touch)this.controls.onTouch()
-    this.controls.onWake=()=>{void this.audio.resume()}
+    this.controls.onWake=()=>{
+      if(this.screen==='home')this.attract.wake()
+      void this.audio.resume()
+    }
     this.controls.onBlur=()=>{
       if(this.screen==='play')this.action('pause',false)
       if(this.screen==='replay'){this.playback?.blur();this.syncAudio()}
@@ -178,6 +185,7 @@ export class Game {
       career.save()
     })
     window.addEventListener('wheel',e=>{
+      if(this.screen==='home')this.attract.wake()
       if(this.screen==='photo'){
         e.preventDefault()
         this.zoomPhoto(Math.exp(e.deltaY*.0012))
@@ -186,6 +194,7 @@ export class Game {
     window.addEventListener('resize',()=>{if(this.screen==='map')this.drawMap();if(this.screen==='garage')this.centreCar()})
     window.addEventListener('pagehide',()=>this.drive.save())
     window.addEventListener('pointermove',()=>{
+      if(this.screen==='home')this.attract.wake()
       if(this.focused>=0){this.root.querySelector('.focus-ring')?.classList.remove('focus-ring');this.focused=-1}
     })
     const test=import.meta.env.DEV&&new URLSearchParams(location.search).has('test')
@@ -324,6 +333,7 @@ export class Game {
     if(row&&card)row.scrollLeft=card.offsetLeft-(row.clientWidth-card.offsetWidth)/2
   }
   private screenTo(screen:Menu,root=false,push=true,fitting=false){
+    this.attract.reset()
     if(root){
       this.mode=[]
       if(this.clock.draft)this.clock.cancel()
@@ -360,7 +370,9 @@ export class Game {
       if(document.activeElement instanceof HTMLElement)document.activeElement.blur()
     }else{
       this.hud.leave()
+      if(screen==='brief'&&!this.drive.session)prepareGrid(entryList(this.event,this.career.data.current),this.career.data.current)
       if(screen==='garage'&&push){
+        this.fleet.visit()
         this.shopping=this.career.data.current
         this.fitting=fitting
         this.tune=fitting?suggestedSetup(this.event,this.career):undefined
@@ -396,7 +408,7 @@ export class Game {
       if(!this.fitting){this.paint();return}
     }
     const back=()=>this.screenTo(this.mode.pop()??'play',false,false)
-    if(this.screen==='garage')void this.withCar(this.career.data.current,back)
+    if(this.screen==='garage')void this.withCar(this.career.data.current,()=>{this.fleet.depart();back()})
     else back()
   }
   private traffic(){
@@ -446,7 +458,6 @@ export class Game {
     this.inProgress=true
     this.screenTo('wait',true)
     this.effects.clear()
-    this.fleet.clear()
     await Promise.all([new Promise(requestAnimationFrame),this.fleet.use(this.career.data.current),this.ghost.prepare(this.drive.watch?.opponent),
       this.fleet.prepare(this.drive.session!.ids.filter(id=>id!==this.career.data.current))])
     // Submit the real grid (including cold shader variants) while the slate is
@@ -461,7 +472,6 @@ export class Game {
     this.drive.end()
     this.recording=undefined
     this.ghost.clear()
-    this.fleet.clear()
     this.effects.clear()
     this.traffic()
     this.play()
@@ -513,6 +523,7 @@ export class Game {
     }
     void this.withCar(id,()=>{
       if(!this.drive.switchVehicle(id,this.tune))return
+      this.fleet.depart()
       this.tune=undefined
       this.buying=false
       this.audio.cue('confirm')
@@ -1061,7 +1072,8 @@ export class Game {
     }else if(review)cut=this.broadcast!.shoot(review.frame,hero,playback!.mode,sceneDt,previous||review.edit,this.controls,opt.motion)
     else if(show){
       hero.setCockpit(false)
-      this.camera.showroom(car,this.showroomTime,dt,this.controls,this.screen==='garage')
+      if(this.screen==='home')this.attract.show(this.camera,car,hero.spec,this.showroomTime,dt,this.controls,opt.motion)
+      else this.camera.showroom(car,this.showroomTime,dt,this.controls,this.screen==='garage')
     }else if(photo)this.camera.photo(car,hero,dt,this.controls)
     else this.camera.drive(car,hero,opt.view,this.controls,playing?dt:0,opt.motion,d.playerChanged)
     playback?.flight(wing,this.skyCam.label)
@@ -1109,10 +1121,18 @@ export class Game {
       if(this.hud.showStats)this.hud.stats(this.stage.backend,this.quality.fps,this.quality.label)
     }
   }
-  run(){
+  async run(ready:()=>void){
+    this.traffic()
+    // Warm the actual saved driving view under the loading photograph.
+    // The title camera looks the other way and hides the traffic, flight
+    // and course materials. 'wait' leaves clocks and controls untouched.
+    this.render(0)
+    ready()
+    this.hud.warm()
+    await new Promise(requestAnimationFrame)
+    this.render(0)
     this.screenTo('home',true)
     this.render(0)
-    this.traffic()
     requestAnimationFrame(this.frame)
   }
   private frame=(now:number)=>{

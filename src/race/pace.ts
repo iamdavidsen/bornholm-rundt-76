@@ -1,5 +1,5 @@
 import {angle,clamp} from '../math'
-import {weatherGrip} from '../drive/spec'
+import {SPECS,weatherGrip,type CarSpec,type Surface} from '../drive/spec'
 import {sample,type RouteSample} from './line'
 
 /** Geometry-based driver notes shared by the road chevrons and HUD.
@@ -11,17 +11,47 @@ export interface Bend {
   angle:number
 }
 export const PACE_STEP=4
+// The same road can be sampled for the fixed signs, the player's tyres
+// and all three weather endpoints. Lookup and curvature are identical.
+const shapes=new WeakMap<readonly RouteSample[],{curve:Float64Array,surface:Surface[]}>()
+function roadShape(line:readonly RouteSample[],n:number){
+  const cached=shapes.get(line)
+  if(cached)return cached
+  const end=line.at(-1)!.s,curve=new Float64Array(n),surface=new Array<Surface>(n)
+  for(let i=0;i<n;i++){
+    const s=i*PACE_STEP,p=sample(line,s)
+    surface[i]=p.offRoad??p.surface
+    if(s<5||s>end-5)continue
+    const a=sample(line,s-10),b=sample(line,s+10)
+    // Integrate over arc length. The straight chord nearly vanishes at a
+    // hairpin, which would exaggerate both curvature and steering angle.
+    curve[i]=angle(Math.atan2(b.x-p.x,p.z-b.z)-Math.atan2(p.x-a.x,a.z-p.z))/10
+  }
+  const shape={curve,surface}
+  shapes.set(line,shape)
+  return shape
+}
+
 /** Plan only at the three grip endpoints. During a shower interpolate
  * kinetic energy (proportional to tyre grip) at the sampled distance.
  * No rebuilt 30 km profiles or step changes on a changing road. */
-const plans=new WeakMap<readonly RouteSample[],{dry:PacePlan,wet?:PacePlan,storm?:PacePlan,current?:WeatherNotes}>()
-export function pacePlan(line:readonly RouteSample[],wet:boolean|number=false,rain=0){
+type Tyres=Pick<CarSpec,'grip'|'loose'>
+interface Plans{tyres:Tyres;dry:PacePlan;wet?:PacePlan;storm?:PacePlan;current?:WeatherNotes}
+// Keep the course signs on the original GT reference. HUD and line share
+// one additional profile per road, even after cycling through the garage.
+const reference=new WeakMap<readonly RouteSample[],Plans>()
+const active=new WeakMap<readonly RouteSample[],Plans>()
+export function pacePlan(line:readonly RouteSample[],wet:boolean|number=false,rain=0,tyres:Tyres=SPECS.gt){
+  const plans=tyres.grip===SPECS.gt.grip&&tyres.loose===SPECS.gt.loose?reference:active
   let set=plans.get(line)
-  if(!set){set={dry:new PacePlan(line)};plans.set(line,set)}
+  if(!set||set.tyres.grip!==tyres.grip||set.tyres.loose!==tyres.loose){
+    set={tyres,dry:new PacePlan(line,false,0,tyres)}
+    plans.set(line,set)
+  }
   if(!wet)return set.dry
-  set.wet??=new PacePlan(line,true)
+  set.wet??=new PacePlan(line,true,0,tyres)
   if(+wet===1&&!rain)return set.wet
-  set.storm??=new PacePlan(line,true,1)
+  set.storm??=new PacePlan(line,true,1,tyres)
   if(+wet===1&&rain===1)return set.storm
   const p=set.current
   if(p&&p.damp===+wet&&p.rain===rain)return p
@@ -36,21 +66,23 @@ class WeatherNotes{
   limit(s:number){
     return this.blend(this.dry.limit(s),this.wet.limit(s),this.storm.limit(s))
   }
-  next(s:number,speed:number){
-    const d=this.dry.next(s,speed)
+  next(s:number,speed:number,range?:number){
+    const d=this.dry.next(s,speed,range)
     if(!d)return
-    const w=this.wet.next(s,speed),r=this.storm.next(s,speed)
+    const w=this.wet.next(s,speed,range),r=this.storm.next(s,speed,range)
     return {...d,speed:this.blend(d.speed,w?.speed??d.speed,r?.speed??d.speed)}
   }
 }
 export class PacePlan {
   readonly speed:Float32Array
   readonly bends:Bend[]=[]
-  constructor(line:readonly RouteSample[],wet=false,rain=0){
-    const traction=(p:RouteSample)=>wet?weatherGrip(p.offRoad??p.surface,1,rain):1
+  constructor(line:readonly RouteSample[],wet=false,rain=0,tyres:Tyres=SPECS.gt){
+    const sealed=tyres.grip/SPECS.gt.grip,loose=sealed*tyres.loose
+    const traction=(surface:Surface)=>(surface==='asphalt'?sealed:loose)*(wet?weatherGrip(surface,1,rain):1)
     const end=line.at(-1)?.s??0,n=Math.ceil(end/PACE_STEP)+1
     this.speed=new Float32Array(n)
     if(line.length<2)return
+    const {curve,surface}=roadShape(line,n)
     let bend:Bend|undefined
     const emit=()=>{
       if(bend&&bend.angle>.395)this.bends.push(bend)
@@ -58,13 +90,8 @@ export class PacePlan {
     }
     let previous=-Infinity
     for(let i=0;i<n;i++){
-      const s=i*PACE_STEP,p=sample(line,s),a=sample(line,s-10),b=sample(line,s+10)
-      const delta=angle(Math.atan2(b.x-p.x,p.z-b.z)-Math.atan2(p.x-a.x,a.z-p.z))
-      // Integrate over arc length. The straight chord nearly vanishes at a
-      // hairpin, which would exaggerate both curvature and steering angle.
-      const signed=delta/10
-      const curvature=s<5||s>end-5?0:Math.abs(signed)
-      const grip=p.offRoad==='sand'?4.35:p.offRoad==='grass'?5.24:p.surface==='asphalt'?9.5:6.9
+      const s=i*PACE_STEP,p=surface[i],signed=curve[i],curvature=Math.abs(signed)
+      const grip=p==='sand'?4.35:p==='grass'?5.24:p==='asphalt'?9.5:6.9
       const speed=clamp(Math.sqrt(grip*traction(p)/Math.max(.0001,curvature)),5,74)
       this.speed[i]=speed
       if(curvature<.0044)continue
@@ -78,8 +105,8 @@ export class PacePlan {
     emit()
     // Leave room to steer while braking instead of assuming straight-line grip.
     for(let i=n-2;i>=0;i--){
-      const v=this.speed[i+1],p=sample(line,i*PACE_STEP)
-      const decel=p.offRoad==='sand'?3.88:p.offRoad==='grass'?4.23:p.surface==='asphalt'?7.5:5.45
+      const v=this.speed[i+1],p=surface[i]
+      const decel=p==='sand'?3.88:p==='grass'?4.23:p==='asphalt'?7.5:5.45
       this.speed[i]=Math.min(this.speed[i],Math.sqrt(v*v+2*PACE_STEP*decel*traction(p)))
     }
   }
@@ -87,8 +114,8 @@ export class PacePlan {
     const t=clamp(s/PACE_STEP,0,this.speed.length-1),a=Math.floor(t)
     return this.speed[a]+(this.speed[Math.ceil(t)]-this.speed[a])*(t-a)
   }
-  next(s:number,speed:number){
-    const limit=s+clamp(speed*3.35+26,51,222)
+  next(s:number,speed:number,range=clamp(speed*3.35+26,51,222)){
+    const limit=s+range
     let i=0,j=this.bends.length
     while(i<j){
       const k=(i+j)>>1

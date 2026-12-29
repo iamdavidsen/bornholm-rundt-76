@@ -6,6 +6,7 @@ import type {Stratum} from '../world/geology'
 import {random,TAU} from '../math'
 import {Scatter} from './scatter'
 import {map} from './maps'
+import {wetness} from './lighting'
 import {decodeStone,type Exposure} from './cliff'
 import {worldLocked} from './still'
 
@@ -66,7 +67,11 @@ async function makeGranite(){
   const rain=streak.mul(.88).add(.56).mul(sheet.mul(.72).add(.64))
   const tone=joints.r.mul(1.19).add(.43)
   const cavity=joints.g.mul(.846).oneMinus()
-  const wet=smoothstep(.21,1.53,q.y).oneMinus()
+  // The damp line rises from below on tidal ledges. Higher banks
+  // darken with the forecast, with water lingering in their fissures.
+  const washLine=smoothstep(.21,1.53,q.y).oneMinus()
+  const runnels=streak.mul(.397).add(n.y.max(0).mul(.237)).add(joints.g.mul(.204)).add(.29)
+  const wet=washLine.max(runnels.mul(wetness).min(.86))
   const rock=material.mul(rust).mul(rain).mul(tone)
   // Crustose lichen takes hold in small colonies above the splash line.
   // Moss follows the joint moisture field and the upward-facing shelves.

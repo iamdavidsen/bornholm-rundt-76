@@ -38,6 +38,16 @@ try{
       if(this instanceof HTMLAudioElement&&!window.music.includes(this))window.music.push(this)
       return play.apply(this,args)
     }
+    window.driveSamples=[]
+    window.addEventListener('keydown',e=>{
+      if(e.key!=='Enter'||window.driveSamples.length)return
+      const now=performance.now()
+      const take=()=>{
+        window.driveSamples.push(Math.round(10*(performance.now()-now))*.1)
+        if(window.driveSamples.length<15)requestAnimationFrame(take)
+      }
+      requestAnimationFrame(take)
+    },true)
     window.steps=[]
     window.tasks=[]
     new PerformanceObserver(e=>{
@@ -66,6 +76,8 @@ try{
   await press('F3');await page.waitForTimeout(820)
   const stats=await page.locator('#statistics').innerText()
   assert.match(stats,gl?/WebGL 2/:/WebGPU/)
+  const first=await page.evaluate(()=>window.driveSamples)
+  console.log('Enter to first five callbacks',first.slice(0,5).map(x=>x.toFixed(1)))
   await snap('play')
   await press('e');await screen('brief')
   await snap('brief')
@@ -76,7 +88,7 @@ try{
   await snap('grid')
   const all=await traffic()
   const tasks=await page.evaluate(()=>window.tasks)
-  const log={home,grid,wait:grid-start,homeMB:volume(loaded),totalMB:volume(all),
+  const log={home,grid,first,wait:grid-start,homeMB:volume(loaded),totalMB:volume(all),
     requests:all.length,stats,steps,tasks,all,failures,errors}
   writeFileSync(output+'/data.json',JSON.stringify(log,null,2))
   console.log('Grid',grid,grid-start,'ms wait',volume(all),'MB',all.length,'requests',stats)

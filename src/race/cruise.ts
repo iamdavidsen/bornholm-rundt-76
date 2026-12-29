@@ -10,6 +10,7 @@ import { project, sample, type Projection, type RouteSample } from './line'
 // Keep a buffer beyond the renderer's 500 m traffic cut. Both ends of any
 // relocation must be outside it, even with a rear-facing or orbiting camera.
 const HORIZON = 560
+const openingGrid = 761976
 const limit = { coast: 21, main: 22, gravel: 15, street: 13, country: 19 }
 const clear = { damp: 0, rain: 0, mist: 0, night: 0 }
 const lane = (width: number) => clamp(width * .26, 2.45, 3.15)
@@ -319,7 +320,12 @@ class Motorist implements Entry {
 export class Cruise {
   private readonly field: Motorist[] = []
   readonly entrants: Entry[] = this.field
-  private readonly rng = random(761976)
+  private readonly rng = random(openingGrid)
+  /** The closest driver is the first draw from a fresh deck. Their paint can
+   * load in parallel with the world without advancing this trip’s RNG. */
+  static firstRival(player: number) {
+    return shuffled(VEHICLES, random(openingGrid)).find(v => v.id !== player)!.id
+  }
   private nextPlacement = 0
   private remainder = 0
   private frame = 0

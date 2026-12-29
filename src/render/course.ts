@@ -5,6 +5,8 @@ import {sample,type RouteSample} from '../race/line'
 import type {Island} from '../world/terrain'
 import {ease,sat} from '../math'
 import {pacePlan,PACE_STEP} from '../race/pace'
+import {BRAKE_RATIO,brakeLimit} from '../race/brakeGuide'
+import type {CarSpec} from '../drive/spec'
 
 /** Small terrain-conforming chevrons, coloured by braking distance and lateral grip. */
 class RacingLine {
@@ -35,8 +37,8 @@ class RacingLine {
     this.mesh.frustumCulled=false;this.mesh.renderOrder=2
     this.mesh.name='Brake guide'
   }
-  update(line:RouteSample[],s:number,speed:number,guide=false){
-    const plan=pacePlan(line,this.ground.damp,this.ground.rain)
+  update(line:RouteSample[],s:number,speed:number,tyres:CarSpec,guide=false){
+    const plan=pacePlan(line,this.ground.damp,this.ground.rain,tyres)
     let n=0
     const end=line.at(-1)!.s
     for(let k=0;k<this.count;k++){
@@ -53,11 +55,11 @@ class RacingLine {
       const a=Math.sin(p.heading),b=Math.cos(p.heading)
       const opacity=(guide?.8:.91)*ease((d-.4)/5)*(1-ease((d-94)/108))
       if(opacity<.003)continue
-      const caution=speed/plan.limit(at+speed*.32)
+      const caution=speed/brakeLimit(plan,at,speed)
       const tint=this.tint.copy(guide?this.free:this.fast)
-      if(guide)tint.lerp(this.brake,sat((caution-1.026)/.216))
+      if(guide)tint.lerp(this.brake,sat((caution-BRAKE_RATIO)/.14))
       else{
-        tint.lerp(this.slow,sat((caution-.88)/.15)).lerp(this.brake,sat((caution-1.03)/.08))
+        tint.lerp(this.slow,sat((caution-.88)/.14)).lerp(this.brake,sat((caution-BRAKE_RATIO)/.08))
       }
       const boost=1.42
       for(let j=0;j<6;j++){
@@ -94,8 +96,10 @@ export class Course {
     this.raceDay.update(drive,review,finishPhoto)
     this.guides.mesh.visible=false
     if(review||!drive.career.options.racingLine)return
-    const race=drive.session,guide=drive.guide
-    if(race)this.guides.update(race.event.line,race.player.s,drive.car.speed)
-    else if(guide&&guide.line.length>1)this.guides.update(guide.line,guide.s,drive.car.speed,true)
+    const race=drive.session,guide=drive.guide,car=drive.car
+    if(race){
+      if(race.missed||race.wrongWay>.35)return
+      this.guides.update(race.event.line,race.player.s,car.speed,car.spec)
+    }else if(guide&&guide.line.length>1)this.guides.update(guide.line,guide.s,car.speed,car.spec,true)
   }
 }

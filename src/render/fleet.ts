@@ -14,7 +14,9 @@ export class Fleet {
   /** The picture flashes a recovering rival. Its engine keeps running. */
   readonly audible:Car[]=[]
   private rivals=new Map<number,VehicleVisual>()
-  private loading=new Map<number,Promise<VehicleVisual>>()
+  private loading=new Map<number,Promise<void>>()
+  private wanted=new Set<number>()
+  private parked?:VehicleVisual
   private presented?:VehicleVisual
   private retiring?:VehicleVisual
   private change=0
@@ -25,10 +27,26 @@ export class Fleet {
     if(island&&net)this.runout=new Runout(island,net)
     scene.add(hero.root)
   }
+  // A visit may include several previews and a test drive. Detach the
+  // owned car while browsing so Esc always restores it without a decode.
+  visit(){
+    this.parked??=this.hero
+  }
+  depart(){
+    const parked=this.parked
+    this.parked=undefined
+    if(parked&&parked!==this.hero)this.retire(parked)
+  }
+  private retire(rig:VehicleVisual){
+    if(this.presented===rig){
+      this.retiring?.dispose()
+      this.retiring=rig
+    }else rig.dispose()
+  }
   async use(id:number){
     const stamp=++this.change
     if(this.hero.spec.id===id)return true
-    const next=await loadVehicle(id)
+    const next=this.parked?.spec.id===id?this.parked:await loadVehicle(id)
     if(this.change!==stamp){next.dispose();return false}
     const previous=this.hero
     this.hero=next
@@ -37,35 +55,39 @@ export class Fleet {
     // its replacement has drawn once, so Three can reuse the program.
     // Skipped selections never reach the renderer and can go at once.
     previous.root.removeFromParent()
-    if(this.presented===previous){
-      this.retiring?.dispose()
-      this.retiring=previous
-    }else previous.dispose()
+    if(this.parked!==previous)this.retire(previous)
     return true
   }
   clear(){
     this.era++
     this.loading.clear()
+    this.wanted.clear()
     for(const rig of this.rivals.values())rig.dispose()
     this.rivals.clear()
     this.cars.length=this.visible.length=this.audible.length=0
   }
   async prepare(ids:number[]){
     const era=this.era
-    const want=new Set(ids)
-    for(const [id,rig] of this.rivals)if(!want.has(id)){rig.dispose();this.rivals.delete(id)}
-    await Promise.all(ids.map(async id=>{
-      if(this.rivals.has(id))return
-      if(this.loading.has(id)){await this.loading.get(id);return}
-      const promise=loadVehicle(id,'rival')
-      this.loading.set(id,promise)
-      const rig=await promise
-      if(this.era!==era){rig.dispose();return}
-      this.loading.delete(id)
-      this.rivals.set(id,rig)
-      rig.root.visible=false
-      this.scene.add(rig.root)
-    }))
+    this.wanted=new Set(ids)
+    for(const [id,rig] of this.rivals)if(!this.wanted.has(id)){rig.dispose();this.rivals.delete(id)}
+    const pending:Promise<void>[]=[]
+    for(const id of this.wanted){
+      if(this.rivals.has(id))continue
+      let task=this.loading.get(id)
+      if(!task){
+        task=loadVehicle(id,'rival').then(rig=>{
+          // A fast travel or grid change can overtake a download. Retain
+          // only entries still needed by the most recent request.
+          if(this.era!==era||!this.wanted.has(id)){rig.dispose();return}
+          this.rivals.set(id,rig)
+          rig.root.visible=false
+          this.scene.add(rig.root)
+        }).finally(()=>{if(this.loading.get(id)===task)this.loading.delete(id)})
+        this.loading.set(id,task)
+      }
+      pending.push(task)
+    }
+    await Promise.all(pending)
   }
   private pose(c:Car,rig:VehicleVisual,d:number,lights:boolean){
     rig.root.visible=true
