@@ -30,6 +30,7 @@ For offline play, use the [local launch instructions](packaging/Read%20me.txt) i
 - Choose **Runway** to time a 400 m sprint and your 0–100 km/h split. Stand on the throttle from rest, stay between the cones and brake after the chequered line. Press **R** to repeat. The skidpad counts consecutive powered donuts and shows peak slide angle.
 - Press **J** for the weather and clock. You can set an independent forecast from a race briefing. **I** cycles time presets. **H** switches headlights. **C** changes cameras, **Shift** looks back and **V** opens photo mode.
 - **F2** turns the radio on, skips to the next track and switches it off after the fourth. The four instrumental edits play continuously. **O → Radio** selects a starting track. Adjust **Music level** independently of master volume. The radio starts off and streams music only on demand.
+- **F4** switches spoken pace notes on or off during supported races or in the briefing. Try **K**, **E**, **F4**, **Enter** for a lap of the Dirt Circuit with a co-driver. **O → Pace notes** chooses Off, Soft, Normal or Loud. The game only loads the voice when you enable it and enter a supported event. Cross-country runs and custom routes use visual directions only.
 - **O → Steering** changes how quickly the front wheels respond. **Direct** is the default for new and existing drivers. Choose **Quick** for a faster response to short presses or **Smooth** for the original steering. The choice is saved on this device.
 - **O → Pad rumble** is off by default. Choose Light, Normal or Strong for short pulses on a standard controller with dual rumble. Feel the clutch engage, the rear tyres break traction, each axle take a kerb, or the car land. Keyboard and touch driving stay quiet. Browser and controller support vary.
 - **O → Handling** selects Raw, Sport or Assisted. With the manual gearbox, use **Q / E** to shift and **Enter** to join an event. **T** displays wheel loads and slip. **N** mutes audio. **F** toggles full screen. Standard gamepads and on-screen touch controls are supported.
@@ -60,7 +61,7 @@ Choose **Invasion** to see a portal over Hasle, an Anvil sweep across the ridge 
 
 Press **K** then **E** on the title screen or in free roam. You can also slow down by the flags at Rønne Airfield or press **Enter** at the dirt jumps. Press **T** then **Enter** in the briefing to fit the free Gravel setup. **J** changes the weather and the 16:45 start.
 
-Six cars race two 563 m laps on the banked gravel oval. Follow the red flags on the left for the higher jump or the teal flags for the quicker line. The outside lane rejoins just before a tight right. The same checkpoints cover both lanes. The racing line follows your choice. Cutting through the middle misses the timing beams.
+Six cars race two 563 m laps on the banked gravel oval. Follow the red flags on the left for the higher jump or the teal flags for the quicker line. The outside lane rejoins just before a tight right. The same checkpoints cover both lanes. The racing line and the markers on the road and minimap follow your choice. Cutting through the middle misses the timing beams.
 
 The first win in each model adds **1,200 kr**. Your best time and highest medal stay with that car. Jump records and skill chains resume in free roam.
 
@@ -121,6 +122,8 @@ Rain, surface moisture, mist, clouds, wind, sunlight and night lighting share on
 Tuck in behind another car on gravel to hear stones strike your bodywork. The loaded rear tyres throw a short spray of grit. Pull out of its path and the stones miss. Wet gravel throws softer hits.
 
 Drive down a narrow street in Rønne and out onto the quay to hear the exhaust reflections fall away. Nearby walls and buildings affect the strength and direction of the echo. The direct sound stays centred in the chase view. The mixer approximates these reflections with a shared stereo impulse.
+
+Turn off the coastal road at the blue Nexø Havn sign. Drive up to the crane to watch a fishing boat turn between the inner quays and head for open water. The two basins, tanks, warehouses and entrance lights draw on local aerial photography and [the history of the port](https://trap5.lex.dk/by/neksoe-bornholms-amt/).
 
 Look for the bronze snails in [Rønne’s Store Torv](https://roenne-byarkiv.weebly.com/springvandet-paring-store-torv.html) or the sea horn on the [hexagonal basin in Nexø](https://trap5.lex.dk/by/neksoe-bornholms-amt/). These squares are interpretations for race week. The port’s sea horn riffs on the original Triton sculpture. Strings of lamps come on at dusk over eight towns. The parked Sivs, Vingas and delivery trucks leave the racing line clear.
 
@@ -205,6 +208,8 @@ Run `node tests/rematch.mjs` to drive from First Light through a head-to-head ra
 Run `node tests/paint.mjs` to preview, try, earn and restore paint with keyboard, controller and pointer. Run `node tests/workshop.mjs` to fit a setup, try unowned cars, reload the career, verify time-trial rules and use the radio. `node tests/duel.mjs` tests a spontaneous challenge through to the finish. `node tests/aircamera.mjs` captures the flight subjects and checks photo mode when the air show is disabled. `node tests/radio.mjs` listens for four crossfades and silent startup. `python3 -B tests/offline.py` checks the local launcher’s media responses.
 
 Run `node tests/ghost-bests.mjs` to check model and overall records with two live readers of the same database, legacy times, guest runs and a byte-for-byte export check.
+
+Run `node tests/navigator-game.mjs` to check opt-in loading, voice settings, narrow screens and the first call under keyboard control. Set `FALLBACK=1` to force recovery from a damaged FLAC bank.
 
 Run `node tests/pad.mjs` to check the pad rumble switch, save, throttle, input changes, interruption, disconnect and blocked APIs. It uses a simulated controller and the normal driving scene.
 

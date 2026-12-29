@@ -17,7 +17,7 @@ function coastMap(island:Island){
   for(let j=0;j<h;j++)for(let i=0;i<w;i++){
     const y=island.elevation[j*2*STRIDE+i*2],k=j*stride+i*2
     buf[k]=Math.max(0,Math.min(255,128+y*.125))
-    buf[k+1]=y>=0?0:255
+    buf[k+1]=y>=0?0:176
   }
   for(const direction of [1,-1]){
     const across=direction*2,row=direction*stride
@@ -29,6 +29,14 @@ function coastMap(island:Island){
           buf[k-row-across]+23,buf[k-row+across]+23)
       }
     }
+  }
+  // The last shoal response fades by 39 m. Reserve green values above
+  // 44 m (176) for wave shelter, without an extra texture or sample.
+  // Quay faces in Nexø's two basins should not generate beach breakers.
+  for(let z=6644;z<=6864;z+=4)for(let x=7648;x<=7780;x+=4){
+    const mouth=Math.min(1,Math.max(0,(z-6736)/42))
+    const lee=7773-29*mouth-x
+    if(lee>=-7)buf[(z/4)*stride+x/2+1]=176+Math.round(79*Math.min(1,(lee+7)/24))
   }
   const depth=new T.DataTexture(buf,w,h,T.RGFormat)
   depth.minFilter=depth.magFilter=T.LinearFilter
@@ -94,10 +102,11 @@ export function makeSea(island:Island,high:boolean,sky:T.Texture,noise:T.Texture
   const shelf=texture(depth,shore(p)).level(float(0)).g.mul(63.75)
   const a=texture(spectrum,swell(p)).level(float(1.38)).b
   const b=texture(spectrum,roll(p)).level(float(1.81)).b
+  const exposed=(depth:F)=>smoothstep(44,63.75,depth).oneMinus()
   const seaState=smoothstep(.86,15,shelf)
   const off=a.sub(.5).mul(.591).add(b.sub(.5).mul(.343))
   const on=sin(phase(p,shelf,a)).mul(.094).add(b.sub(.5).mul(.16))
-  const height=mix(on,off,seaState).mul(wind).mul(smoothstep(84,275,positionLocal.length()).oneMinus())
+  const height=mix(on,off,seaState).mul(wind).mul(mix(.085,1,exposed(shelf))).mul(smoothstep(84,275,positionLocal.length()).oneMinus())
   mat.positionNode=worldLocked(vec3(p.x,height,p.y))
   // The fragment slope is the rotated derivative of the same periodic
   // wave packet as the displacement. Mips progressively narrow its spread.
@@ -105,6 +114,7 @@ export function makeSea(island:Island,high:boolean,sky:T.Texture,noise:T.Texture
   const ray=cameraPosition.sub(positionWorld),view=normalize(ray),d=ray.length()
   const coast=texture(depth,shore(world))
   const near=coast.g.mul(63.75)
+  const fetch=exposed(near)
   const bank=smoothstep(.063,.514,coast.r)
   const wash=smoothstep(6,23,near).oneMinus().mul(smoothstep(145,410,d).oneMinus())
   const sea=texture(spectrum,swell(world))
@@ -121,7 +131,7 @@ export function makeSea(island:Island,high:boolean,sky:T.Texture,noise:T.Texture
   const slopes=rotate(sea.rg.sub(.5),.86949,-.49393).mul(.306)
     .add(rotate(mid.rg.sub(.5),.97437,.22495).mul(.438))
     .add(rotate(short.rg.sub(.5),.74314,.66913).mul(.332))
-    .add(cap.rg.sub(.5).mul(.122)).add(breaker).mul(wind)
+    .add(cap.rg.sub(.5).mul(.122)).add(breaker).mul(wind).mul(mix(.41,1,fetch))
   const normal=normalize(vec3(slopes.x,1,slopes.y))
   const reflected=reflect(view.negate(),normal)
   const incidence=dot(view,normal).clamp(0,1)
@@ -170,7 +180,7 @@ export function makeSea(island:Island,high:boolean,sky:T.Texture,noise:T.Texture
     .mul(smoothstep(.394,.924,bubbles)).mul(wash)
   const caps=smoothstep(.724,.98,mid.a.add(sea.a.mul(.381)).sub(.245))
     .mul(smoothstep(.32,.68,cap.b)).mul(wind.mul(.36)).mul(smoothstep(111,518,d).oneMinus())
-  const foam=max(front,caps).mul(smoothstep(-.01,.22,incidence).mul(.41).add(.59))
+  const foam=max(front,caps).mul(fetch).mul(smoothstep(-.01,.22,incidence).mul(.41).add(.59))
   const froth=vec3(1.02,1.11,1.14).mul(light).mul(illumination)
   const surface=mix(water.add(glint),froth,foam)
   // A thin veil over the inshore crests, then full optical thickness by

@@ -69,6 +69,11 @@ async function decodeBank(ctx: BaseAudioContext, file: Lossless, channels: numbe
   }
 }
 
+/** Optional mono banks use the same lossless transfer and PCM fallback. */
+export async function loadMono(ctx:BaseAudioContext, name:string, end:number) {
+  return decodeBank(ctx,await lossless(name),1,end)
+}
+
 // Several isolated knocks in the location recording recur as the wind
 // loops. Blend in clean air from the same take, preserving stereo timing.
 function soften(bank: AudioBuffer, start: number, marks: readonly number[], offset: number) {
@@ -290,6 +295,9 @@ const drivingLevel = .656
 export class Stage {
   readonly output: GainNode
   readonly ui: GainNode
+  readonly music: GainNode
+  readonly focus: BiquadFilterNode
+  get cockpit() { return this.lastView === 'cockpit' }
   readonly world: GainNode
   readonly motor: BiquadFilterNode
   private readonly stone: ReturnType<typeof earlyReflections>
@@ -311,7 +319,11 @@ export class Stage {
     bus.knee.value = 8
     bus.connect(limit)
     this.ui = gain(bus, 1)
-    this.world = gain(bus, paused ? 0 : drivingLevel)
+    this.music = gain(bus, 1)
+    // Flat at rest. Only the navigator briefly dips the middle of the
+    // racing mix, leaving the timing tones and low engine note in place.
+    this.focus = filter(bus, 1480, 'peaking', .56)
+    this.world = gain(this.focus, paused ? 0 : drivingLevel)
 
     this.dash = filter(this.world, 269, 'peaking', .83)
     this.motor = filter(this.dash, Math.min(16300, .44 * ctx.sampleRate))

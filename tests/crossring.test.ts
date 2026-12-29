@@ -135,6 +135,27 @@ test('a tyre on the merge does not redirect the guide to the high lane',()=>{
   }
 })
 
+test('the next marker stays over the selected jump lane on both laps',()=>{
+  const race=new Session(track,career(),island,obstacles),p=race.player
+  for(const [i,gate] of track.gates.entries()){
+    p.next=i
+    if(gate.width<=24){
+      assert.equal(race.gateMarker,gate)
+      continue
+    }
+    for(const lane of [track.line,race.outside!]){
+      p.s=gate.s-33
+      const car=sample(lane,p.s)
+      p.car.x=car.x
+      p.car.z=car.z
+      const aim=sample(race.guidance,gate.s)
+      assert.ok(distance(race.gateMarker,aim)<.001)
+      assert.equal(race.gate,gate)
+      if(i%7!==2)assert.ok(lane===race.guidance)
+    }
+  }
+})
+
 test('crossing the infield cannot score either bank, even on lap two',()=>{
   let banks=0
   for(const [i,g] of track.gates.entries()){

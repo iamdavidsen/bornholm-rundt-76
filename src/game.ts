@@ -6,6 +6,7 @@ import {broadcast} from './audio/radio'
 import type {Stage} from './render/stage'
 import {Quality} from './render/quality'
 import {Rumble} from './rumble'
+import {Navigator,canCall} from './race/navigator'
 import {FinishCamera} from './render/finishCamera'
 import {Director} from './render/camera'
 import {Attract} from './render/attract'
@@ -40,7 +41,7 @@ import type {Event as RaceEvent} from './race/events'
 import {Car,FIXED_DT,type DriveInput} from './drive/physics'
 import type {Body} from './drive/spec'
 import {Controls,type Action} from './input'
-import {Career,catalog,showroom,difficulty,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames,padFeedback} from './profile'
+import {Career,catalog,showroom,difficulty,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames,padFeedback,noteLevels} from './profile'
 import {roadShutter} from './render/film'
 import {championships,register,finished,roundEvent} from './race/championship'
 import {cupHub,cupResult} from './ui/championship'
@@ -72,6 +73,8 @@ export class Game {
   readonly cruise:Cruise
   readonly controls:Controls
   private readonly rumble=new Rumble()
+  private readonly navigator=new Navigator()
+  private noteLevel=2
   readonly camera:Director
   readonly fleet:Fleet
   readonly quality:Quality
@@ -237,6 +240,19 @@ export class Game {
     this.audio.setMuted(o.muted)
     const running=this.screen==='play'||this.screen==='replay'&&this.playback?.rate||this.makoFinish
     this.audio.setPaused(document.hidden||!running)
+    this.syncPace()
+  }
+  /** The radio bank is local and optional. Loading or decoding cannot
+   * delay the start or enqueue an instruction for a turn already passed. */
+  private syncPace(){
+    const o=this.career.options,r=this.drive.session
+    const event=this.screen==='brief'?this.event:r?.event
+    const enabled=!!(o.notes&&event&&canCall(event)&&!o.muted&&o.volume&&!document.hidden)
+    if(!enabled||this.screen!=='play'){
+      this.navigator.update(r,false)
+      this.audio.stopPace()
+    }
+    if(enabled&&['brief','wait','play'].includes(this.screen))void this.audio.preloadPace()
   }
   private get display(){return this.screen==='home'||this.screen==='garage'||this.mode.includes('home')||this.mode.includes('garage')}
   private get showId(){return this.screen==='garage'||this.mode.includes('garage')?this.shopping:this.career.data.current}
@@ -702,6 +718,11 @@ export class Game {
     const kind=key.replace(/(Prev|Next)$/,'')
     switch(kind){
       case 'radio':o.radio=mod(o.radio+delta,broadcast.length);this.syncRadio();break
+      case 'notes':
+        o.notes=mod(o.notes+delta,noteLevels.length)
+        if(o.notes)this.noteLevel=o.notes
+        this.syncPace()
+        break
       case 'sound':o.muted=!o.muted;this.syncAudio();break
       case 'guide':o.racingLine=!o.racingLine;break
       case 'spotter':o.spotter=!o.spotter;break
@@ -782,6 +803,20 @@ export class Game {
     const d=this.drive,c=this.career,r=d.session,sc=this.screen
     const play=sc==='play',prev=key==='previous',next=key==='next'
     const dir=prev?-1:1
+    if(key==='notes'){
+      const o=c.options,event=sc==='brief'?this.event:play?r?.event:undefined
+      if(sc!=='options'&&(!event||!canCall(event))){
+        if(play)d.message('Pace notes','Available on marked road and gravel races',1.8)
+        return
+      }
+      if(o.notes)this.noteLevel=o.notes
+      o.notes=o.notes?0:this.noteLevel
+      this.syncPace()
+      c.save()
+      if(play)d.message('Pace notes',o.notes&&(o.muted||!o.volume)?'Sound muted':noteLevels[o.notes],1.2)
+      else this.paint()
+      return
+    }
     if(key==='radio'){
       if(sc==='options'){this.cycleOption('radioNext');return}
       if(play||sc==='home'||sc==='garage'){
@@ -1043,7 +1078,7 @@ export class Game {
           c.options.view=mod(c.options.view+1,cameraNames.length)
           c.save()
           d.message(cameraNames[c.options.view],'',1.35);break
-        case 'reset':this.rumble.stop();d.reset();this.camera.reset();this.effects.clear();break
+        case 'reset':this.rumble.stop();this.audio.stopPace();d.reset();this.camera.reset();this.effects.clear();break
         case 'pause':case 'cancel':this.screenTo('pause');break
         case 'settings':this.screenTo('options');break
         case 'map':case 'garage':if(!r)this.screenTo(key);break
@@ -1237,7 +1272,7 @@ export class Game {
         else if(!prize&&(d.jumps.bonus||d.challenges.bonus))this.audio.cue('gate')
       }else for(const event of d.session.signals.splice(0)){
         this.audio.cue(event==='finish'&&d.session.result?.place===1&&(d.session.event.field>1||d.session.mako)?'victory':event)
-        if(event==='return'){this.rumble.stop();this.effects.clear();this.camera.reset()}
+        if(event==='return'){this.rumble.stop();this.audio.stopPace();this.effects.clear();this.camera.reset()}
       }
       if(before!==d.playerChanged)this.rumble.stop()
       else if(this.career.options.rumble&&this.controls.drivingPad&&!this.inputOverride)this.rumble.sample(d.car)
@@ -1250,6 +1285,14 @@ export class Game {
         this.onward=finishLink(d)
         this.screenTo('results',true);break
       }
+    }
+    const race=d.session,o=this.career.options
+    if(race&&o.notes&&this.screen==='play'){
+      const active=!document.hidden&&!o.muted&&o.volume>0&&!race.missed&&!race.wrongWay&&
+        !race.offCourse&&!race.player.hiddenFor&&!d.car.controls.reverse
+      const call=this.navigator.update(race,active)
+      if(!active)this.audio.stopPace()
+      else if(call)this.audio.pace(call.phrase,call.next,o.notes)
     }
   }
   private render(dt:number){

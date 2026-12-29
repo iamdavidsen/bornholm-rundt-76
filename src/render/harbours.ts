@@ -203,7 +203,7 @@ function tieUp(d:Builder,p:Port){
 
 const ink=0x143948
 const panels={
-  gate:[8,8,2032,208],gudhjem:[8,232,1008,208],svaneke:[1032,232,1008,208],
+  gate:[8,8,2032,208],nexo:[1032,636,1008,168],gudhjem:[8,232,1008,208],svaneke:[1032,232,1008,208],
   herring:[8,456,1008,164],fish:[1032,456,1008,164],ferry:[8,636,1008,168]
 }
 
@@ -263,7 +263,7 @@ function business(b:Builder,d:Builder,a:Builder,o:Board){
   b.at(x,z,yaw);d.at(x,z,yaw);a.at(x,z,yaw)
   if(label==='fish'||label==='herring')return stall(b,d,a,o)
   const gate=label==='gate'
-  const h=gate?5.68:label==='ferry'?2.31:2.24
+  const h=gate?5.68:label==='nexo'?4.33:label==='ferry'?2.31:2.24
   const colour=gate?ink:ivory
   const boxH=w*panels[label][3]/panels[label][2]
   b.box(0,y+h,0,w+.123,boxH+.094,.166,ink)
@@ -281,6 +281,11 @@ function business(b:Builder,d:Builder,a:Builder,o:Board){
       }
     }else{
       b.box(u,y+h*.417,0,.136,h+.693,.13,0x384547)
+      if(label==='nexo'){
+        b.rod([u,y+2.84,0],[u-s*.88,y+3.69,0],.065,iron)
+        b.box(u,y+.45,0,.351,1.06,.35,iron)
+        for(let j=0;j<2;j++)b.box(u,y+.64+j*.224,0,.368,.128,.368,ochre)
+      }
       b.box(u,y+.18,0,.197,.49,.198,0x8a877c)
     }
   }
@@ -344,13 +349,89 @@ function waterContact(p:Port){
   return geo
 }
 
-/** The 20 principal vessels and buildings share the town meshes and material.
+// Two riveted storage tanks beside the northern shed. The shell and
+// roofline share the existing quay material and draw, even from the town.
+function fuel(b:Builder,d:Builder,p:Port){
+  for(const {x,y,z,r,h} of p.tanks??[]){
+    b.at(x,z);d.at(x,z)
+    const cap=y+h,trim=0x9b4831
+    b.cylinder(0,y+.23,0,r+.26,.61,0x868179,18)
+    b.cylinder(0,y+h/2,0,r,h,0xdedbc8,20)
+    b.cylinder(0,y+.92,0,r+.039,1.08,0x64645b,20)
+    b.cylinder(0,cap-1.6,0,r+.046,.68,trim,20)
+    b.cylinder(0,cap+.22,0,r+.13,.59,0x837d6e,20,.78)
+    b.cylinder(0,cap+.84,0,.57,.71,galvanised)
+    b.ring(0,cap+1,0,r-.19,.041,iron,false,16)
+    for(let i=0;i<16;i++){
+      const a=i*TAU/16
+      b.cylinder((r-.19)*Math.sin(a),cap+.43,(r-.19)*Math.cos(a),.047,1.19,iron,4)
+    }
+    for(let i=1;i<5;i++)d.ring(0,y+i*h/5,0,r+.012,.033,0x958975,false,20)
+    for(const side of [-.32,.32])d.cylinder(-r-.19,y+h*.5+.61,side,.045,h+1.12,iron,5)
+    for(let a=.47;a<h+.1;a+=.36)d.rod([-r-.19,y+a,-.32],[-r-.19,y+a,.32],.034,iron,4)
+    b.cylinder(-r+.104,cap-.33,1.72,.21,2.4,trim)
+    b.rod([-r+.11,cap+.76,1.72],[-r+1.57,cap+.76,1.72],.185,trim,8)
+    b.cylinder(-r+1.57,cap+.42,1.72,.185,.91,trim)
+    b.cylinder(-r+.104,y+h*.5,1.72,.193,h-1,trim)
+  }
+}
+
+// One strip, from the bow wave to the last wash from the screw. Advect
+// rows along the route, not on the hull: the wash curves as the boat turns.
+function cutterWake(path:NonNullable<Port['passage']>,mat:T.Material){
+  const lanes=[-1.5,-1.16,-1,-.86,-.64,-.33,0,.33,.64,.86,1,1.16,1.5]
+  const n=lanes.length,m=78,rnd=random(280676)
+  const p=new T.BufferAttribute(new Float32Array(3*n*(m+1)),3).setUsage(T.DynamicDrawUsage)
+  const tones:number[]=[],triangles:number[]=[],up:number[]=[]
+  for(let i=0;i<=m;i++)for(let j=0;j<n;j++){
+    const u=Math.abs(lanes[j]),k=i*n+j
+    const churn=i>27&&u<.65
+    const contact=!churn&&u<.86
+    const edge=contact?.66:churn?.25:u===1?.52:u<1.5?.13:0
+    const alpha=edge*Math.min(1,i*.21,(m-i)/46)*(.23+.77*rnd())
+    if(contact)tones.push(.003,.013,.018,alpha)
+    else tones.push(.85,.96,.98,alpha)
+    up.push(0,1,0)
+    if(i<m&&j<n-1)triangles.push(k,k+1,k+n,k+1,k+n+1,k+n)
+  }
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',p)
+  geo.setAttribute('color',new T.Float32BufferAttribute(tones,4))
+  geo.setAttribute('normal',new T.Float32BufferAttribute(up,3))
+  geo.setIndex(triangles)
+  const mesh=new T.Mesh(geo,mat)
+  mesh.name='Nexø · cutter wake'
+  const bounds=geo.boundingSphere=new T.Sphere(new T.Vector3(),32)
+  mesh.renderOrder=13;mesh.receiveShadow=true
+  function update(camera:T.Camera,t:number,scale:number){
+    const from=path.sample(t)
+    const range=Math.min(300,209*scale)
+    bounds.center.set(from.x,0,from.z)
+    mesh.visible=bounds.center.distanceToSquared(camera.position)<range*range
+    if(!mesh.visible)return
+    for(let i=0;i<=m;i++){
+      const along=7-i*.39,delay=Math.max(0,-along-3.5)/path.speed
+      const {x,z,yaw}=path.sample(t-delay)
+      const c=Math.cos(yaw),s=Math.sin(yaw),v=Math.max(-3.5,along)
+      const beam=.23+2.36*Math.min(1,i/14)+.048*Math.max(0,i-16)
+      const scatter=.113*Math.sin(i*2.83+3.1*t)
+      for(let j=0;j<n;j++){
+        const w=lanes[j]*(beam+scatter)
+        p.setXYZ(i*n+j,x+c*w+s*v,.043,z-s*w+c*v)
+      }
+    }
+    p.needsUpdate=true
+  }
+  return {mesh,update}
+}
+
+/** The principal vessels and buildings share the town meshes and material.
  * These static batches supply the connecting stonework, iron and deck details. */
 export async function createHarbours(ports:Harbours){
   const group=new T.Group()
   group.name='Bornholm · fishing and ferry harbours'
   const [mat,panels]=await Promise.all([
-    surface(),new T.TextureLoader().loadAsync('./architecture/Havne.webp')])
+    surface(),new T.TextureLoader().loadAsync('./architecture/Havne.webp?quay=2')])
   panels.anisotropy=8
   panels.colorSpace=T.SRGBColorSpace
   const enamel=new T.MeshStandardMaterial({map:panels,roughness:.48,metalness:.14})
@@ -369,19 +450,27 @@ export async function createHarbours(ports:Harbours){
     group.add(mesh)
     return mesh
   }
+  const path=ports.shore.find(p=>p.passage)?.passage
+  const wash=path&&cutterWake(path,paintMat)
+  if(wash)group.add(wash.mesh)
   const rnd=random(140676)
   for(const p of ports.shore){
     const b=new Builder(),d=new Builder(),a=new Builder()
     for(const a of p.works)marine(b,d,a,rnd)
     tieUp(d,p)
+    fuel(b,d,p)
     for(const h of p.boards)business(b,d,a,h)
     add(p.name+' · painted enamel',a.build(),enamel)
     add(p.name+' · loading bays',paint(p,ports.island),paintMat,true).renderOrder=-3
     add(p.name+' · harbour walls',b.build(),mat)
-    add(p.name+' · moorings',d.build(),mat,true)
+    const detail=add(p.name+' · moorings',d.build(),mat,true)
+    // Sub-pixel masonry courses and cleats are already shaded by the
+    // solid shell. Keep the much heavier fittings batch out of its shadow pass.
+    if(p.name==='Nexø Havn')detail.castShadow=false
     add(p.name+' · waterline',waterContact(p),shadow).renderOrder=12
   }
   return {group,update(camera:T.Camera,t:number,scale:number,horizon:number){
+    wash?.update(camera,t,scale)
     for(const a of cells){
       const reach=a.near?127*scale:horizon
       a.mesh.visible=camera.position.distanceToSquared(a.bounds.center)<(a.bounds.radius+reach)**2

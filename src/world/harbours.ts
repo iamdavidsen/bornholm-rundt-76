@@ -1,10 +1,11 @@
+import {CatmullRomCurve3,Vector3} from 'three/webgpu'
 import type {Network} from './network'
 import {Island,STRIDE,PITCH} from './terrain'
 import type {Obstacles} from './obstacles'
 import type {Towns} from './towns'
 import type {Flora} from './flora'
 import type {Stratum} from './geology'
-import {architectureSize as dimensions,type ArchitectureName,type ArchitecturePlacement} from '../render/architecture'
+import {architectureSize as dimensions,type ArchitectureName,type ArchitecturePlacement,type Passage} from '../render/architecture'
 import {clamp,ease,mix,type XZ} from '../math'
 
 /** In these compressed harbours the moles follow the *character* of the
@@ -17,13 +18,37 @@ export type Breakwater=Frame&{
   y:number; style:BerthStyle; mark?:'red'|'green'
 }
 export type Port={
+  tanks?:{x:number;y:number;z:number;r:number;h:number}[]
+  passage?:Passage
   name:string
   works:Breakwater[]
   moored:ArchitecturePlacement[]
   boards:Board[]
   ashore:ArchitecturePlacement[]
 }
-export type Board=Frame&{width:number; y:number; label:'gate'|'gudhjem'|'svaneke'|'herring'|'fish'|'ferry'}
+export type Board=Frame&{width:number; y:number; label:'gate'|'nexo'|'gudhjem'|'svaneke'|'herring'|'fish'|'ferry'}
+// The cutter comes in through the north-east entrance and turns in the
+// long basin. Bake one-metre stations once. A common clock drives hull and
+// wake, so entering from another road or seeking in replay needs no history.
+function fishingRun():Passage{
+  const path=new CatmullRomCurve3([
+    [7700,6741],[7701,6721],[7709,6705],[7718,6709],[7720,6724],
+    [7725,6740],[7741,6751],[7762,6750],[7797,6734],[7829,6723],
+    [7850,6743],[7830,6760],[7799,6762],[7757,6762],[7721,6751]
+  ].map(([x,z])=>new Vector3(x,0,z)),true)
+  path.arcLengthDivisions=1536
+  const n=Math.ceil(path.getLength()),points=path.getSpacedPoints(n)
+  const speed=2.94,period=path.getLength()/speed
+  const p={x:0,z:0,yaw:0}
+  return {radius:104,period,speed,sample(t){
+    const u=t/period,s=(u-Math.floor(u))*n
+    const i=Math.min(n-1,Math.floor(s)),f=s-i
+    const a=points[(i+n-1)%n],b=points[i],c=points[i+1],d=points[(i+2)%n]
+    p.x=mix(b.x,c.x,f);p.z=mix(b.z,c.z,f)
+    p.yaw=Math.atan2(mix(c.x-a.x,d.x-b.x,f),mix(c.z-a.z,d.z-b.z,f))
+    return p
+  }}
+}
 const PI=Math.PI
 const along=(x:number,z:number,yaw:number,u:number,v:number)=>({
   x:x+Math.cos(yaw)*u+Math.sin(yaw)*v,z:z-Math.sin(yaw)*u+Math.cos(yaw)*v
@@ -42,6 +67,10 @@ function clearLand(towns:Towns,solid:Obstacles,flora?:Flora,geology?:Stratum[]){
   const west=(x:number,z:number)=>x>420&&x<721&&z>5510&&z<5900
   const north=(x:number,z:number)=>x>4972&&x<5140&&z>2540&&z<2754
   const east=(x:number,z:number)=>x>7750&&x<8045&&z>4600&&z<5100
+  // Nexø's landward houses and the whole Torv remain. Only the dummy
+  // block on the port side of Kystvejen gives way to the working quay.
+  const quay=(x:number,z:number)=>z>=6636&&z<6873&&x>7657+(6771-z)*.126+.0007*Math.max(0,6771-z)**2
+  const harbour=(x:number,z:number)=>x>=7650&&x<7820&&z>6609&&z<6905||quay(x,z)
   const churchyard=(x:number,z:number,pad:number)=>
     Math.abs(x-665)<25+pad&&Math.abs(z-5741)<22+pad||
     Math.abs(x-5003)<18+pad&&Math.abs(z-2724)<11+pad
@@ -51,17 +80,17 @@ function clearLand(towns:Towns,solid:Obstacles,flora?:Flora,geology?:Stratum[]){
     if(north(x,z))return churchyard(x,z,1)||z<2633+(x-5048)*.72&&z<2667||x>5020&&x<5064&&z<2670
     if(east(x,z))return (x>7910&&z>4878&&z<5000||x>7896&&z>=5000&&z<5063)
       ||x>7774&&x<7807&&z<4717
-    return false
+    return quay(x,z)||harbour(x,z)&&x>7695
   }
   const clipped=towns.plots.filter(p=>{
     if(!['house1','house2','house3','house4','house5','house6','inn','bakery','farm'].includes(p.name))return false
-    return churchyard(p.x,p.z,Math.min(7,Math.max(p.width,p.depth)*.48))||
+    return quay(p.x,p.z)||churchyard(p.x,p.z,Math.min(7,Math.max(p.width,p.depth)*.48))||
       p.x>5021&&p.x<5075&&p.z>=2620&&p.z<2667||
       p.x>7774&&p.x<7807&&p.z>=4653&&p.z<4719
   })
   const id=(p:XZ)=>p.x+','+p.z
   const replace=new Set(clipped.map(id)),ships=new Set(towns.boats)
-  const inBasin=(p:XZ)=>west(p.x,p.z)||north(p.x,p.z)||east(p.x,p.z)
+  const inBasin=(p:XZ)=>west(p.x,p.z)||north(p.x,p.z)||east(p.x,p.z)||harbour(p.x,p.z)
   towns.placements=towns.placements.filter(p=>!replace.has(id(p))&&!ships.has(p))
   towns.plots=towns.plots.filter(p=>!replace.has(id(p)))
   towns.boats=towns.boats.filter(p=>!inBasin(p))
@@ -69,7 +98,7 @@ function clearLand(towns:Towns,solid:Obstacles,flora?:Flora,geology?:Stratum[]){
   if(flora)for(const cl of flora.values()){
     const x=cl.x,z=cl.z
     if((x<400||x>755||z<5470||z>5940)&&(x<4935||x>5180||z<2500||z>2795)
-      &&(x<7710||z<4560||z>5140))continue
+      &&(x<7710||z<4560||z>5140)&&(x<7590||x>7875||z<6560||z>6955))continue
     cl.items=cl.items.filter(a=>!strip(a))
   }
   const removeRock=(p:XZ)=>strip(p)||inBasin(p)&&(
@@ -83,7 +112,7 @@ function clearLand(towns:Towns,solid:Obstacles,flora?:Flora,geology?:Stratum[]){
   for(const [k,list] of solid.bins){
     const x=(k%1024)*32,z=(k>>10)*32
     if((x<355||x>776||z<5430||z>5950)&&(x<4900||x>5180||z<2470||z>2795)
-      &&(x<7680||z<4520||z>5150))continue
+      &&(x<7680||z<4520||z>5150)&&(x<7540||x>7875||z<6540||z>6960))continue
     const keep=list.filter(o=>o.kind==='building'?!replace.has(id(o)):o.kind==='rock'?
       !removeRock(o):o.kind!=='tree'||!strip(o))
     if(!keep.length)solid.bins.delete(k)
@@ -91,7 +120,7 @@ function clearLand(towns:Towns,solid:Obstacles,flora?:Flora,geology?:Stratum[]){
   }
 }
 
-/** Three working harbours share the same dry-land grading and moorings.
+/** The working harbours share the same dry-land grading and moorings.
  * u runs along the dock. On quay walls, +v points out to sea. */
 export function makeHarbours(island:Island,net:Network,towns:Towns,solid:Obstacles,flora?:Flora,geology?:Stratum[]){
   clearLand(towns,solid,flora,geology)
@@ -200,7 +229,7 @@ export function makeHarbours(island:Island,net:Network,towns:Towns,solid:Obstacl
     }else{
       for(const s of [-1,1]){
         const q=dockPoint(item,s*(width*.5-(gate?.49:.37)))
-        solid.add('wall',q.x,y-.61,q.z,gate?.81:.21,0,0,gate?7.04:3.74)
+        solid.add('wall',q.x,y-.61,q.z,gate?.81:.21,0,0,gate?7.04:label==='nexo'?5.72:3.74)
         island.occlude(q.x,q.z,gate?1.86:.9,.74)
       }
     }
@@ -390,6 +419,88 @@ export function makeHarbours(island:Island,net:Network,towns:Towns,solid:Obstacl
   boat(east,'sailboat',7811,4689,1.65,.93)
   block('lastvogn',7793,4690,-.08)
   block('redning',7799,4705,1.49)
+  const nexo=port('Nexø Havn')
+  // Long cut through the sandstone to the north, fishing pier to the
+  // south. Keep the end of Neksøvej open onto the two working basins.
+  grade(7710,6760,0,85,146,(k,u,v)=>{
+    const x=7710+u,z=6760+v
+    const street=7651+(6771-z)*.126+.001*Math.max(0,6771-z)**2
+    if(z<6623||z>6899||x<street+8)return
+    const edge=z<6760?7673+(6760-z)*.164:z>6782?7671-(z-6782)*.075:7719
+    const yard=x>7735&&x<7773&&z>=6643&&z<=6736
+    const neck=z<6662&&z>=6643&&x<7773
+    const land=x<=edge||yard||neck||z>6865&&x<7706
+    const y=land?2.36:-3.67
+    const f=ease(Math.min((z-6623)/14,(6899-z)/13,(x-street-8)/5))
+    elevation[k]=Math.round(mix(elevation[k],200*y,f))
+    if(f>.45){cover[k]=land?6:0;shade[k]=0}
+  })
+  // Moles and lights flank the opening, turned north-east to the Baltic.
+  dock(nexo,'wharf',7673,6760,7689,6662,2.38)
+  dock(nexo,'wharf',7689,6662,7735,6662,2.38)
+  dock(nexo,'wharf',7735,6662,7735,6736,2.38)
+  dock(nexo,'wharf',7735,6736,7773,6736,2.38)
+  dock(nexo,'mole',7773,6736,7773,6643,2.23,4.7)
+  dock(nexo,'mole',7773,6643,7705,6643,2.23,4.8)
+  dock(nexo,'mole',7768,6735,7807,6700,1.87,5.3,'red')
+  dock(nexo,'mole',7706,6865,7744,6865,1.89,5.1)
+  dock(nexo,'mole',7744,6865,7744,6778,1.89,5.1,'green')
+  dock(nexo,'wharf',7719,6760,7673,6760,2.38)
+  dock(nexo,'wharf',7671,6782,7719,6782,2.38)
+  dock(nexo,'wharf',7719,6782,7719,6760,2.38)
+  dock(nexo,'wharf',7665,6865,7671,6782,2.38)
+  dock(nexo,'wharf',7706,6865,7665,6865,2.38)
+  dock(nexo,'mole',7715,6780,7723,6775,1.72,4.8,'green')
+  dock(nexo,'jetty',7669,6810,7701,6811,1.28,3.8)
+  dock(nexo,'jetty',7667,6844,7698,6845,1.28,3.7)
+  dock(nexo,'jetty',7693,6662,7693,6708,1.34,3.9)
+  boat(nexo,'sailboat',7683,6743,-.17,.99)
+  boat(nexo,'cutter',7686,6722,2.98,1.16)
+  boat(nexo,'cutter2',7687.6,6701,-.15,.88)
+  boat(nexo,'cutter',7698,6679,.02,1.04)
+  boat(nexo,'cutter2',7729,6682,3.14,1.06)
+  boat(nexo,'cutter',7729,6705,3.12)
+  boat(nexo,'cutter2',7677,6798,3.06,1.07)
+  boat(nexo,'cutter',7687,6804,-1.55)
+  boat(nexo,'cutter2',7686,6817,1.53)
+  boat(nexo,'cutter',7686,6838,1.57,1.11)
+  boat(nexo,'sailboat',7674,6831,3.08,.96)
+  boat(nexo,'sailboat',7701,6828,-1.54)
+  boat(nexo,'cutter2',7688,6853,-1.53,.96)
+  boat(nexo,'cutter',7737,6821,.04,.96)
+  nexo.passage=fishingRun()
+  towns.placements.push({name:'cutter2',x:7774,z:6736,y:0,scale:1.04,passage:nexo.passage})
+  block('havnekran',7706,6771,.4,1.04)
+  block('havnekontor',7691,6768,.06,1.12)
+  block('gods',7694,6776,-.15)
+  block('garn',7701,6765,.14)
+  block('redning',7684,6763,-.04)
+  block('kornlager',7752,6673,-1.54,.94,0xeee7db)
+  nexo.tanks=[[7749,6694,4.82,10.48],[7752,6705,4.37,9.21]].map(([x,z,r,h])=>{
+    const y=island.height(x,z)
+    solid.add('building',x,y-.35,z,r*2,0,0,h+1)
+    island.occlude(x,z,r,.7)
+    return {x,y,z,r,h}
+  })
+  block('pakhus',7752,6724,-1.57,.96)
+  block('havnekran',7726,6654,-1.12,.84)
+  block('lastvogn',7673,6720,-.17,.95)
+  block('gods',7675,6712,-1.42,.84)
+  block('davit',7672,6744,1.34)
+  block('garn',7674,6737,1.41,.84)
+  block('redning',7675.8,6728,1.41)
+  block('sildekasser',7671,6748,.4)
+  block('sildekasser',7671.5,6749.44,-.06,.92)
+  block('baadehavn',7676,6875,.038,.99)
+  block('ishus',7657,6847,1.5,.93)
+  block('jolle',7698,6871,-.17)
+  block('varevogn',7658,6837,-.31)
+  block('davit',7664,6822,1.24)
+  block('sildekasser',7663,6826,.63)
+  block('sildekasser',7663,6828,.11,.91)
+  block('garn',7662,6833,1.45)
+  sign(nexo,'nexo',7669,6770,-1.54,7.9)
+  sign(nexo,'fish',7665.6,6799,-1.2,5.08)
   return {island,towns,shore}
 }
 export type Harbours=ReturnType<typeof makeHarbours>

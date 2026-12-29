@@ -51,7 +51,7 @@ panel(1032,232,1008,208,'SVANEKE HAVN',navy,paper,True)
 panel(8,456,1008,164,'RØGEDE SILD',paper,scarlet)
 panel(1032,456,1008,164,'FISKEUDSALG',paper,navy)
 panel(8,636,1008,168,'BILFÆRGEN',navy,ochre)
-panel(1032,636,1008,168,'KLIPPEBRIS',paper,navy)
+panel(1032,636,1008,168,'NEXØ HAVN',paper,navy,True)
 for i in range(4):panel(8+i*512,820,496,196,'BANE '+str(i+1),paper,navy if i%2 else scarlet)
 r=np.random.default_rng(7051)
 h,w=sheet.height,sheet.width

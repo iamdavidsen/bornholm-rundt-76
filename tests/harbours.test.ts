@@ -106,3 +106,25 @@ test('the moored fleet clears the sea floor, other hulls and all harbour walls',
     }
   }
 })
+
+test('Nexø cutter keeps her keel, beam and turn clear for the full loop',()=>{
+  const harbour=shore.find(p=>p.name==='Nexø Havn')!
+  const boat=towns.placements.find(p=>p.passage===harbour.passage)!
+  const path=harbour.passage!
+  assert.ok(path&&boat)
+  const fixed=[...harbour.works,...towns.boats].map(footprint).filter(p=>Math.hypot(p.x-boat.x,p.z-boat.z)<160)
+  assert.deepEqual({...path.sample(-Number.EPSILON)},path.sample(0))
+  let previous={...path.sample(-.2)}
+  for(let t=0;t<path.period+.2;t+=.2){
+    const p=path.sample(t)
+    const b={...footprint(boat),...p}
+    assert.ok(Math.hypot(p.x-boat.x,p.z-boat.z)<path.radius)
+    assert.ok(Math.abs(Math.hypot(p.x-previous.x,p.z-previous.z)/.2-2.94)<.2,'steaming at '+t)
+    for(const u of [-b.u,0,b.u])for(const v of [-b.v,0,b.v]){
+      const {x,z}=dockPoint(b,u,v)
+      assert.ok(island.height(x,z)<-.15,'grounded at '+x+', '+z)
+    }
+    for(const other of fixed)assert.ok(separated(b,other),p.x+', '+p.z+' touches '+other.name+' at '+other.x+', '+other.z)
+    previous={...p}
+  }
+})

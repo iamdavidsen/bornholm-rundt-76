@@ -4,7 +4,7 @@ import {entryList} from '../race/session'
 import {VEHICLES} from '../render/vehicles'
 import {difficulty,showroom} from '../profile'
 import {skyAt} from '../world/conditions'
-import {back,bank,bars,button,icon,money,optDistance,roundel,stamp,tool} from './elements'
+import {back,bank,bars,button,paceSwitch,icon,money,optDistance,roundel,stamp,tool} from './elements'
 import {timing} from './forecast'
 import {payout,podium} from './podium'
 import {setupName} from './workshop'
@@ -35,7 +35,7 @@ export function exhibitionBrief(d:Drive,e=d.exhibition){
       <div>
         <div class="kicker">${bars} Exhibition <i>/</i> ${show?'Hasle':'Rønne Airfield'}</div>
         <h2>${title}</h2>
-        <p>${show||dirt?e.description:'Launch beside the Mako. Turn right off the runway and race down Kystvejen to Boderne. The jet crosses your road twice before the finish.'}</p>
+        <p>${dirt?'Race five rivals over two laps. Both jumps count. Brake early for the tight right after landing.':show?e.description:'Launch beside the Mako. Turn right off the runway and race down Kystvejen to Boderne. The jet crosses your road twice before the finish.'}</p>
         <div class="mako-data">
           <div><small>${dirt?'Gravel':'Road'}</small><b>${optDistance(e.length,c)}</b></div>
           <div><small>Car best</small><b>${record?stamp(record.best):'—'}</b></div>
@@ -44,7 +44,7 @@ export function exhibitionBrief(d:Drive,e=d.exhibition){
       </div>
     </div>
     <div class="flight-data">
-      <div class="pane-title"><div class="kicker">${dirt?'6 cars · 2 laps':show?'Rivals':'Race the Mako'}</div>${bank(c)}</div>
+      <div class="pane-title">${paceSwitch(c)}${bank(c)}</div>
       <div>
         <div class="entry">${roundel(v,c)}<div><small>${setupName[kit]} setup</small><b>${v.model}</b></div>
           ${tool('fitSetup','wrench','Compare setups','T')}${tool('garage','garage','Garage','G')}</div>

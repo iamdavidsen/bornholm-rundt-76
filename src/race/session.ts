@@ -170,6 +170,12 @@ export class Session {
     return this.event.line
   }
   get gate(){return this.event.gates[this.player.next]??this.event.gates[this.event.gates.length-1]}
+  /** One timing beam covers both jumps. Keep the HUD over the chosen
+   * gravel ramp as the lanes separate and come back together. */
+  get gateMarker(){
+    const gate=this.gate
+    return this.outside&&gate.width>24?sample(this.guidance,gate.s):gate
+  }
   get remaining(){return Math.max(0,this.event.length-this.player.s)}
   get lap(){return Math.min(this.event.laps??1,1+Math.floor(this.player.s/this.event.lapLength))}
   get standings(){

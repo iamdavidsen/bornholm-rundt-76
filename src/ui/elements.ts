@@ -28,6 +28,7 @@ const shapes={
   garage:'<path d="M2 21V7l10-4 10 4v14m-16 0V10h12v11m-12-7h12M6 18h12"/>',
   settings:'<path d="m8 3 1 2 3-1 1-2 4 1v3l2 2 2-.3 1 4-2 1-1 3 1.6 1.8-3 3-2-1-3 1-1 2-4-1v-3L5 16l-2 .4-1-4L4 11l1-3-1-2z"/><circle cx="12" cy="12" r="3.3"/>',
   record:'<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="2.64"/><path d="M5.5 11c.41-2.94 2.67-5.22 5.55-5.6M18.5 13c-.41 2.94-2.67 5.22-5.55 5.6"/>',
+  headset:'<path d="M3 13v-2a9 9 0 0 1 18 0v2m-1 4c0 3-2 4-5 4"/><rect x="2" y="11" width="5" height="7" rx="2"/><rect x="17" y="11" width="5" height="7" rx="2"/><path d="M11 21h3"/>',
   sound:'<path d="M3 9h4l5-4v14l-5-4H3zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
   mute:'<path d="M3 9h4l5-4v14l-5-4H3zm13 0 6 6m-6 0 6-6"/>',
   full:'<path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/>',
@@ -81,6 +82,12 @@ export const button=(name:string,text:string,shape?:SymbolName,key='',className=
   `<button type="button" class="${className}" data-action="${name}" ${title?'title="'+title+'" aria-label="'+title+'"':''}>${shape?icon(shape):''}${text?'<span>'+text+'</span>':''}${key?kbd(key):''}</button>`
 export const tool=(name:string,shape:SymbolName,label:string,key='')=>button(name,'',shape,key,'tool',label)
 export const back=(label='Back')=>button('back',label,'exit','Esc','back')
+export function paceSwitch(career:Career){
+  const o=career.options,on=o.notes>0
+  const label=on?(o.muted||!o.volume?'Muted':'On'):'Off'
+  return `<button type="button" class="pace-switch" data-action="notes" aria-pressed="${on}" title="Spoken corner calls (F4)">
+    ${icon('headset')}<span>Pace notes <b>${label}</b></span>${kbd('F4')}</button>`
+}
 export const money=(n:number)=>`<strong>${credits(n)}</strong> kr`
 export const bank=(career:Career)=>`<div class="bank">${money(career.data.cash)}</div>`
 export const classFor=(s:string)=>s==='tour'?'tour':s

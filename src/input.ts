@@ -1,9 +1,9 @@
 import type {DriveInput} from './drive/spec'
 import {clamp,sat} from './math'
-export type Action='rightBumper'|'eclipse'|'radio'|'rewind'|'space'|'challenges'|'trials'|'season'|'tryCar'|'statistics'|'gearDown'|'gearUp'|'practice'|'forecast'|'sun'|'explore'|'telemetry'|'confirm'|'cancel'|'map'|'garage'|'pause'|'reset'|'camera'|'drive'|'mute'|'lights'|'settings'|'photo'|'fullscreen'|'next'|'previous'|'up'|'down'
+export type Action='notes'|'rightBumper'|'eclipse'|'radio'|'rewind'|'space'|'challenges'|'trials'|'season'|'tryCar'|'statistics'|'gearDown'|'gearUp'|'practice'|'forecast'|'sun'|'explore'|'telemetry'|'confirm'|'cancel'|'map'|'garage'|'pause'|'reset'|'camera'|'drive'|'mute'|'lights'|'settings'|'photo'|'fullscreen'|'next'|'previous'|'up'|'down'
 const bindings:Record<string,Action>={
   Backspace:'rewind',Space:'space',Enter:'confirm',KeyE:'gearUp',KeyQ:'gearDown',Escape:'cancel',KeyM:'map',KeyG:'garage',KeyP:'pause',KeyR:'reset',KeyC:'camera',
-  KeyB:'eclipse',KeyZ:'challenges',KeyU:'trials',KeyY:'season',KeyX:'tryCar',F2:'radio',F3:'statistics',KeyK:'practice',KeyL:'explore',KeyI:'sun',KeyJ:'forecast',KeyT:'telemetry',KeyW:'drive',ArrowUp:'up',ArrowDown:'down',KeyH:'lights',KeyN:'mute',KeyF:'fullscreen',KeyO:'settings',KeyV:'photo',
+  KeyB:'eclipse',KeyZ:'challenges',KeyU:'trials',KeyY:'season',KeyX:'tryCar',F2:'radio',F3:'statistics',F4:'notes',KeyK:'practice',KeyL:'explore',KeyI:'sun',KeyJ:'forecast',KeyT:'telemetry',KeyW:'drive',ArrowUp:'up',ArrowDown:'down',KeyH:'lights',KeyN:'mute',KeyF:'fullscreen',KeyO:'settings',KeyV:'photo',
   ArrowLeft:'previous',ArrowRight:'next'
 }
 const activeCodes=new Set([...Object.keys(bindings),'KeyS','KeyA','KeyD','Space','ShiftLeft','ShiftRight'])

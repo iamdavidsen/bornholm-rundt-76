@@ -230,7 +230,7 @@ export class Hud {
     const roll=r?.mako&&r.player.next<2&&!r.missed&&r.wrongWay<.2&&r.offCourse<.3
     if(r?.mako)this.text('lap',roll&&!r.grid&&!r.go?
       'Gate '+(r.player.next+1)+' · '+optDistance(distance(d.car,r.gate),d.career):r.event.name)
-    const point=r?.grid||r?.go||roll?undefined:r?.gate??event?.marker
+    const point=r?.grid||r?.go||roll?undefined:r?.gateMarker??event?.marker
     a.hidden=!point
     if(!point)return
     const x=point.x,z=point.z

@@ -7,18 +7,19 @@ import {pinCard} from './pin'
 import {surfaceName} from '../race/pinCourse'
 import {challengePanel} from './challenges'
 import {elevation} from './trials'
+import {canCall} from '../race/navigator'
 import type {Drive} from '../race/drive'
 import {timing,skySummary,weatherMark} from './forecast'
 import type {IslandClock} from '../race/sky'
 import {categories,type Event as RaceEvent} from '../race/events'
 import type {Career} from '../profile'
-import {jumpTargets,difficulty,catalog,showroom,airModes,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames,padFeedback} from '../profile'
+import {jumpTargets,difficulty,catalog,showroom,airModes,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames,padFeedback,noteLevels} from '../profile'
 import {VEHICLES} from '../render/vehicles'
 import {SPECS} from '../drive/spec'
 import {distance,formatTime,credits} from '../math'
 import type {Atlas} from './atlas'
 import {airfield} from '../world/airfield'
-import {icon,button,kbd,bars,roundel,paintChip,flag,tool,back,bank,money,ordinal,title,jumpDistance,optDistance,optSpeed,stamp,type SymbolName} from './elements'
+import {icon,button,kbd,bars,paceSwitch,roundel,paintChip,flag,tool,back,bank,money,ordinal,title,jumpDistance,optDistance,optSpeed,stamp,type SymbolName} from './elements'
 
 const topBar=(career:Career,id:number,pad:boolean)=>`<div class="topbar garage-tools">${back()}<div>${button('paint','Paint','enamel',pad?'RB':'C','fit-link','Paint shop')}${button('workshop',setupName[career.tune(VEHICLES[id].body)]+' setup','wrench',pad?'Y':'T','fit-link','Workshop')}${bank(career)}</div></div>`
 const control=(key:string,name:string)=>`<div>${kbd(key)}<span>${name}</span></div>`
@@ -232,7 +233,7 @@ export function brief(d:Drive,e:RaceEvent){
   const compare=suggestedSetup(e,d.career)
   const duel=e.special?.kind==='pin'&&e.rival!==undefined?VEHICLES[e.rival]:undefined
   return `<div class="veil"></div><div class="dialog racecard">
-    <div class="pane-title">${back()}${bank(d.career)}</div>
+    <div class="pane-title">${back()}${canCall(e)?paceSwitch(d.career):''}${bank(d.career)}</div>
     <div class="brief-grid">
       <div>${eventDetails(d,e,true)}${elevation(d,e)}</div>
       <div class="right-pane">
@@ -297,6 +298,7 @@ export function pause(d:Drive,pad:boolean,help=false){
     <p>Press ${pad?'RB':'C'} in the Garage for paint. Each number keeps its own colour. Finish road trips, exhibitions and a championship to unlock all eight island colours.</p>
     <p>Choose Race the Mako at Rønne Airfield or press X on the title screen. Take the right turn past the hangars and beat the jet to Boderne. Your first win in each car earns an extra 1,200 kr.</p>
     <p>${pad?'Choose Dirt Circuit at Rønne Airfield':'Press K then E for the Dirt Circuit'}. Fit Gravel for free. Chase the red flags on the left for a bigger jump or take the teal flags for speed. Both lanes count.</p>
+    <p>Use Pace notes on a race briefing or press F4 in the race to hear the next sharp bend. Adjust the voice in Settings. Cross-country and custom races use visual directions only.</p>
     <p>Choose Third Light on the title screen or find its flags north of Hasle. Beat both rivals to Helligdommen. Choose Invasion under Air show to see the full sky battle.</p>
     <p>Press X on the island map for a Quick race. Pick a finish, choose a route and set the grid. Follow closely on straights for a slipstream, then pull out to pass.</p>
     <p>Press ${pad?'LB':'Backspace'} in a race to rewind. Pick your moment and press ${pad?'A':'Enter'} to drive again. Time trials run without rewind.</p>
@@ -368,6 +370,7 @@ export function settings(d:Drive,backend:string,qualityInfo:string,clock:IslandC
         ${switcher('Air show','air',airModes[o.air],['Quiet skies','Jets and ships','Aerial battles and ground patrols'][o.air])}
         ${switcher('Audio','sound',o.muted?'Muted':'On')}
         ${slider('Volume','volume',o.volume)}
+        ${switcher('Pace notes','notes',noteLevels[o.notes],'Spoken race calls · F4')}
         <div id="radio-line">${switcher('Radio','radio',broadcast[o.radio].name,trackInfo(o.radio,failed))}</div>
         ${o.radio?slider('Music level','music',o.music):''}
       </section>

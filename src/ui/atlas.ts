@@ -376,7 +376,7 @@ export class Atlas {
         }
       }
       if(race){
-        const g=race.gate
+        const g=race.gateMarker
         circle(c,g.x,g.z,10/k,colours.dark);circle(c,g.x,g.z,6/k,'#d9fc4e')
       }
     }

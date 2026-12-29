@@ -54,7 +54,7 @@ for(const track of ['sprint','signal','vortex','still']){
   assert.ok(head>0&&head<80&&data[head+9]===2,name+' stereo Opus')
   assert.equal(data.readUInt32LE(head+12),48000,name)
 }
-for(const bank of ['island','paddock']){
+for(const bank of ['island','paddock','navigator']){
   const path='sound/'+bank+'.flac'
   const stream=readFileSync(resolve(root,path))
   assert.equal(stream.toString('ascii',0,4),'fLaC',path)

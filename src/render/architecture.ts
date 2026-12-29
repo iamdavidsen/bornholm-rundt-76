@@ -39,7 +39,16 @@ export const architectureSize = {
 
 export type ArchitectureName = keyof typeof architectureSize
 
+export interface Passage {
+  /** Radius of the full track around the placement, for cell culling. */
+  radius: number
+  period: number
+  speed: number
+  sample(seconds: number): { x: number; z: number; yaw: number }
+}
+
 export interface ArchitecturePlacement {
+  passage?: Passage
   name: ArchitectureName
   /** A closed town frontage occupying the same surveyed plot as name. */
   frontage?: ArchitectureName
@@ -87,6 +96,7 @@ interface Model {
   water: boolean
 }
 interface Instance {
+  passage?: Passage
   id: number
   model: Model
   frame: THREE.Matrix4
@@ -281,7 +291,7 @@ export async function loadArchitecture(
 
   // Keep the entire mapped settlement in cells. No per-frame allocations.
   const cells = new Map<string, { bounds: THREE.Sphere; entries: Instance[]; reach: number }>()
-  placements.forEach(({ name, frontage = name, wash = 0xffffff, x, y, z, yaw = 0, scale = 1, tint }, id) => {
+  placements.forEach(({ name, frontage = name, wash = 0xffffff, x, y, z, yaw = 0, scale = 1, tint, passage }, id) => {
     const model = models.get(frontage)!
     const frame = new THREE.Matrix4().makeRotationY(yaw)
     const lot=architectureSize[name],house=architectureSize[frontage]
@@ -291,10 +301,11 @@ export async function loadArchitecture(
     const colour = tint === undefined ? new THREE.Color(1, 1, 1) : new THREE.Color(tint)
     if (tint === undefined && !landmarks.has(name)) colour.multiplyScalar(.971 + .052 * Math.cos(phase))
     const bounds = new THREE.Sphere(model.centre.clone().applyMatrix4(frame), model.radius * Math.max(width,scale,depth) + 1.7)
-    const key = Math.floor(x / 160) + '_' + Math.floor(z / 160)
+    const key = passage ? 'passage_' + id : Math.floor(x / 160) + '_' + Math.floor(z / 160)
     let cell = cells.get(key)
     if (!cell) {
       cell = { bounds: bounds.clone(), entries: [], reach: model.reach }
+      if (passage) cell.bounds.radius += passage.radius
       cells.set(key, cell)
     } else {
       cell.bounds.union(bounds)
@@ -305,11 +316,12 @@ export async function loadArchitecture(
     // shift distinguishes the other two patterns without losing precision.
     const brightness = .82 + .43 * Math.cos(phase * 2.4)
     const rooms = variant===0 ? brightness : variant===1 ? -brightness : 4*brightness
-    cell.entries.push({ id, model, frame, bounds, phase, tint: colour, rooms, wash:new THREE.Color(wash),
+    cell.entries.push({ id, model, passage, frame, bounds, phase, tint: colour, rooms, wash:new THREE.Color(wash),
       factor: Math.min(1.42, Math.max(.69, scale)), near: false })
   })
   const bins = Array.from(cells.values())
   const eye = new THREE.Vector3()
+  const size = new THREE.Vector3()
   const view = new THREE.Matrix4()
   const local = new THREE.Matrix4()
   const transform = new THREE.Matrix4()
@@ -336,6 +348,11 @@ export async function loadArchitecture(
       if (!frustum.intersectsSphere(test)) continue
       for (const item of cell.entries) {
         const { bounds, model, frame, phase } = item
+        if (item.passage) {
+          const p = item.passage.sample(elapsedSeconds)
+          frame.makeRotationY(p.yaw).scale(size.setScalar(item.factor)).setPosition(p.x, 0, p.z)
+          bounds.center.copy(model.centre).applyMatrix4(frame)
+        }
         const squared = eye.distanceToSquared(bounds.center)
         // A graphics-level change should not remove a row of houses from
         // the skyline. Maintain the cheap silhouettes until they vanish in fog.
@@ -383,7 +400,7 @@ export async function loadArchitecture(
       batch.casters = batch.count
       batch.mesh.castShadow = batch.count > 0 || batch.tail.length > 0
     }
-    for (const item of distant) push(item.model.far.body, item, item.frame, false)
+    for (const item of distant) push(item.model.far.body, item, item.frame, !!item.passage)
     distant.length = 0
     for (const batch of batches) {
       batch.drawn = batch.count

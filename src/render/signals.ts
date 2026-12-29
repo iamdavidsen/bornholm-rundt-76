@@ -36,7 +36,7 @@ export function navigationLights(ports:Harbours){
   bulb(beacon.x,beacon.y+17.18,beacon.z,'tower',white,2.38,9,905)
   for(const p of shore)for(const d of p.works)if(d.mark){
     const q=dockPoint(d,d.length-d.width*.55)
-    bulb(q.x,d.y+5.23,q.z,'pier',d.mark==='green'?green:red,.586,d.mark==='green'?3.74:2.86,488)
+    bulb(q.x,d.y+5.23,q.z,'pier',d.mark==='green'?green:red,.586,p.name==='Nexø Havn'?0:d.mark==='green'?3.74:2.86,488)
   }
   function apron(u:number,v:number,h:number,type:Signal['type'],tint:T.Color,radius:number,period=0){
     const q=field.pos(u,v)

@@ -139,6 +139,18 @@ button.explore-link[aria-pressed=true] svg{color:inherit}
 .controls-list kbd{display:inline-grid!important;opacity:1;font-size:.7rem;padding-left:.53rem;padding-right:.53rem;margin-bottom:.07rem;color:#fff4d9}
 .help p{margin-bottom:1.2rem}
 .help p:last-child{margin-bottom:1.7rem}
+.pace-switch{padding:.49rem .66rem;min-height:2.4rem;gap:.45rem;font-size:.81rem;font-weight:700;
+ color:#f8f2df;border:1px solid #acccd343;background:#081823c4;white-space:nowrap}
+.pace-switch svg{width:1.28rem;height:1.28rem}
+.pace-switch b{margin-left:.22em;opacity:.82}
+.pace-switch[aria-pressed=true] b,.pace-switch[aria-pressed=true] svg{color:var(--turq);opacity:1}
+.pace-switch:hover,.pace-switch:focus-visible{color:var(--gold);border-color:var(--gold)}
+@media(max-width:600px){
+ .pace-switch kbd,.racecard .back kbd{display:none}
+ .pace-switch{font-size:.77rem;gap:.29rem;padding:.4rem}
+}
+@media(max-width:420px){.racecard .pace-switch svg,.racecard .back svg{display:none}}
+@media(max-width:368px){.racecard .pane-title .bank{font-size:.76rem}}
 .brief-grid{margin-top:2rem}
 .brief-grid h3{font-size:2.9rem}
 .brief-grid .right-pane{display:flex;flex-direction:column;justify-content:space-between;padding-left:.1rem;gap:1.6rem}

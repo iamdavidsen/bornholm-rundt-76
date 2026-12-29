@@ -220,14 +220,14 @@ export function promenade(island:Island,net:Network,towns:Towns,solid:Obstacles,
     place(p.kind,p.x,island.height(p.x,p.z),p.z,p.yaw)
   }
   // Loading apron lights face the open harbour yards, beyond the race line.
-  for(const [x,z] of [[571,5691],[536,5715],[518,5662],[572,5648],[568,5754],[5010,2661],[5045,2667],[7922,5021],[7785,4714]]){
+  for(const [x,z] of [[571,5691],[536,5715],[518,5662],[572,5648],[568,5754],[5010,2661],[5045,2667],[7922,5021],[7785,4714],
+    [7661,6818],[7678,6776],[7700,6775],[7670,6714],[7669,6752],[7684,6675],[7741,6712],[7687,6869]]){
     const y=island.height(x,z)
     if(y>1&&island.shoulder(x,z)>1.1&&!solid.at(x,z,.85)&&!lanterns.some(({matrix:{elements:m}})=>Math.hypot(m[12]-x,m[14]-z)<11))place('lamp',x,y,z,0,true)
   }
-  // The Rønne, Gudhjem and Svaneke landings share their mooring layout
+  // The Rønne, Gudhjem, Svaneke and Nexø landings share their mooring layout
   // with the collision quays in world/harbours.ts.
-  for(const [x,z,r,length] of [[7701,6766,.76,10],
-    [7700,6880,-.18,8],[7807,5486,.19,7],[7251,4464,.77,9],[7194,7761,.32,9]]){
+  for(const [x,z,r,length] of [[7807,5486,.19,7],[7251,4464,.77,9],[7194,7761,.32,9]]){
     const dx=Math.cos(r),dz=-Math.sin(r)
     for(let i=0;i<length;i++){
       const a=x+i*3.96*dx,b=z+i*3.96*dz

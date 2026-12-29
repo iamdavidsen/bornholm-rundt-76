@@ -1,4 +1,5 @@
 import { IslandRadio } from './radio'
+import { Intercom, loadPace, type PacePhrase } from './intercom'
 import { tap, type ReplayAudio } from './recording'
 import type { Car } from '../drive/physics'
 import type { FlightFrame } from '../render/makoFrame'
@@ -50,6 +51,9 @@ export class GameAudio {
   private scrubUntil = -Infinity
   private fetchingWing?: Promise<void>
   private retryWing = 0
+  private intercom?: Intercom
+  private fetchingPace?: Promise<void>
+  private retryPace = 0
   private readonly roadside = new Roadside()
   private paused = false
   private muted = false
@@ -121,6 +125,29 @@ export class GameAudio {
     return Promise.all([aircraft, prepareEclipse(this.ctx)]).then(() => {})
   }
 
+  /** Opt-in, e.g. while reading a race brief. A missed call is never
+   * queued to play after a late download, unmute or resume. */
+  preloadPace() {
+    const {ctx,stage}=this
+    if (this.closed || this.muted || !this.volume || !ctx || !stage || this.intercom || ctx.currentTime<this.retryPace) return
+    return this.fetchingPace ??= loadPace(ctx).then(bank=>{
+      if(!this.closed)this.intercom=new Intercom(stage,bank)
+    }).catch(()=>{
+      this.retryPace=ctx.currentTime+10
+    }).finally(()=>{this.fetchingPace=undefined})
+  }
+
+  pace(phrase:PacePhrase, next?:PacePhrase, level=2) {
+    if (this.paused || this.muted || !this.volume || this.ctx?.state !== 'running' || this.closed) return false
+    if (this.intercom) return this.intercom.speak(phrase,next,level)
+    if (level>0 && level<=3) void this.preloadPace()
+    return false
+  }
+
+  stopPace() {
+    this.intercom?.clear()
+  }
+
   private build(ctx: AudioContext, files?: Files) {
     return this.building ??= this.prepare(ctx, files).finally(() => { this.building = undefined })
   }
@@ -144,7 +171,7 @@ export class GameAudio {
       // still reports 'running'. Web Audio queues the two calls in order.
       const unlocked = warming || ctx.state !== 'running' ? ctx.resume() : undefined
       const stage = this.stage ??= new Stage(ctx, this.muted ? 0 : this.volume, this.paused)
-      this.radio.attach(ctx,stage.ui)
+      this.radio.attach(ctx,stage.music)
       if (!this.mix && !this.muted && this.volume) {
         if (this.warmed) {
           this.mix = new DrivingMix(stage, this.warmed, this.roadside)
@@ -220,6 +247,7 @@ export class GameAudio {
    * start a fresh sound field instead of replaying intervening events. */
   replay(player: Car, others: readonly Car[], ear: CameraEar, rate: number, cut: boolean, airborne = false) {
     if (this.paused || this.muted || !this.volume || this.ctx?.state !== 'running' || this.closed) return
+    this.stopPace()
     this.podium=false
     const now=this.ctx.currentTime
     if (this.venues?.busy) this.venues.clear(now)
@@ -293,6 +321,7 @@ export class GameAudio {
   }
 
   private clear(pausing = false) {
+    this.stopPace()
     this.stopFinish()
     this.podium=this.wingCut=false
     this.flightRate = this.flightTrim = 1
@@ -312,6 +341,7 @@ export class GameAudio {
       this.clear()
       void this.ctx.close().catch(() => undefined)
     }
+    this.intercom = undefined
     this.stage = this.mix = this.venues = this.wing = this.ctx = this.files = this.warmed = undefined
   }
 }
