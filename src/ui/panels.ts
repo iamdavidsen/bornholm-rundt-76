@@ -1,4 +1,6 @@
 import {skillPrizes} from '../race/skillPrizes'
+import {sharedSplit} from '../race/invitation'
+import {signed} from '../race/ghost'
 import {payout,podium} from './podium'
 import {setupName,suggestedSetup} from './workshop'
 import {broadcast} from '../audio/radio'
@@ -106,12 +108,13 @@ export function eventDetails(d:Drive,e:RaceEvent,full=false){
   const career=d.career
   const record=show?career.data.eclipse[career.car.body]:undefined
   const result=show?undefined:career.data.records[e.id]
+  const guest=e.special?.kind==='pin'?e.special.benchmark:undefined
   const surface=e.special?.kind==='pin'?surfaceName(e.length,e.special.gravel):e.kind==='cross'?(e.terrain==='sand'?'Sand':'Fields'):
     e.kind==='rally'?'Gravel':e.kind==='tour'?'Mixed':'Road'
   return `<div class="event-copy" style="--cat:${a.color}">
     <div class="tag">${icon(show?'eclipse':e.kind)}${e.special?.kind==='pin'?e.rival!==undefined?'Head to head':'Quick race':a.name}<i>/</i>${e.place}</div>
     <h3>${e.name}</h3>
-    <p>${e.description}</p>
+    <p>${guest?'Beat '+stamp(guest.gates.at(-1)!)+' set in the '+VEHICLES[guest.driver].model+' · '+setupName[guest.setup]+' · '+difficulty[guest.difficulty].name+'. Each checkpoint compares your times.':e.description}</p>
     <div class="specs">
       ${stats(optDistance(e.length,career),'Distance')}
       ${stats(String(e.field),'Cars')}
@@ -257,14 +260,18 @@ export function finish(d:Drive,onward=''){
     return `<div class="result-row ${you?'you':''}"><b>${i+1}</b>${roundel(v,you?d.career:undefined)}<span>${you?'You':v.driver}</span><small>${v.model}</small><time>${time}</time></div>`
   }).join('')
   const grid=r.entrants.indexOf(r.player)+1
-  const lead=grid===1?'Started on pole':'Started '+ordinal(grid)
+  const guest=e.special?.kind==='pin'?e.special.benchmark:undefined
+  const gap=guest?sharedSplit(guest,r.player.gateTimes):null
+  const quick=e.special?.kind==='pin'&&e.rival===undefined
+  const lead=gap!==null?gap===0?'Target matched':signed(gap,3)+' s vs target':
+    grid===1?'Started on pole':'Started '+ordinal(grid)
   return podium(d,{
     onward,heading:q.place===1?'Victory':ordinal(q.place)+' place',
     note:`${lead}${q.personalBest?' &nbsp; / &nbsp; Personal best':''}`,
     results:`<div class="plate-row"><small>At the line</small><small>${r.entrants.length} drivers</small></div>${rows}`,
     pay:q.bonus?payout(e.special?.kind==='eclipse'||e.special?.kind==='crossring'?'First win in this car':'First finish',q.bonus):'',
     actions:`${forward('finish','Free roam')}${button('watch','Watch replay','cameraView','V')}
-      ${button('replay','Race again','reset','','bare')}${button('garage','Garage','garage','G','bare')}`
+      ${button('replay','Race again','reset','','bare')}${quick?button('shareTime','Share time','link','C','bare','Copy a race link with my checkpoint times (C)'):''}${button('garage','Garage','garage','G','bare')}`
   })
 }
 export function controls(pad:boolean,manual=false){
@@ -300,7 +307,8 @@ export function pause(d:Drive,pad:boolean,help=false){
     <p>${pad?'Choose Dirt Circuit at Rønne Airfield':'Press K then E for the Dirt Circuit'}. Fit Gravel for free. Chase the red flags on the left for a bigger jump or take the teal flags for speed. Both lanes count.</p>
     <p>Use Pace notes on a race briefing or press F4 in the race to hear the next sharp bend. Adjust the voice in Settings. Cross-country and custom races use visual directions only.</p>
     <p>Choose Third Light on the title screen or find its flags north of Hasle. Beat both rivals to Helligdommen. Choose Invasion under Air show to see the full sky battle.</p>
-    <p>Press X on the island map for a Quick race. Pick a finish, choose a route and set the grid. Follow closely on straights for a slipstream, then pull out to pass.</p>
+    <p>Press X on the island map for a Quick race. Pick a finish or press ${pad?'Y':'V'} to keep it as a stop. Press ${pad?'RB':'R'} to race back to the start, ${pad?'LB':'Backspace'} to undo a stop. Choose a route and grid. Use Copy link to invite a friend. After the race, Share time includes your checkpoint times.</p>
+    <p>Follow closely on straights for a slipstream, then pull out to pass. Check the side arrows for cars alongside.</p>
     <p>Press ${pad?'LB':'Backspace'} in a race to rewind. Pick your moment and press ${pad?'A':'Enter'} to drive again. Time trials run without rewind.</p>
     <p>Press ${pad?'Y':'V'} on a result screen to watch the replay. ${pad?'A':'Space'} pauses and ${pad?'Y':'C'} changes cameras. Press ${pad?'LB':'X'} to follow the aircraft. In Settings, choose Air show for Invasion, Flypast or Off.</p>
     <p>Open Challenges ${pad?'on the map':'with Z'} for speed traps and drift zones. Approach either end and race through both gates. New stars pay up to 1,400 kr per site.</p>

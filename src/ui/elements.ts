@@ -66,6 +66,8 @@ const shapes={
   damp:'<path d="M12 2c2.4 4.4 6 7.2 6 11a6 6 0 1 1-12 0c0-3.8 3.6-6.6 6-11ZM2 21h20M9 13a3 3 0 0 0 2.2 3"/>',
   breeze:'<path d="M3 8h9a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-3-3M4 16h10a3 3 0 1 1-3 3"/>',
   aircraft:'<path d="M12 2c1 0 1.65 2.45 1.65 4.8v1.35L22 14v2l-8.5-2.95v5.1l2.5 2.4V22l-4-1.1L8 22v-1.45l2.5-2.4v-5.1L2 16v-2l8.35-5.85V6.8C10.35 4.45 11 2 12 2Z"/>',
+  link:'<path d="M10 14a5 5 0 0 0 7 0l3.3-3.3A4.95 4.95 0 0 0 13.3 3.7L11 6M14 10a5 5 0 0 0-7 0l-3.3 3.3a4.95 4.95 0 0 0 7 7L13 18"/>',
+  undo:'<path d="m8 4-6 6 6 6M2 10h13a6 6 0 0 1 0 12h-2"/>',
   cameraView:'<path d="M2 6h13v13H2zm13 4 7-4v13l-7-4"/>'
 }
 export type SymbolName=keyof typeof shapes

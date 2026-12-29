@@ -54,6 +54,9 @@ import {SavePanel} from './ui/saves'
 import {destination} from './race/sights'
 import {Atlas} from './ui/atlas'
 import {pinLegend} from './ui/pin'
+import {copyRace,linkNotice} from './ui/shareRace'
+import {PinPlanner} from './race/pinCourse'
+import {accept,readRace,raceFragment} from './race/invitation'
 import {airfield} from './world/airfield'
 import {type Screen,$,el} from './ui/elements'
 import * as panels from './ui/panels'
@@ -285,10 +288,22 @@ export class Game {
     const pin=this.atlas.pin,link=$<HTMLButtonElement>('.pin-link')
     link.setAttribute('aria-pressed',String(pin.active))
     link.querySelector('span')!.textContent=pin.active?'Races':'Quick race'
-    $('.map-hint').textContent=travel?'Select a number to preview a stop':pin.active?'Drag to pan   ·   Click to move the finish':'Drag to pan   ·   Click to set a waypoint'
+    $('.map-hint').textContent=travel?'Select a number to preview a stop':pin.active?pin.via.length?'Select a blue number to remove that stop':pin.loop?'Click to move the turning point':'Drag to pan   ·   Click to move the finish':'Drag to pan   ·   Click to set a waypoint'
     el('map-legend').innerHTML=travel?travel.legend():pin.active?pinLegend(pin):panels.legend(sight,trying)
     this.drawMap()
     this.focused=-1
+  }
+  private openLink(){
+    if(!location.hash.startsWith(raceFragment))return
+    if(!['home','map'].includes(this.screen)||this.drive.session||this.drive.trial)return
+    const plan=readRace(location.hash),p=new PinPlanner()
+    if(!plan||!accept(plan,this.drive,p)){
+      linkNotice('This race link is incomplete or the roads have changed.')
+      return
+    }
+    if(this.screen!=='map')this.screenTo('map')
+    this.atlas.shared(p)
+    this.selectEvent()
   }
   private initMap(){
     const canvas=$<HTMLCanvasElement>('#island-map')
@@ -791,6 +806,17 @@ export class Game {
   }
   action(key:string,pad=false,clicked=false){
     if(this.screen==='wait'||this.inProgress)return
+    const modal=document.querySelector<HTMLDialogElement>('.race-link-box[open]')
+    if(modal){
+      if(key==='cancel'||key==='confirm'||key==='pause')modal.close()
+      return
+    }
+    if(this.screen==='map'&&this.atlas.pin.active){
+      if(key==='photo'||pad&&key==='camera')key='pinAdd'
+      else if(key==='reset'&&!pad||key==='rightBumper')key='pinLoop'
+      else if(key==='rewind'||pad&&key==='garage')key='pinUndo'
+      else if(key==='camera')key='shareRace'
+    }
     if(key==='rightBumper'){
       if(this.screen==='garage')key='paint'
       else if(this.screen==='results'&&this.onward)key='invite'
@@ -804,6 +830,11 @@ export class Game {
     const d=this.drive,c=this.career,r=d.session,sc=this.screen
     const play=sc==='play',prev=key==='previous',next=key==='next'
     const dir=prev?-1:1
+    if(sc==='results'&&r&&r.event===this.atlas.pin.event&&(key==='shareTime'||key==='camera'&&!pad)){
+      this.audio.cue('click')
+      void copyRace(this.atlas.pin,d,this.recording?.plan)
+      return
+    }
     if(key==='notes'){
       const o=c.options,event=sc==='brief'?this.event:play?r?.event:undefined
       if(sc!=='options'&&(!event||!canCall(event))){
@@ -1193,6 +1224,14 @@ export class Game {
     if(sc==='map'){
       const pin=this.atlas.pin
       if(pin.active){
+        if(key==='shareRace'){void copyRace(pin,d);return}
+        if(key==='pinAdd'||key==='pinUndo'||key==='pinLoop'){
+          if(key==='pinAdd'&&pin.route)pin.add(d)
+          if(key==='pinUndo')pin.remove(d)
+          if(key==='pinLoop')pin.toggleLoop(d)
+          this.selectEvent()
+          return
+        }
         if(key==='pinStart'){
           if(pin.event){this.event=pin.event;this.screenTo('brief')}
           return
@@ -1447,6 +1486,8 @@ export class Game {
     this.render(0)
     this.screenTo('home',true)
     this.render(0)
+    this.openLink()
+    window.addEventListener('hashchange',()=>this.openLink())
     requestAnimationFrame(this.frame)
   }
   private frame=(now:number)=>{

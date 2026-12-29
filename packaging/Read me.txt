@@ -158,9 +158,16 @@ press E or RB again to enter the next race, or keep driving in free roam.
 Invitations pause during road trips, championships and time trials.
 
 Press M and then X for a Quick race. Click the map to pick a finish or use
-the arrows to cycle towns. Choose a quick or scenic route and a grid size.
-J sets the race forecast independently of free roam. Earn your payout at the
-finish and keep driving from there.
+the arrows to cycle towns. Press V or Y on a pad to keep up to three
+stops on the way. Pick the last point and press R or RB to make a loop.
+Backspace or LB removes the last stop. Click a blue number to remove it.
+Choose Quick or Scenic and a grid size. J in the briefing sets the forecast.
+Earn your payout at the finish and keep driving from there.
+
+C in the planner copies a link to this course on the public game. C on
+the results also includes your car, setup, difficulty and checkpoint times.
+A friend can open the link, choose a car and race to beat your splits.
+Each of you plays separately. Your careers stay on your own devices.
 
 Tuck in behind another car at speed to catch a tow. Check the side arrows
 before you pull out to pass. O and Race cues hides these indicators.

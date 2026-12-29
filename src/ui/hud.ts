@@ -3,6 +3,7 @@ import type {PerspectiveCamera} from 'three/webgpu'
 import {Vector3} from 'three/webgpu'
 import {type Drive,testAreas} from '../race/drive'
 import {signed} from '../race/ghost'
+import {sharedSplit} from '../race/invitation'
 import type {Entry} from '../render/fleet'
 import {VEHICLES} from '../render/vehicles'
 import type {Car} from '../drive/physics'
@@ -396,8 +397,9 @@ export class Hud {
         if(count){void n.countdown.offsetWidth;n.countdown.classList.add('pop')}
       }
       n.countdown.classList.toggle('go',r.go)
-      const delta=d.watch?d.watch.split(r):r.checkpointDelta
-      const split=delta!==null?'   '+(r.mako?'Mako   ':'')+signed(delta)+' s':!d.watch&&!r.mako&&r.position===1?'   Leading':''
+      const benchmark=r.event.special?.kind==='pin'?r.event.special.benchmark:undefined
+      const delta=benchmark?sharedSplit(benchmark,r.player.gateTimes):d.watch?d.watch.split(r):r.checkpointDelta
+      const split=delta!==null?'   '+(benchmark?'Target   ':r.mako?'Mako   ':'')+signed(delta,benchmark?3:2)+' s':!d.watch&&!r.mako&&r.position===1?'   Leading':''
       const alert=r.missed?(r.gate.finish?'Missed finish':'Missed checkpoint'):r.wrongWay>.68?'Wrong way':r.offCourse>.76?'Off course':''
       this.text('checkpoint',!alert&&r.gateFlash>0?'✓   '+r.player.next+' / '+r.event.gates.length+split:'')
       this.text('alert',alert)

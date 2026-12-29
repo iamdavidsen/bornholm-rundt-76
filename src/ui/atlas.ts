@@ -17,7 +17,7 @@ import type {Entry} from '../render/fleet'
 import {distance,type XZ,clamp,ease} from '../math'
 
 type Pen=CanvasRenderingContext2D
-const PAD_ID=-1000,CHALLENGE_ID=-2000
+const PAD_ID=-1000,CHALLENGE_ID=-2000,VIA_ID=-3000
 const field=['#194553','#768359','#a39b68','#375647','#dab782','#7f7368','#ad8570','#899767','#756d5d','#b6a777'].map(s=>parseInt(s.slice(1),16))
 // In the same order as LAND in world/terrain, water through winter wheat.
 // Terrain stays subdued enough for a road, checkpoint or car to read at a glance.
@@ -442,7 +442,12 @@ export class Atlas {
   private cz=4580
   private k=1
   zoom=1
-  readonly pin=new PinPlanner()
+  pin=new PinPlanner()
+  shared(pin:PinPlanner){
+    this.select(this.selected)
+    this.centre()
+    this.pin=pin
+  }
   togglePin(){
     const d=this.drive,pin=this.pin
     if(pin.active){pin.active=false;return}
@@ -551,6 +556,7 @@ export class Atlas {
     this.move((px-this.ox)*z,(py-this.oy)*z)
   }
   label(id:number){
+    if(id<=VIA_ID)return 'Remove stop '+(VIA_ID-id+1)
     if(id===PAD_ID)return airfield.name
     if(id<=CHALLENGE_ID)return this.drive.challenges.sites[CHALLENGE_ID-id].name
     return id>=0?this.drive.starts[id].name:this.drive.places[-id-1].name
@@ -562,6 +568,7 @@ export class Atlas {
   choose(x:number,y:number){
     const id=this.hit(x,y)
     if(id!==undefined){
+      if(id<=VIA_ID)return this.pin.remove(this.drive,VIA_ID-id)
       if(id===PAD_ID)this.selectPractice()
       else if(id<=CHALLENGE_ID)this.selectChallenge(CHALLENGE_ID-id)
       else if(id>=0)this.select(id)
@@ -732,15 +739,52 @@ export class Atlas {
       occupied.push([x,y,28],[px,py,22])
       if(plan){
         const ax=sx(plan.marker.x),ay=sy(plan.marker.z)
-        if(Math.hypot(ax-px,ay-py)>15){
-          c.beginPath();c.moveTo(px,py);c.lineTo(ax,ay)
-          c.strokeStyle=colours.paper;c.setLineDash([2,4]);c.lineWidth=2;c.stroke();c.setLineDash([])
-          circle(c,ax,ay,6,colours.ink);circle(c,ax,ay,4,colours.amber)
+        const local=distance(this.pin.origin??d.car,d.car)<1
+        if(!local||Math.hypot(ax-px,ay-py)>15){
+          if(local){
+            c.beginPath();c.moveTo(px,py);c.lineTo(ax,ay)
+            c.strokeStyle=colours.paper;c.setLineDash([2,4]);c.lineWidth=2;c.stroke();c.setLineDash([])
+          }
+          if(!this.pin.loop){
+            circle(c,ax,ay,local?6:13,colours.ink);circle(c,ax,ay,local?4:10.5,colours.amber)
+            if(!local){
+              c.save();c.translate(ax,ay);c.rotate(plan.marker.heading)
+              c.fillStyle=colours.ink
+              c.fill(new Path2D('M0 -7L6 5L0 2L-6 5Z'));c.restore()
+            }
+            occupied.push([ax,ay,28])
+          }
         }
         circle(c,x,y,17,colours.ink);circle(c,x,y,14.7,colours.amber)
-      }else{
+      }else if(this.pin.routes.reason!=='finish'){
         circle(c,x,y,11,colours.dark);circle(c,x,y,8,'#ff8368');circle(c,x,y,4,colours.dark)
       }
+      const stops=[...(plan?.via??this.pin.via)]
+      if(plan?.turnaround)stops.push(plan.turnaround)
+      const r=Math.min(w,h)<460?10:13
+      stops.forEach((s,i)=>{
+        const u=sx(s.x),v=sy(s.z)
+        let a=u,b=v
+        // Displace only the number when nearby roads meet at map scale.
+        // Leave the actual control and line at the chosen point.
+        for(let j=0;j<24;j++){
+          if((!plan||Math.hypot(a-x,b-y)>r+18)&&Math.hypot(a-px,b-py)>r+11&&
+             taken.every(q=>Math.hypot(a-q.x,b-q.y)>q.r+r+3))break
+          const t=j*Math.PI/4,length=(r+8)*(1+Math.floor(j/8))
+          a=u+Math.sin(t)*length;b=v-Math.cos(t)*length
+        }
+        if(a!==u||b!==v){
+          c.beginPath();c.moveTo(a,b);c.lineTo(u,v)
+          c.strokeStyle=colours.paper;c.lineWidth=1.6;c.stroke();circle(c,u,v,2.4,colours.paper)
+        }
+        circle(c,a,b,r+2,colours.ink)
+        circle(c,a,b,r,i===this.pin.via.length?colours.amber:colours.track)
+        c.fillStyle=colours.ink;c.textAlign='center'
+        c.font=`800 ${Math.round(1.11*r)}px Montserrat,sans-serif`
+        c.fillText(String(i+1),a,b+.38*r)
+        if(i<this.pin.via.length)taken.push({x:a,y:b,r,id:VIA_ID-i})
+        occupied.push([a,b,r*2])
+      })
     }
     // Never pin a town from the other side of the island to the edge of a
     // zoomed view. Also keep labels clear of the compass and floating tools.
@@ -805,11 +849,13 @@ export class Atlas {
       circle(c,x,y,12,colours.ink);circle(c,x,y,9,colours.amber);circle(c,x,y,4,colours.ink)
     }
     const px=sx(d.car.x),py=sy(d.car.z)
-    if(taken.some(t=>Math.hypot(t.x-px,t.y-py)<t.r+7)){
+    const home=plan&&Math.hypot(sx(plan.finish.x)-px,sy(plan.finish.z)-py)<24
+    if(home||taken.some(t=>Math.hypot(t.x-px,t.y-py)<t.r+7)){
       c.strokeStyle='#fff3db';c.setLineDash([3,3]);c.lineWidth=1.5
       const ofs=py>h*.87?-1:1
-      c.beginPath();c.moveTo(px,py+ofs*size);c.lineTo(px,py+ofs*(size+16));c.stroke();c.setLineDash([])
-      marker(c,px,py+ofs*(size+19),d.car.heading,8)
+      const start=home?19:size
+      c.beginPath();c.moveTo(px,py+ofs*start);c.lineTo(px,py+ofs*(start+16));c.stroke();c.setLineDash([])
+      marker(c,px,py+ofs*(start+19),d.car.heading,8)
     }else marker(c,px,py,d.car.heading,10)
     const unit=k<.19?1000:k<.36?500:250
     const len=unit*k

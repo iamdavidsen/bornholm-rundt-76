@@ -2,11 +2,14 @@ import {angle,distance,type XZ} from '../math'
 import {subline,type Network,type Road,type Snap} from '../world/network'
 import type {Obstacles} from '../world/obstacles'
 import type {Island} from '../world/terrain'
-import {sample,type RoutePoint,type RouteSample} from './line'
+import {orderedPaths,stopAt} from './viaPath'
+import {project,sample,type RoutePoint,type RouteSample} from './line'
 
 export const grids=[2,6,10,20] as const
 export type PinField=typeof grids[number]
 export type PinStyle='quick'|'scenic'
+export const maxVia=3
+export interface PinStops {via:readonly XZ[];loop:boolean}
 export interface PinRoute {
   style:PinStyle
   line:RouteSample[]
@@ -18,16 +21,20 @@ export interface PinRoute {
   gravel:number
   from:string
   to:string
+  /** In the order chosen, on the actual racing line. */
+  via?:RoutePoint[]
+  /** Last requested point before the return leg of a loop. */
+  turnaround?:RoutePoint
 }
 export interface PinRoutes {
   quick?:PinRoute
   scenic?:PinRoute
-  reason?:'near'|'unsafe'
+  reason?:'near'|'unsafe'|'order'|'finish'
 }
 
 // A node alone is insufficient as a search state. Arriving at a junction
 // on a different road can turn a hairpin into a straight run through it.
-interface Arc {
+export interface Arc {
   road:Road
   forward:boolean
   next:{arc:Arc,turn:number}[]
@@ -38,7 +45,7 @@ interface Label {
   begin:number
   cost:number
 }
-interface Path {
+export interface Path {
   legs:Arc[]
   begin:number
   end:number
@@ -190,7 +197,7 @@ function finishAt(line:RouteSample[],path:Path,dst:Snap,island:Island,obstacles:
   }
 }
 
-function gridAt(line:RouteSample[],path:Path,src:Snap,end:number,island:Island,obstacles:Obstacles,duel:boolean){
+function gridAt(line:RouteSample[],path:Path,src:Snap,end:number,island:Island,obstacles:Obstacles,duel:boolean,loop=false){
   let best=Infinity,begin=0,maxField:PinField=2
   // A roadside challenge only needs two slots. Keep the driver's slot as
   // close as possible to the spot where they accepted the challenge.
@@ -201,6 +208,11 @@ function gridAt(line:RouteSample[],path:Path,src:Snap,end:number,island:Island,o
     if(s<8||end-s<500||distance(sample(line,s),src)>98)continue
     const start=sample(line,s)
     if(duel&&Math.cos(approach-start.heading)<.62)continue
+    // On a circuit the finish sits at the back of the physical grid.
+    // Leave room either side of the seam for the flags and run-out.
+    if(loop&&(s<26||s>path.legs[0].road.length-22||distance(start,src)>92||
+       Math.abs(angle(sample(line,s-26).heading-start.heading))>.48||
+       Math.abs(angle(sample(line,s+18).heading-start.heading))>.36||!gantry(island,obstacles,start)))continue
     let side=0
     for(const field of grids){
       if(duel&&field>2)break
@@ -237,21 +249,27 @@ function shoulder(line:RouteSample[],centre:number){
   }
 }
 
-function build(net:Network,island:Island,obstacles:Obstacles,src:Snap,dst:Snap,path:Path,style:PinStyle,duel=false):PinRoute|undefined{
+function build(net:Network,island:Island,obstacles:Obstacles,src:Snap,dst:Snap,path:Path,style:PinStyle,duel=false,loop=false):PinRoute|undefined{
   const road=join(path)
-  let end=finishAt(road,path,dst,island,obstacles)
+  let end=loop?path.begin+path.length:finishAt(road,path,dst,island,obstacles)
   if(end===undefined){
     shoulder(road,path.begin+path.length)
     end=finishAt(road,path,dst,island,obstacles)
   }
   if(end===undefined)return
-  let grid=gridAt(road,path,src,end,island,obstacles,duel)
+  let grid=gridAt(road,path,src,end,island,obstacles,duel,loop)
   if(!grid||duel&&Math.abs(grid.begin-path.begin)>32){
     shoulder(road,path.begin+45)
-    grid=gridAt(road,path,src,end,island,obstacles,duel)
+    if(loop)shoulder(road,end+45)
+    grid=gridAt(road,path,src,end,island,obstacles,duel,loop)
   }
   if(!grid)return
-  const line=subline(road,grid.begin,end)
+  const line=subline(road,grid.begin,loop?grid.begin+path.length:end)
+  if(loop){
+    const first=line[0],last=line.at(-1)!,prev=line.at(-2)!
+    last.x=first.x;last.z=first.z;last.width=first.width
+    last.s=prev.s+distance(prev,last)
+  }
   const length=line.at(-1)!.s
   if(length<500)return
   let gravel=0
@@ -265,9 +283,20 @@ function build(net:Network,island:Island,obstacles:Obstacles,src:Snap,dst:Snap,p
     from:net.town(marker).name,to:net.town(finish).name}
 }
 
+function distinct(path:Path,alt:Path,used:Set<Road>){
+  let shared=0
+  for(const [i,l] of alt.legs.entries()){
+    if(used.has(l.road))shared+=l.road.length-(i===0?alt.begin:0)-
+      (i===alt.legs.length-1?l.road.length-alt.end:0)
+  }
+  return Math.min(path.length,alt.length)-shared>=Math.max(300,path.length*.23)
+}
+
 /** Plan on demand, independent of the career, current weather or random state. */
 export function pinRoutes(net:Network,island:Island,obstacles:Obstacles,
-                          origin:XZ & {heading?:number},target:XZ,mode:'all'|'duel'='all'):PinRoutes{
+                          origin:XZ & {heading?:number},target:XZ,mode:'all'|'duel'|PinStops='all'):PinRoutes{
+  if(typeof mode==='object'&&(mode.loop||mode.via.length))
+    return itinerary(net,island,obstacles,origin,target,mode)
   if(![origin.x,origin.z,target.x,target.z].every(Number.isFinite))return {reason:'unsafe'}
   const src=net.nearest(origin.x,origin.z),dst=net.nearest(target.x,target.z)
   if(distance(src,dst)<240)return {reason:'near'}
@@ -287,12 +316,7 @@ export function pinRoutes(net:Network,island:Island,obstacles:Obstacles,
         const ids=alt.legs.map(l=>l.road.id).join(',')
         if(seen.has(ids))continue
         seen.add(ids)
-        let shared=0
-        for(const [i,l] of alt.legs.entries()){
-          if(used.has(l.road))shared+=l.road.length-(i===0?alt.begin:0)-
-            (i===alt.legs.length-1?l.road.length-alt.end:0)
-        }
-        if(Math.min(path.length,alt.length)-shared<Math.max(300,path.length*.23))continue
+        if(!distinct(path,alt,used))continue
         const scenic=build(net,island,obstacles,src,dst,alt,'scenic')
         if(scenic&&scenic.length>quick.length)return {quick,scenic}
       }
@@ -300,4 +324,67 @@ export function pinRoutes(net:Network,island:Island,obstacles:Obstacles,
     return {quick}
   }
   return {reason:'unsafe'}
+}
+
+function itinerary(net:Network,island:Island,obstacles:Obstacles,origin:XZ & {heading?:number},
+                   target:XZ,{via,loop}:PinStops):PinRoutes{
+  if(via.length>maxVia||origin.heading!==undefined&&!Number.isFinite(origin.heading)||
+    [origin,target,...via].some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.z)))return {reason:'unsafe'}
+  const src=net.nearest(origin.x,origin.z),dst=net.nearest(target.x,target.z)
+  const stops=via.map(p=>stopAt(net.nearest(p.x,p.z)))
+  if(loop)stops.push(stopAt(dst))
+  // Keep the numbered controls distinct, even if a junction moves
+  // a beam 28 m down its exit or the grid shifts to the next straight.
+  const points=[src,...stops,...(loop?[]:[dst])]
+  if(points.some((p,i)=>points.some((q,j)=>j<i&&distance(p,q)<144)))return {reason:'order'}
+  const arcs=graph(net),targets=anchors(net,arcs,dst,true)
+  const starts=anchors(net,arcs,src,false).filter(a=>!loop||a.arc.road.length>=48).map(a=>({...a,extra:2*a.extra+(origin.heading===undefined?0:
+    14*(1-Math.cos(heading(a.arc,a.s)-origin.heading)))}))
+  function make(path:Path,style:PinStyle){
+    const route=build(net,island,obstacles,src,dst,path,style,false,loop)
+    if(!route||!loop&&distance(route.marker,route.finish)<140)return
+    const pins:RoutePoint[]=[]
+    let previous=0
+    for(const p of stops){
+      const hit=project(route.line,p.x,p.z,0,Infinity)
+      if(hit.distance>1||hit.s-previous<142||route.length-hit.s<142)return
+      pins.push(sample(route.line,hit.s))
+      previous=hit.s
+    }
+    if(loop)route.turnaround=pins.pop()
+    route.via=pins
+    return route
+  }
+  function* candidates(){
+    yield* orderedPaths(arcs,starts,targets,stops,loop,r=>quickCost[r.kind])
+    // A forward approach can strand itself by using every good exit
+    // from a later stop. If that happens, try the same order backwards.
+    const flip=(a:Arc)=>arcs[2*a.road.id+Number(a.forward)]
+    const begin=anchors(net,arcs,loop?src:dst,false)
+    const end=anchors(net,arcs,src,true)
+    for(const p of orderedPaths(arcs,begin,end,stops.slice().reverse(),loop,r=>quickCost[r.kind],2)){
+      const legs=p.legs.slice().reverse().map(flip)
+      yield {...p,legs,begin:legs[0].road.length-p.end,end:legs.at(-1)!.road.length-p.begin}
+    }
+  }
+  let attempts=0
+  for(const path of candidates()){
+    if(++attempts>48)break
+    const quick=make(path,'quick')
+    if(!quick)continue
+    const used=new Set(path.legs.map(l=>l.road))
+    for(const penalty of [1.8,3.6]){
+      const cost=(r:Road)=>scenicCost[r.kind]*(used.has(r)?penalty:1)
+      let count=0
+      for(const alt of orderedPaths(arcs,starts,targets,stops,loop,cost,stops.length>2?2:3)){
+        if(++count>40)break
+        if(alt.length<path.length*.95||alt.length>Math.min(path.length*2.35,path.length*1.72+650))continue
+        if(!distinct(path,alt,used))continue
+        const scenic=make(alt,'scenic')
+        if(scenic&&scenic.length>quick.length)return {quick,scenic}
+      }
+    }
+    return {quick}
+  }
+  return {reason:'order'}
 }
