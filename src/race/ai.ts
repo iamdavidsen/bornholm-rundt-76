@@ -49,7 +49,9 @@ class PaceNotes {
         const entry = Math.atan2(p.x - line[i - 1].x, line[i - 1].z - p.z)
         const exit = Math.atan2(line[i + 1].x - p.x, p.z - line[i + 1].z)
         const turn = wrap(exit - entry)
-        if (Math.abs(turn) > 1.22) {
+        // Two separate turning arcs can intersect even at a 40° fork.
+        // Queue before abrupt changes of road, leaving smooth bends open.
+        if (Math.abs(turn) > .65) {
           const severity = sat((Math.abs(turn) - 1.45) / 1.25)
           const junction = { s: p.s, turn, exit, severity }
           for (let j = lineIndex(line, p.s - 98); j < n && line[j].s < p.s + 14; j++)
@@ -97,12 +99,27 @@ class PaceNotes {
 const notes = new WeakMap<Route, PaceNotes>()
 
 interface Traffic {
+  car: Car
   /** Along-road gap, lateral position and progress rate in the frame of the route. */
   gap: number
   side: number
   speed: number
   width: number
   length: number
+  /** Lateral position a fraction of a second ahead, in the same road frame. */
+  projected: number
+  parked: boolean
+  passSide: number
+  /** Passing-line costs shared by all candidate lanes for this observation. */
+  pressure: number
+  clearance: number
+}
+
+// Signed lateral clearance to the car's swept path. Check both ends of a
+// merge, including a driver crossing all the way through the chosen lane.
+function clearance(t: Traffic, side: number) {
+  const delta = side - t.side, next = side - t.projected
+  return (delta * next < 0 ? 0 : Math.min(Math.abs(delta), Math.abs(next))) - t.width
 }
 
 /**
@@ -121,6 +138,10 @@ export class Driver {
   private readonly notes: PaceNotes
   private readonly preference: number
   private readonly phase: number
+  private readonly attack: number
+  private readonly cornerBias: number
+  private readonly paceAssist: number
+  private readonly brakeAhead: number
   private readonly gridIndex: number
   private readonly controls: DriveInput = {
     steer: 0, steerResponse: 0, throttle: 0, brake: 0, handbrake: false, cornerHelp: 0, stability: 1
@@ -137,34 +158,49 @@ export class Driver {
   private avoidIn = 0
   private evade = 0
   private lane = 0
+  private opponent?: Car
+  private passSide = 0
+  private blockedApex = false
+  private lateTurn = 0
   private speedLimit = Infinity
   private waiting = false
   private clearBehind = true
   private initial = true
 
-  constructor(line: Route, gridIndex: number, difficulty = .55, ground?: Ground) {
+  constructor(line: Route, gridIndex: number, difficulty = .55, ground?: Ground, identity = gridIndex,
+              private readonly rival = gridIndex === 0) {
     this.line = line
     this.gridIndex = gridIndex
     this.difficulty = sat(difficulty)
     const plan = notes.get(line)
     this.notes = plan && plan.ground === ground ? plan : new PaceNotes(line, ground)
     notes.set(line, this.notes)
-    // Deterministic field: neither the grid slot nor model alone decides the pace.
-    const n = gridIndex + 1
+    // Keep an individual driver's lines, braking and reactions when the
+    // starting order changes. Teammates have no shared decisions or pace.
+    const n = identity + 1
     this.phase = n * 2.39996323
     this.preference = Math.sin(this.phase) * .68
-    // The pole sitter is the head-to-head rival. Keep one skilled driver at
-    // the front even on Touring, with a gentler pace through the midfield.
-    const rival = gridIndex === 0
+    // More aggressive drivers pull out earlier and change lanes faster.
+    // Late brakers favour corners, early brakers carry more straight-line pace.
+    this.attack = Math.sin(this.phase * 1.674 + .695)
+    const approach = Math.cos(this.phase * .851)
+    const relaxed = 1 - this.difficulty
+    this.cornerBias = (.058 - .023 * relaxed ** 2) * approach
+    this.brakeAhead = .23 - .05 * approach
+    // Keep one skilled rival even on Touring, with a gentler midfield.
     const variation = Math.cos(2.1 * this.phase)
-    this.skill = rival ? .757 + .202 * this.difficulty :
-      .615 + .42 * this.difficulty - .112 * this.difficulty ** 2 + variation * .036
-    this.launchDelay = .08 + .12 * (1 - this.difficulty) + .07 * (1 + Math.cos(this.phase)) + .01 * n
+    const touring = relaxed ** 3
+    this.skill = rival ? .757 + .014 * touring + .202 * this.difficulty :
+      .615 + .021 * touring + .42 * this.difficulty - .112 * this.difficulty ** 2 + variation * .020
+    this.paceAssist = relaxed ** 1.65
+    this.launchDelay = .11 + .12 * relaxed + .085 * (1 + Math.cos(this.phase))
   }
 
   /** Call after returning the car to a safe point on the road. */
   reset(progress: number) {
     this.needsReset = false
+    this.opponent = undefined
+    this.passSide = 0
     this.initial = true
     this.lastProgress = progress
     this.stalled = this.lost = this.reverse = this.avoidIn = this.evade = 0
@@ -178,8 +214,11 @@ export class Driver {
   /** Refresh nearby traffic at 12 Hz in road coordinates, including cars just behind. */
   private observe(car: Car, s: number, cars: readonly Car[], side: number, ideal: number, room: number,
                   edge: number, junction?: Junction) {
-    let count = 0, obstruction = false
+    let count = 0
+    let target: Traffic | undefined
     const toCorner = junction ? junction.s - s : Infinity
+    this.blockedApex = false
+    this.lateTurn = 0
     for (const other of cars) {
       if (car === other) continue
       const dx = other.x - car.x, dz = other.z - car.z
@@ -195,16 +234,71 @@ export class Driver {
         gap += Math.min(0, (other.x - first.x) * Math.sin(p.heading) - (other.z - first.z) * Math.cos(p.heading))
       }
       if (gap < -14 || gap > horizon || Math.abs(p.offset) > room + 4) continue
-      const t = this.traffic[count++] ??= { gap: 0, side: 0, speed: 0, width: 0, length: 0 }
+      const t = this.traffic[count++] ??= {
+        gap: 0, side: 0, speed: 0, width: 0, length: 0, projected: 0, car: other,
+        pressure: 0, clearance: 0, parked: false, passSide: 0
+      }
+      t.car = other
       t.gap = gap
       t.side = p.offset
-      t.speed = other.vx * Math.sin(p.heading) - other.vz * Math.cos(p.heading)
-      t.width = (car.spec.width + other.spec.width) * .5
-      t.length = (car.spec.length + other.spec.length) * .5
-      if (gap > 0 && t.speed < .55 * car.speed && Math.abs(t.side - side) < t.width + .4)
-        obstruction = true
+      const cos = Math.cos(p.heading), sin = Math.sin(p.heading)
+      t.speed = other.vx * sin - other.vz * cos
+      const across = other.vx * cos + other.vz * sin
+      const drift = Math.sign(across) * Math.max(0, Math.abs(across) - .15)
+      t.projected = t.side + clamp(drift * .64, -.98, .98)
+      // A spinning or sideways car can occupy more than twice its normal
+      // lane width. Reserve room for the corners, not only the wheel tracks.
+      const h = other.heading - p.heading
+      const c = Math.abs(Math.cos(h)), a = Math.abs(Math.sin(h))
+      t.width = (car.spec.width + other.spec.width * c + other.spec.length * a) * .5
+      t.length = (car.spec.length + other.spec.length * c + other.spec.width * a) * .5
+      const closing = car.speed - t.speed
+      const slow = t.speed < .55 * car.speed
+      const reach = 11 + car.speed * .32 + Math.max(0, closing) * (2.43 + .19 * this.attack)
+      // Stick with the current pass until the rear bumper is clear. Otherwise
+      // select the nearest reachable rival ahead, irrespective of team or grid.
+      const withinReach = gap < 13 + car.speed * .34 + Math.max(0, closing) * 2.5
+      const nearer = !target || (target.car !== this.opponent && gap < target.gap)
+      if (withinReach && gap > -t.length - 1.8 && (gap < t.length + 2 || car.speed > t.speed - .6) &&
+          (other === this.opponent || (gap > 0 && nearer))) target = t
+      if (gap > -t.length - 2 && slow && clearance(t, side) < 1.7)
+        room = Math.max(room, Math.min(t.width + .61, edge - .62))
+
+      // Wait behind moving traffic at a tight turn. For a stopped vehicle,
+      // pass inside a blocked apex or turn later into a blocked exit. Use
+      // actual speed, since the along-road component vanishes in a spin.
+      t.parked = other.speed < 1 && (this.elapsed > 3 || car.speed > 5)
+      t.passSide = 0
+      if (junction && t.parked) {
+        const fromApex = gap - toCorner
+        if (fromApex > 3 && fromApex < 22) {
+          this.lateTurn = .9 + 1.82 * junction.severity
+          room = Math.min(edge - .28, 3.12)
+        }
+        if (fromApex >= -13 && fromApex <= 3) this.blockedApex = true
+        if (fromApex > -32 && fromApex < 22 && (fromApex > -13 || Math.abs(t.side) < .65)) {
+          const inside = fromApex >= -16 && fromApex <= 3
+          t.passSide = Math.sign(junction.turn) * (inside ? 1 : -1)
+        }
+      }
+
+      t.pressure = 0
+      if (gap > reach || gap < -7 - Math.max(0, -closing) * .5) continue
+      if (!t.parked && junction && toCorner < 82 && toCorner > -2) {
+        if (gap > t.length + 1.4) continue
+        // A safely trailing car in a hairpin queue must not force this
+        // driver across the exit lane. Leave half a second for a closing car.
+        if (junction.severity > .5 && gap < -t.length - 1.4 - .5 * Math.max(0, -closing)) continue
+      }
+      const urgency = gap < -t.length && closing > 0 ? .62 :
+        Math.max(slow ? .72 : 0, sat((reach - gap) / Math.max(4, reach - 7)))
+      t.pressure = (14 + 35 * urgency) * urgency
+      t.clearance = slow ? .56 : .76
     }
-    if (obstruction) room = Math.max(room, Math.min(2.85, edge - .68))
+    if (target?.car !== this.opponent || (toCorner < 68 && !target?.parked)) {
+      this.opponent = undefined
+      this.passSide = 0
+    }
     // Price several passing lines, penalising crossing in front of an overlapping car.
     // The change penalty makes a driver commit to one side until clear.
     let best = Infinity, chosen = ideal
@@ -213,28 +307,23 @@ export class Driver {
       let cost = .54 * (candidate - ideal) ** 2 + .34 * (candidate - this.lane) ** 2
       for (let j = 0; j < count; j++) {
         const t = this.traffic[j]
-        const closing = car.speed - t.speed
-        const reach = 11 + car.speed * .27 + Math.max(0, closing) * 2.1
-        if (t.gap > reach || t.gap < -7 - Math.max(0, -closing) * .5) continue
-        if (toCorner < 82 && toCorner > -2) {
-          if (t.gap > t.length + 1.4) continue
-          // A safely trailing car in a hairpin queue must not force this
-          // driver up the inside, across the oncoming exit lane. Keep a
-          // half-second margin for a rival still closing from behind.
-          if (junction && junction.severity > .5 && t.gap < -t.length - 1.4 - .5 * Math.max(0, -closing)) continue
-        }
+        if (!t.pressure) continue
+        if ((candidate - t.side) * t.passSide < 0) cost += 50
+        if (this.passSide && t === target && (candidate - t.side) * this.passSide <= 0) cost += 18
         const crossing = (candidate - t.side) * (side - t.side) < 0
         if (crossing && Math.abs(t.gap) < t.length + 2.5) cost += 160
-        const clearance = Math.abs(candidate - t.side) - t.width
-        const urgency = sat((reach - t.gap) / Math.max(4, reach - 7))
-        const blocker = sat((.85 - clearance) / .95)
-        cost += blocker * (14 + 35 * urgency) * urgency
-        if (t.gap < t.length + 1 && clearance < 0) cost += 42 * -clearance
+        const free = clearance(t, candidate)
+        cost += sat((t.clearance - free) / .95) * t.pressure
+        if (t.gap < t.length + 1 && free < 0) cost += 42 * -free
       }
       if (cost < best) {
         best = cost
         chosen = candidate
       }
+    }
+    if (target && (toCorner > 68 || target.parked) && target.gap > 0 && clearance(target, chosen) > .3) {
+      this.opponent = target.car
+      this.passSide = Math.sign(chosen - target.side)
     }
     this.lane = chosen
     this.speedLimit = Infinity
@@ -243,16 +332,24 @@ export class Driver {
     this.clearBehind = true
     for (let j = 0; j < count; j++) {
       const t = this.traffic[j]
-      const overlap = Math.abs(t.side - side) - t.width
+      if (t.parked && Math.abs(t.gap - toCorner) < 22) {
+        const distance = Math.max(0, toCorner - 12, -toCorner - 8)
+        this.speedLimit = Math.min(this.speedLimit, Math.sqrt(3.5 ** 2 + 9 * distance))
+      }
+      const overlap = clearance(t, side)
       if (t.gap <= 0) {
         if (t.gap > -10 && overlap < .65) this.clearBehind = false
         continue
       }
       // Form a queue for the very tight junctions. A second lane on approach
       // does not imply room for two independent turning arcs at the apex.
-      const queue = toCorner < 82 && toCorner > -2 && t.gap < toCorner + 12
-      const passing = !queue && Math.abs(t.side - chosen) - t.width > .27
-      if (overlap > .46 && passing) continue
+      const queue = !t.parked && toCorner < 82 && toCorner > -2 && t.gap < toCorner + 12
+      const passing = !queue && clearance(t, chosen) > .27
+      if (passing && overlap > .35) continue
+      // At walking pace the route projection can jump from the approach
+      // to the exit. Check the actual separation before stopping mid-turn.
+      if (t.parked && this.lateTurn && passing && toCorner < 5 &&
+          Math.hypot(car.x - t.car.x, car.z - t.car.z) > t.length + .5) continue
       // When running up on a much slower car with a clear lane beside it,
       // turn in immediately and leave grip for steering under braking.
       const closing = car.speed - t.speed
@@ -295,19 +392,12 @@ export class Driver {
     // needed for the bend. Leave a margin outside the two passing lines.
     const edge = (here.width - car.spec.width) * .5
     const margin = Math.max(.25, edge - .68 - .65 * sat((speed - 23) / 22))
-    // On wide Touring grids have the midfield hold their starting side
-    // through the launch. This leaves space to pass as the field brakes
-    // for the first bend. The pole sitter can take the racing line.
+    // Hold each side a little longer on wide Touring starts. The pole
+    // sitter can move out first. Pro drivers race for the first bend.
     if (this.initial) this.gridSide = this.elapsed === 0 && speed < 1 ? Math.sign(side) : 0
-    const launch = this.gridSide && cars.length >= 4 ? sat(1 - this.difficulty / .45) *
-      sat((16 - this.elapsed) / 4) * sat((here.width - 9.5) / 1.5) : 0
-    const room = Math.min(Math.max(2.95 * launch, 1.95 + 1.35 * sat((33 - speed) / 28)), margin)
+    const launch = this.gridSide && cars.length >= 4 ? sat(1 - this.difficulty * .55) *
+      sat((15 - 9 * this.difficulty - this.elapsed) / 3) * sat((here.width - 9.5) / 1.5) : 0
     this.elapsed += dt
-    if (this.initial) {
-      this.lastProgress = s
-      this.lane = this.offset = clamp(side, -room, room)
-      this.initial = false
-    }
     this.stalled += dt
     if (s > this.lastProgress + 2.4) {
       this.lastProgress = s
@@ -317,18 +407,30 @@ export class Driver {
     if (this.stalled > (this.waiting ? 12 : 5.8) || this.lost > 2.6) this.needsReset = true
 
     // A small pace adjustment at lower difficulty keeps a scattered field in sight.
-    const spacing = clamp(cars.length * .5 - this.gridIndex, -10, 10) * 5.3
+    const spacing = clamp(cars.length * .5 - this.gridIndex, -10, 10) * 4
     const gap = clamp((playerProgress - progress + spacing) / 120, -1, .65)
-    const pace = this.skill + .135 * gap * (1 - this.difficulty) ** 1.65
+    const pace = this.skill + .135 * gap * this.paceAssist
     const preview = Math.max(5.3, speed * .74)
     const aimS = s + preview
     const i = lineIndex(this.line, aimS)
     const far = lineIndex(this.line, aimS + 22 + speed * .36)
     const apex = clamp(this.notes.bend[i] * 34, -1, 1)
     const entry = clamp(this.notes.bend[far] * 36, -1, 1)
+    // The full road is available on an open straight. A centred GT
+    // needs about three metres to pass cleanly, even at racing speed.
+    // Keep a larger reserve where the bend already uses the tyre grip.
+    const turnLoad = Math.max(Math.abs(this.notes.bend[i]), Math.abs(this.notes.bend[far])) * speed * speed
+    const straight = sat((7 - turnLoad) / 5)
+    const room = Math.min(Math.max(2.95 * launch, 2.34 + .96 * Math.max(straight, sat((33 - speed) / 28))), margin)
+    if (this.initial) {
+      this.lastProgress = s
+      this.lane = this.offset = clamp(side, -room, room)
+      this.initial = false
+    }
     let ideal = this.preference + .66 * apex - .78 * entry +
       .17 * Math.sin(s * .019 + this.phase)
     if (launch && this.gridIndex > 0) ideal += (this.gridSide * 2.95 - ideal) * launch
+    if (this.gridSide && cars.length === 2) ideal += (this.gridSide * 1.8 - ideal) * sat((5.5 - this.elapsed) / 3)
     const junction = this.notes.junction[here.index]
     if (junction) {
       const { turn, severity } = junction
@@ -341,13 +443,20 @@ export class Driver {
       this.observe(car, s, cars, side, ideal, room, edge, junction)
       this.avoidIn += 1 / 12
     }
-    const slew = 2.55 + 18 * this.evade
+    const slew = 2.88 + .5 * this.attack + 18 * this.evade
     this.offset += clamp((this.lane - this.offset) * (2.45 + 7 * this.evade), -slew, slew) * dt
     const limit = Math.max(room, Math.min(edge - .68, Math.abs(this.lane)))
     this.offset = clamp(this.offset, -limit, limit)
 
-    const steerAt = aimS - speed * .24 * this.evade
-    const aim = sample(this.line, steerAt, this.offset)
+    const sideSpeed = car.vx * cos + car.vz * sin
+    const steerAt = this.lateTurn && junction && junction.s - s > this.lateTurn ?
+      Math.min(junction.s - .2, aimS) : aimS - speed * .24 * this.evade
+    // When braking and steering together, the tyres need time to arrest
+    // lateral momentum. Start unwinding before reaching the escape line.
+    const changing = sat((Math.abs(sideSpeed) - .28) / 1.55)
+    const damping = Math.max(.44 * this.evade, .31 * changing)
+    const unwind = sat((speed - 21) / 10) * clamp(sideSpeed * damping, -1.6, 1.6)
+    const aim = sample(this.line, steerAt, this.offset - unwind)
     // Continue through the finish instead of aiming back at the last sample.
     const beyond = Math.max(0, steerAt - aim.s)
     const tx = aim.x + beyond * Math.sin(aim.heading) - car.x
@@ -366,8 +475,16 @@ export class Driver {
     const conditions = this.notes.ground?.conditions
     const damp = conditions?.damp ?? car.wheels[0].damp
     const rain = conditions?.rain ?? car.wheels[0].rain
-    const plan = this.notes.speed(lineIndex(this.line, s + speed * .23), damp, rain)
-    this.targetSpeed = Math.min(plan * pace, this.speedLimit)
+    const plan = this.notes.speed(lineIndex(this.line, s + speed * this.brakeAhead), damp, rain)
+    const technical = 1 - 2 * sat((plan - 20) / 30)
+    // Leave grip for the exit, especially when power goes through a lightly
+    // loaded rear axle. Sand also needs a little reserve for line corrections.
+    const rear = car.spec.drive === 'RWD' ? Math.max(0, car.spec.front - .49) : 0
+    const cap = .95 - rear * sat((56 - plan) / 20)
+    // At walking speed every driver needs the same care at the apex.
+    const linePace = Math.min(cap, pace + this.cornerBias * technical * sat((plan - 7) / 13))
+    const sand = this.notes.surface[here.index] === 'sand' ? .93 : 1
+    this.targetSpeed = Math.min(plan * linePace * sand, this.speedLimit)
     if (conditions && (conditions.mist || rain || conditions.night)) {
       // Half-contrast distance from the atmosphere, with a shorter reach
       // under lamps. Allow half a second to react before using the brakes.
@@ -379,15 +496,14 @@ export class Driver {
     }
     // Lift before running wide. Slamming the brakes at the road edge
     // would ask the tyres for maximum stopping and cornering at once.
-    const sideSpeed = car.vx * cos + car.vz * sin
     const danger = sat((Math.abs(side + .53 * sideSpeed) - edge + .96) / 1.6)
     if (danger) this.targetSpeed = Math.min(this.targetSpeed, Math.max(12, speed - .2 - 1.55 * danger))
     if (Math.abs(bearing) > .95) this.targetSpeed = Math.min(this.targetSpeed, 6)
     if (speed > 8 && Math.abs(car.slip) > .21) this.targetSpeed = Math.min(this.targetSpeed, speed * .8)
-    if (junction) {
+    if (junction && (this.blockedApex || Math.abs(junction.turn) > 1.22)) {
       const { turn, exit, severity } = junction
       const toCorner = junction.s - s
-      const turnIn = 6.7 + 2.7 * severity
+      const turnIn = this.lateTurn || 6.7 + 2.7 * severity
       const apexSpeed = 6.45 - 3.15 * severity
       const toGo = wrap(exit - car.heading) * Math.sign(turn)
       if (toGo > .42 && toCorner > -12) {
@@ -417,12 +533,13 @@ export class Driver {
     } else {
       this.reverse = 0
       const delta = this.targetSpeed - car.forwardSpeed
-      const pedalLimit = this.gridIndex === 0 ? 1 : .83 + this.difficulty * .38
+      const pedalLimit = this.rival ? 1 : .83 + this.difficulty * .38
       // On loose ground an unloaded driven rear axle can run out of side
       // force during corner exit before wheelspin alone would trigger TC.
       const traction = here.surface === 'gravel' && car.spec.drive === 'RWD' ?
         Math.max(sat((Math.abs(car.slip) - .025) / .07), sat((Math.abs(curvature) * speed * speed - 1.6) / 4)) : 0
-      cmd.throttle = Math.min(pedalLimit, 1 - .66 * traction, sat(.17 + delta * .46))
+      const slide = car.spec.drive === 'RWD' ? sat((Math.abs(car.slip) - .052) / .084) : 0
+      cmd.throttle = Math.min(pedalLimit, 1 - .66 * traction, 1 - .52 * slide, sat(.17 + delta * .46))
       cmd.brake = Math.min(1 - .5 * this.evade, sat((-delta - .32) * .41))
       if (this.targetSpeed < 1 && speed < .65) {
         cmd.throttle = cmd.brake = 0

@@ -5,6 +5,30 @@ import {attribute, cameraViewMatrix, cameraWorldMatrix, diffuseColor, dot, float
   uv, vec2, vec3, vec4} from 'three/tsl'
 import {map} from './maps'
 import {worldLocked} from './still'
+import {lakeLight,wetness} from './lighting'
+
+/** Wind bends an entire tuft, but its fine blades face in many directions.
+ * The diffuse response is broader than a flat sheet and there is a warm
+ * transmitted lobe only while the sun is behind the tuft. */
+class StemLight extends T.PhongLightingModel {
+  constructor(){super(false)}
+  override direct({lightDirection,lightColor,reflectedLight}:T.LightingModelDirectInput){
+    const L=lightDirection as T.Node<'vec3'>
+    const E=(lightColor as T.Node<'vec3'>).mul(1/Math.PI)
+    const facing=dot(normalView,L)
+    const scattered=facing.mul(.771).add(.181).max(0)
+    const through=dot(positionViewDirection,L).negate().max(0).pow(4)
+      .mul(facing.mul(.46).oneMinus()).mul(.269)
+    const colour=vec3(1.11,1.024,.72).mul(through).add(scattered)
+    const direct=reflectedLight.directDiffuse as T.Node<'vec3'>
+    direct.addAssign(E.mul(diffuseColor.rgb).mul(colour))
+  }
+}
+
+export class LivingGrass extends T.MeshLambertNodeMaterial {
+  override setupLightingModel(){return new StemLight()}
+  override emissiveNode=diffuseColor.rgb.mul(vec3(.084,.102,.127)).mul(lakeLight)
+}
 
 /** A broad diffuse lobe for the individual leaves in a shoot, a warm forward
  * scattering lobe for light seen through a leaf, and a narrow waxy glint. The
@@ -16,12 +40,13 @@ class LeafLight extends T.PhongLightingModel {
     const E=(lightColor as T.Node<'vec3'>).mul(1/Math.PI)
     const V=positionViewDirection
     const facing=dot(normalView,L)
-    const wrap=facing.mul(.75).add(.25).max(0)
+    const wrap=facing.mul(.716).add(.273).max(0)
     const back=dot(V,L).negate().max(0).pow(3)
-    const through=facing.negate().max(0).mul(.34).add(.076).mul(back.mul(1.82).add(.77))
-    const blade=vec3(1.31,1.04,.61).mul(through).add(wrap)
+    const through=facing.negate().max(0).mul(.406).add(.085).mul(back.mul(1.83).add(.764))
+    const blade=vec3(1.19,1.075,.661).mul(through).add(wrap)
     const half=L.add(V).normalize()
-    const shine=dot(normalView,half).max(0).pow(22).mul(.042).mul(facing.max(0))
+    const shine=dot(normalView,half).max(0).pow(20)
+      .mul(wetness.mul(.035).add(.036)).mul(facing.max(0))
     const direct=reflectedLight.directDiffuse as T.Node<'vec3'>
     const specular=reflectedLight.directSpecular as T.Node<'vec3'>
     direct.addAssign(E.mul(diffuseColor.rgb).mul(blade))
@@ -56,9 +81,9 @@ class Canopy extends T.MeshLambertNodeMaterial {
 }
 
 export async function makeTreeMaterials(){
-  const [leaves,fold,canopy,volume,beech,beechNormal,pine,pineNormal]=await Promise.all([
+  const [leaves,fold,canopy,volume,beech,beechNormal,pine,pineNormal,weather]=await Promise.all([
     map('branches',4),map('branchFold',2),map('canopy',2),map('canopyLight',2),
-    map('beechBark',4),map('beechGrain',4),map('pineBark',4),map('pineGrain',4)
+    map('beechBark',4),map('beechGrain',4),map('pineBark',4),map('pineGrain',4),map('weather')
   ])
   for(const image of [leaves,canopy,beech,pine])image.colorSpace=T.SRGBColorSpace
   const clock=uniform(0)
@@ -87,6 +112,13 @@ export async function makeTreeMaterials(){
   function bark(color:T.Texture,normal:T.Texture){
     const mat=new T.MeshStandardNodeMaterial({map:color,normalMap:normal,roughness:.89,
       normalScale:new T.Vector2(.74,.74),vertexColors:true})
+    // Young moss and tide marks at each root. Local height keeps the
+    // line fixed to the trunk during a knockdown and subsequent rest.
+    const foot=positionGeometry.y
+    const stain=texture(weather,positionWorld.xz.mul(.51).add(vec2(.27,-.23).mul(foot))).b
+    const moss=smoothstep(.03,1.37,foot.add(stain.sub(.5).mul(1.64))).oneMinus()
+    mat.colorNode=texture(color).rgb.mul(mix(vec3(1),vec3(.39,.634,.263),moss))
+    mat.roughnessNode=float(.898).sub(wetness.mul(.271)).add(moss.mul(.064))
     mat.maskNode=real
     mat.positionNode=worldLocked(positionLocal.add(stemWind))
     return mat
@@ -100,7 +132,7 @@ export async function makeTreeMaterials(){
   const detailNormal=texture(fold).xyz.sub(.5).mul(.86)
   const N=normalWorldGeometry.add(detailNormal)
   leaf.normalNode=cameraViewMatrix.mul(vec4(N,0)).xyz.normalize()
-  const bounce=diffuseColor.rgb.mul(vec3(.062,.091,.143)).add(vec3(.0018,.003,.004))
+  const bounce=diffuseColor.rgb.mul(vec3(.094,.128,.176)).add(vec3(.002,.0034,.0046)).mul(lakeLight)
   leaf.emissiveNode=bounce
 
   // The impostor has one face. Blend neighbouring views as the camera moves

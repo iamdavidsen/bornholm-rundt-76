@@ -1,108 +1,10 @@
-import {gust} from './wind'
-import {twilight} from './lighting'
+import {RaceDay,type Review} from './raceDay'
 import * as T from 'three/webgpu'
 import type {Drive} from '../race/drive'
-import {sample,type RoutePoint,type RouteSample} from '../race/line'
-import {categories} from '../race/events'
+import {sample,type RouteSample} from '../race/line'
 import type {Island} from '../world/terrain'
-import {distance,ease,sat} from '../math'
+import {ease,sat} from '../math'
 import {pacePlan,PACE_STEP} from '../race/pace'
-
-type BannerStyle='start'|'checkpoint'|'finish'
-function printBanner(label:string,colour:string,check:boolean,horizontal=false){
-  const c=document.createElement('canvas')
-  c.width=horizontal?1024:180;c.height=horizontal?128:1024
-  const p=c.getContext('2d')!
-  const width=c.width,height=c.height
-  p.fillStyle=colour
-  p.fillRect(0,0,width,height)
-  p.fillStyle='#102330'
-  if(horizontal){
-    p.font='italic 900 88px Montserrat'
-    p.textAlign='center'
-    p.fillText(label,width/2,94)
-    for(let i=0;i<6;i++)for(let j=0;j<4;j++)if((i+j)%2===0){
-      p.fillRect(i*32,j*32,32,32);p.fillRect(width-32*(i+1),j*32,32,32)
-    }
-  }else{
-    for(let y=0;y<4;y++)for(let x=0;x<5;x++)if((x+y)%2===0&&check)p.fillRect(x*36,y*36,36,36)
-    p.save()
-    p.translate(width*.7,height*.84)
-    p.rotate(-Math.PI*.5)
-    p.font='italic 900 '+(label.length<7?'152':'101')+'px Montserrat'
-    p.fillText(label,0,0,690)
-    p.restore()
-    for(let i=0;i<3;i++){
-      p.beginPath()
-      p.moveTo(0,880+i*49);p.lineTo(width,848+i*49)
-      p.lineTo(width,880+i*49);p.lineTo(0,912+i*49);p.fill()
-    }
-    if(!check)for(let y=0;y<2;y++){
-      p.beginPath()
-      for(const [x,z] of [[15,86],[15,45],[90,8],[165,45],[165,86],[90,50]])p.lineTo(x,z+y*62)
-      p.closePath();p.fill()
-    }
-  }
-  const map=new T.CanvasTexture(c)
-  map.colorSpace=T.SRGBColorSpace;map.anisotropy=4
-  return new T.MeshBasicMaterial({map,side:T.DoubleSide,toneMapped:false})
-}
-const flags=new Map<string,T.MeshBasicMaterial>()
-function cloth(style:BannerStyle,color:string,over=false){
-  const k=style+color+over
-  if(!flags.has(k))flags.set(k,printBanner(style==='finish'?'FINISH':style==='start'?'BORNHOLM':'CHECKPOINT',color,style!=='checkpoint',over))
-  const m=flags.get(k)!
-  m.color.setScalar(1-.51*twilight.value)
-  return m
-}
-const pole=new T.CylinderGeometry(.036,.054,1,6)
-const shaft=new T.MeshStandardMaterial({color:0x26292a,metalness:.27,roughness:.48})
-const flagGeo=new T.PlaneGeometry(.76,4.52,4,12)
-const postGeo=new T.CylinderGeometry(.23,.41,.42,8)
-
-class GateSet {
-  group=new T.Group()
-  private side=[-1,1].map(side=>{
-    const stand=new T.Group()
-    const base=new T.Mesh(postGeo,shaft);base.position.y=.12
-    const mast=new T.Mesh(pole,shaft);mast.position.y=2.82;mast.scale.y=6
-    const banner=new T.Mesh(flagGeo.clone(),shaft as T.Material)
-    banner.position.set(side*.39,3.54,0)
-    banner.rotation.y=side*.19
-    stand.add(base,mast,banner)
-    this.group.add(stand)
-    return {stand,banner,mast,side}
-  })
-  private arch=new T.Mesh(new T.PlaneGeometry(1,1.35),shaft as T.Material)
-  constructor(private ground:Island){this.group.add(this.arch)}
-  set(p:RoutePoint,style:BannerStyle,color:string,t:number,cross=false){
-    const x=p.x,z=p.z,h=p.heading
-    this.group.visible=true;this.group.position.set(x,0,z);this.group.rotation.y=-h
-    const radius=p.width*.5+(cross?(style==='finish'?2:3.3):style==='start'?.86:1.04)
-    const capY=this.ground.height(x,z)+(cross?7.04:5.48)
-    for(const {stand,banner,mast,side} of this.side){
-      const offset=side*radius
-      const y=this.ground.height(x+Math.cos(h)*offset,z+Math.sin(h)*offset)
-      stand.position.set(offset,y,0)
-      const length=Math.max(cross?7.5:5.85,capY-y+.77)
-      banner.scale.setScalar(cross?1.32:1)
-      banner.position.set(side*(cross?.51:.39),length-(cross?3.04:2.31),0)
-      mast.position.y=length*.5-.16;mast.scale.y=length+.4
-      banner.material=cloth(style,color)
-      const attr=banner.geometry.getAttribute('position')
-      for(let i=0;i<attr.count;i++){
-        const s=(attr.getX(i)*side+.38)/.76,l=attr.getY(i)
-        attr.setZ(i,s*.093*gust.value*Math.sin(s*3+l*2.7+t*2+side))
-      }
-      attr.needsUpdate=true
-    }
-    this.arch.visible=style==='finish'
-    if(this.arch.visible){
-      this.arch.position.y=capY;this.arch.scale.x=radius*2
-      this.arch.material=cloth('finish',color,true)
-    }
-  }
-}
 
 /** Small terrain-conforming chevrons, coloured by braking distance and lateral grip. */
 class RacingLine {
@@ -178,33 +80,22 @@ class RacingLine {
 }
 export class Course {
   private guides:RacingLine
-  private gates:GateSet[]
+  private raceDay:RaceDay
   group=new T.Group()
   constructor(scene:T.Scene,island:Island){
     this.guides=new RacingLine(island)
-    this.gates=[new GateSet(island),new GateSet(island),new GateSet(island)]
-    this.group.add(...this.gates.map(g=>g.group),this.guides.mesh)
+    this.raceDay=new RaceDay(island)
+    this.group.add(this.raceDay.group,this.guides.mesh)
     scene.add(this.group)
   }
-  update(drive:Drive,time:number,visible:boolean){
+  update(drive:Drive,_time:number,visible:boolean,review?:Review){
     this.group.visible=visible
     if(!visible)return
-    for(const g of this.gates)g.group.visible=false
-    const race=drive.session,guide=drive.guide
+    this.raceDay.update(drive,review)
     this.guides.mesh.visible=false
-    if(race){
-      for(let j=0;j<2;j++){
-        const next=race.event.gates[race.player.next+j]
-        if(next&&distance(drive.car,next)<395){
-          const cross=race.event.kind==='cross'
-          this.gates[j].set(next,next.finish?'finish':'checkpoint',next.finish?'#fff5de':cross?categories.cross.color:'#daff54',time,cross)
-        }
-      }
-      if(drive.career.options.racingLine)this.guides.update(race.event.line,race.player.s,drive.car.speed)
-    }else{
-      let i=0
-      for(const e of drive.events)if(i<3&&distance(drive.car,e.marker)<375)this.gates[i++].set(e.marker,'start',categories[e.kind].color,time)
-      if(guide&&guide.line.length>1&&drive.career.options.racingLine)this.guides.update(guide.line,guide.s,drive.car.speed,true)
-    }
+    if(review||!drive.career.options.racingLine)return
+    const race=drive.session,guide=drive.guide
+    if(race)this.guides.update(race.event.line,race.player.s,drive.car.speed)
+    else if(guide&&guide.line.length>1)this.guides.update(guide.line,guide.s,drive.car.speed,true)
   }
 }

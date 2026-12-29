@@ -26,8 +26,8 @@ export class IslandClock{
     advance(this.live,seconds)
     return this.sample()
   }
-  start(id:string){
-    this.race=this.career.forecast(id)
+  start(id:string,official=false){
+    this.race=official?eventPlan(id):this.career.forecast(id)
     return this.sample()
   }
   finish(){

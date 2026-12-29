@@ -1,0 +1,25 @@
+// Baked by tools/sound/flight/bake.py. Mono source frames with circular guard samples.
+export const flightHz=24000
+export const flightBank={
+  burner:[2400,96000],
+  intake:[100800,76800],
+  needle:[180000,76800],
+  talon:[259200,72000],
+  anvil:[333600,108000],
+  rocket:[444000,43200],
+  aaa:[489600,15120],
+  gun:[507120,12240],
+  tank:[521760,27360],
+  sam:[551520,19440],
+  missile:[573360,13440],
+  plasma:[589200,11760],
+  pulse:[603360,26160],
+  flare:[631920,7680],
+  jet:[642000,41040],
+  rupture:[685440,36960],
+  detonation:[724800,19920],
+  breach:[747120,32160],
+  takeoff:[781680,27840],
+  wash:[811920,17040],
+  whip:[831360,5760],
+} as const

@@ -1,3 +1,5 @@
+import {challengeDefs,starsFor,type ChallengeDef} from './race/challenges'
+import {finishRound,readBook,type SeasonBook} from './race/championship'
 import type {Body} from './drive/spec'
 import type {Event as RaceEvent} from './race/events'
 import {VEHICLES} from './render/vehicles'
@@ -20,6 +22,8 @@ export const catalog={
   arrow:{price:24800,tag:'Endurance racer',description:'A light mid-engine prototype on racing tyres. The faster you go the harder its wings press it into the road.',top:291,launch:4.06,grip:1.41,climb:16.98},
   estate:{price:13800,tag:'Turbo estate',description:'Keep the turbo spinning. Most of the torque goes to the rear, with front drive to pull you out of a gravel slide.',top:229,launch:4.66,grip:0.96,climb:13.33}
 } as const
+/** Total winnings for a zero, one, two or three star result. */
+export const challengePrizes=[0,250,700,1400] as const
 // One prize per distance, even when the driver changes car or livery.
 export const jumpTargets=[
   {metres:10,reward:250},{metres:20,reward:500},{metres:40,reward:850}
@@ -42,9 +46,10 @@ export const steeringModes=[
   {name:'Direct',response:1,tip:'Quicker turn-in and direction changes'},
   {name:'Quick',response:1.36,tip:'Fastest response to short inputs'}
 ] as const
+export const airModes=['Off','Flypast','Invasion'] as const
 export const cameraNames=['Chase','Low chase','Bonnet','Cockpit']
 export interface Preferences {
-  volume:number; muted:boolean; quality:number; resolution:number; light:number; wet:boolean; difficulty:number; view:number; racingLine:boolean; handling:number; steering:number; manual:boolean; units:'km/h'|'mph'; motion:number; bloom:number
+  volume:number; muted:boolean; quality:number; resolution:number; light:number; wet:boolean; difficulty:number; view:number; racingLine:boolean; handling:number; steering:number; manual:boolean; units:'km/h'|'mph'; motion:number; bloom:number; air:0|1|2
 }
 export interface RecordEntry {place:number;time:number;runs:number;earned:number;car:number}
 export interface Location {x:number;z:number;heading:number}
@@ -57,6 +62,8 @@ export interface Progress {
   total:number
   visited:string[]
   spots:string[]
+  challenges:Partial<Record<string,number>>
+  season:SeasonBook
   records:Record<string,RecordEntry>
   jumps:Partial<Record<Body,number>>
   position:Location|null
@@ -70,8 +77,8 @@ export interface Winnings {
 }
 export function fresh():Progress{
   return {cash:3500,owned:['gt'],current:0,mileage:0,topSpeed:0,total:0,
-    visited:['fyr'],spots:[],records:{},jumps:{},position:null,sky:worldPlan(),skies:{},options:{
-      volume:.84,muted:false,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65
+    visited:['fyr'],spots:[],challenges:{},season:{},records:{},jumps:{},position:null,sky:worldPlan(),skies:{},options:{
+      volume:.84,muted:false,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65,air:2
     }}
 }
 function num(v:unknown,base=0){return typeof v==='number'&&Number.isFinite(v)?v:base}
@@ -90,6 +97,11 @@ export function restore(raw:string):Progress{
   s.total=Math.max(0,num(data.total))
   s.visited=[...new Set(['fyr',...validStrings(data.visited)])]
   s.spots=validStrings(data.spots)
+  for(const def of challengeDefs){
+    const value=data.challenges?.[def.id]
+    if(Number.isSafeInteger(value)&&value>0&&value<=(def.kind==='speed'?620:1e8))s.challenges[def.id]=value
+  }
+  s.season=readBook(data.season,s.owned)
   for(const body of s.owned){
     const metres=num(data.jumps?.[body])
     if(metres>0&&metres<1000)s.jumps[body]=metres
@@ -107,6 +119,7 @@ export function restore(raw:string):Progress{
     volume:sat(num(opts.volume,.84)),muted:opts.muted===true,quality:clamp(num(opts.quality)|0,0,qualityNames.length-1),resolution:clamp(num(opts.resolution)|0,0,scaleNames.length-1),
     difficulty:clamp(num(opts.difficulty)|0,0,difficulty.length-1),view:clamp(num(opts.view)|0,0,cameraNames.length-1),
     steering:clamp(num(opts.steering,1)|0,0,steeringModes.length-1),
+    air:opts.air===0||opts.air===1?opts.air:2,
     light:clamp(num(opts.light)|0,0,lightNames.length-1),wet:opts.wet===true,manual:opts.manual===true,racingLine:opts.racingLine!==false,handling:clamp(num(opts.handling,1)|0,0,handlingModes.length-1),units:opts.units==='mph'?'mph':'km/h',motion:sat(num(opts.motion,.65)),bloom:sat(num(opts.bloom,.65))
   }
   s.sky=readPlan(data.sky,worldPlan(moments[s.options.light].hour,s.options.wet?'damp':'changing'))
@@ -179,6 +192,22 @@ export class Career {
     this.save()
     return true
   }
+  get challengeStars(){
+    return challengeDefs.reduce((n,def)=>n+starsFor(def,this.data.challenges[def.id]??0),0)
+  }
+  /** Pay the difference between the new and previous rating, including all
+   * skipped stars. Changing cars or clearing a run does not renew prizes. */
+  recordChallenge(site:Pick<ChallengeDef,'id'>,score:number){
+    const def=challengeDefs.find(d=>d.id===site.id)
+    const previous=this.data.challenges[site.id]??0
+    if(!def||!Number.isSafeInteger(score)||score<=previous||score>(def.kind==='speed'?620:1e8))return {best:false,bonus:0}
+    const bonus=challengePrizes[starsFor(def,score)]-challengePrizes[starsFor(def,previous)]
+    this.data.challenges[def.id]=score
+    this.data.cash+=bonus
+    this.data.total+=bonus
+    this.save()
+    return {best:true,bonus}
+  }
   get longestJump(){return Math.max(0,...Object.values(this.data.jumps))}
   recordJump(metres:number){
     const body=this.car.body,best=this.longestJump
@@ -192,14 +221,22 @@ export class Career {
     return {best:metres>best,carBest:true,bonus}
   }
   prize(event:RaceEvent,place=1){
-    const base=event.prize*difficulty[this.options.difficulty].reward
+    if(event.special?.kind==='solo')return {base:0,bonus:0,total:0}
+    const base=event.prize*difficulty[event.special?.kind==='cup'?event.special.difficulty:this.options.difficulty].reward
     const earned=25*Math.round(base*(1-.6*clamp((place-1)/(event.field-1),0,1))/25)
-    const bonus=this.data.records[event.id]?0:1200
+    const bonus=event.special||this.data.records[event.id]?0:1200
     return {base:earned,bonus,total:earned+bonus}
   }
-  record(event:RaceEvent,place:number,time:number):Winnings{
+  record(event:RaceEvent,place:number,time:number,order:number[]=[]):Winnings{
     if(!Number.isFinite(time)||time<=0||!Number.isInteger(place)||place<1||place>event.field)throw new Error('Invalid race result')
     const {base,bonus,total}=this.prize(event,place)
+    if(event.special){
+      const extra=event.special.kind==='cup'?finishRound(this.data.season,event,this.data.current,place,time,order):0
+      this.data.total+=base+extra
+      this.data.cash+=base+extra
+      this.save()
+      return {place,time,firstRun:false,personalBest:false,best:time,base,bonus:extra,total:base+extra,balance:this.data.cash}
+    }
     const prev=this.data.records[event.id],personalBest=!prev||time<prev.time
     const best=personalBest?time:prev.time
     this.data.records[event.id]={place:Math.min(prev?.place??place,place),time:best,runs:(prev?.runs??0)+1,

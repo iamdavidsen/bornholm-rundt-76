@@ -1,10 +1,12 @@
 import type {PerspectiveCamera} from 'three/webgpu'
 import {Vector3} from 'three/webgpu'
 import {type Drive,testAreas} from '../race/drive'
+import {signed} from '../race/ghost'
 import type {Entry} from '../render/fleet'
 import type {Car} from '../drive/physics'
 import type {Controls} from '../input'
 import {categories} from '../race/events'
+import {ChallengeHUD} from './challenges'
 import type {Atlas} from './atlas'
 import {project} from '../race/line'
 import {Directions} from '../race/directions'
@@ -79,6 +81,7 @@ export class Hud {
   private intro=0
   private positionTick=0
   private directions=new Directions()
+  private challenges:ChallengeHUD
   constructor(private drive:Drive,private atlas:Atlas,private controls:Controls){
     this.root.innerHTML=`
     <div class="top-shade"></div>
@@ -86,6 +89,7 @@ export class Hud {
     <div class="hud-top">
       <div id="area" class="location"><div class="hud-title">${bars}<b id="town"></b></div><div id="roadname"></div></div>
       <div id="timing" class="timing"><div id="rank"><strong id="place"></strong><small id="field"></small></div>
+        <div id="pace-clock" hidden><small id="pace-title"></small><b id="pace-delta"></b></div>
         <div class="race-progress"><div class="race-row"><b id="progress"></b><span id="race-time"></span></div>
         <div class="race-strip"><i id="travelled"></i></div><div class="race-row"><span id="lap"></span><span id="splits"></span></div></div>
       </div>
@@ -115,6 +119,7 @@ export class Hud {
     </div>`
     for(const n of this.root.querySelectorAll<HTMLElement>('[id]'))this.node[n.id]=n
     this.root.appendChild(this.dynamics.canvas)
+    this.challenges=new ChallengeHUD(this.root)
     controls.bindTouch(this.root)
   }
   toggleStats(){
@@ -133,9 +138,11 @@ export class Hud {
     this.node.area.hidden=!!r;this.node.timing.hidden=!r
     this.node.nav.hidden=true
     this.node.cash.hidden=!!r||!!d.trial
+    this.node.rank.hidden=!!d.watch
+    this.node['pace-clock'].hidden=!d.watch
     if(r){
       this.node.field.textContent='/ '+r.entrants.length
-      this.node.lap.textContent=r.event.name
+      this.node.lap.textContent=(r.event.special?.kind==='cup'?'R'+(r.event.special.round+1)+' · ':'')+r.event.name
     }
     if(!this.intro&&d.career.data.mileage<550)this.intro=this.clock+.001
     this.promptId=''
@@ -156,7 +163,11 @@ export class Hud {
     this.vector.set(x,d.island.height(x,z)+6.7,z).project(camera)
     const v=this.vector
     const gap=distance(d.car,point)
-    if(v.z>1||v.z<0||Math.abs(v.x)>.97||gap<13){a.hidden=true;return}
+    // On approach the real overhead sign takes over from the distant
+    // label. Keep the much smaller roadside checkpoint flags annotated.
+    const arch=r&&(r.gate.finish||Math.abs(r.gate.s-r.gate.lap*r.event.lapLength)<.001)
+    const fade=arch?41:13
+    if(v.z>1||v.z<0||Math.abs(v.x)>.97||gap<fade){a.hidden=true;return}
     // A checkpoint behind the harbour frontage should not invite the
     // driver to cut through a building. Cast to the base of its flag.
     const eye=camera.position,dx=x-eye.x,dz=z-eye.z,dy=d.island.height(x,z)+3-eye.y
@@ -173,7 +184,7 @@ export class Hud {
     const top=clamp((1-v.y)*50,25,48)
     a.style.left=left.toFixed(2)+'%'
     a.style.top=top.toFixed(2)+'%'
-    a.style.opacity=String(Math.min(sat((gap-13)/16),1-sat((Math.abs(v.x)-.81)/.16)))
+    a.style.opacity=String(Math.min(sat((gap-fade)/16),1-sat((Math.abs(v.x)-.81)/.16)))
     const label=event?event.name:r?.gate.finish?'Finish':'Checkpoint'
     const c=event?categories[event.kind].color:r?.gate.finish?'#fff3d4':'#e2fe5f'
     const html=`<span style="color:${c}">${label}</span>${optDistance(gap,d.career)}<i style="border-top-color:${c}"></i>`
@@ -258,12 +269,18 @@ export class Hud {
       this.lastRadar=this.clock
     }
     this.dynamics.update(c,d.career.options.handling,dt)
+    this.challenges.update(d,!r&&!d.trial)
     this.text('speed',String(optSpeed(c.speed,d.career)))
     this.text('dial-gear',c.gear<0?'R':(manual?'M':'')+String(c.gear))
     n['dial-gear'].classList.toggle('redline',c.rpm>c.spec.redline*.94)
     this.text('surface',c.airTime>.13?'Airborne':c.surface==='asphalt'?'':c.surface)
     if(r){
-      this.text('place',String(r.position))
+      if(d.watch){
+        const diff=d.watch.delta(r),target=d.watch.opponent
+        this.text('pace-title',target?(d.watch.guest?'Guest':'Best')+' '+formatTime(target.time):'Time trial')
+        this.text('pace-delta',diff===null?(target?'—':'Solo'):signed(diff))
+        n['pace-delta'].className=diff===null?'':diff<=0?'quicker':'slower'
+      }else this.text('place',String(r.position))
       const pct=sat(r.player.s/r.event.length)
       n.travelled.style.transform='scaleX('+pct+')'
       const laps=r.event.laps??1
@@ -277,8 +294,8 @@ export class Hud {
         if(count){void n.countdown.offsetWidth;n.countdown.classList.add('pop')}
       }
       n.countdown.classList.toggle('go',r.go)
-      const delta=r.checkpointDelta
-      const split=delta!==null?'  +'+delta.toFixed(2)+' s':r.position===1?'   Leading':''
+      const delta=d.watch?d.watch.split(r):r.checkpointDelta
+      const split=delta!==null?'   '+signed(delta)+' s':!d.watch&&r.position===1?'   Leading':''
       this.text('checkpoint',r.gateFlash>0?'✓   '+r.player.next+' / '+r.event.gates.length+split:'')
       this.text('alert',r.missed?'Missed checkpoint':r.wrongWay>.68?'Wrong way':r.offCourse>.76?'Off course':'')
       this.text('instruction',r.grid?(pad?'Hold RT to launch':this.controls.touch?'Hold gas to launch':'Hold W to launch'):r.wrongWay>.68||r.offCourse>.76?(pad?'X to reset':'R to reset'):'')

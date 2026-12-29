@@ -4,8 +4,9 @@
  */
 import * as THREE from 'three/webgpu'
 import {wetness,twilight} from './lighting'
+import {rollingWheel,wheelProfiles,axleSample} from './rolling'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
-import { abs, attribute, clamp, faceDirection, float, fract, mix, modelViewMatrix,
+import { abs, attribute, clamp, dot, faceDirection, float, fract, mix, modelViewMatrix, screenCoordinate,
   normalLocal, normalView, normalViewGeometry, positionLocal, positionViewDirection,
   smoothstep, step, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 
@@ -47,6 +48,8 @@ export interface WheelPose {
   offset: number
   spin: number
   steer: number
+  /** Independent wheel speed. Zero on a locked wheel. */
+  omega?: number
 }
 
 export interface VehiclePose {
@@ -63,6 +66,8 @@ export interface VehiclePose {
   lights?: boolean
   speed?: number
   rpm?: number
+  soil?: number
+  dust?: number
   cameraDistance?: number
 }
 
@@ -299,19 +304,22 @@ async function makeMap(info: VehicleSpec, lib: BodyLibrary, quality: VehicleQual
 const channels=['lacquer','spray','stitch','sweep','prisms','lathe','gauges','beads'] as const
 type Fields = Record<typeof channels[number],THREE.Texture>
 let fields: Promise<Fields> | undefined
+let deposits:Promise<THREE.Texture>|undefined
+async function dataMap(key:string){
+  const raw=await (await request(key+'.webp')).blob()
+  const image=await createImageBitmap(raw,{premultiplyAlpha:'none',colorSpaceConversion:'none'})
+  const map=new THREE.Texture(image)
+  map.name='Sund / '+key
+  map.flipY=false
+  map.anisotropy=4
+  if(!['sweep','prisms','gauges'].includes(key))map.wrapS=map.wrapT=THREE.RepeatWrapping
+  map.needsUpdate=true
+  return map
+}
 function finishMaps() {
   if(fields)return fields
-  fields=Promise.all(channels.map(async key=>{
-    const raw=await (await request(key+'.webp')).blob()
-    const image=await createImageBitmap(raw,{premultiplyAlpha:'none',colorSpaceConversion:'none'})
-    const map=new THREE.Texture(image)
-    map.name='Sund / '+key
-    map.flipY=false
-    map.anisotropy=4
-    if(!['sweep','prisms','gauges'].includes(key))map.wrapS=map.wrapT=THREE.RepeatWrapping
-    map.needsUpdate=true
-    return [key,map] as const
-  })).then(pairs=>Object.fromEntries(pairs) as Fields).catch(error=>{fields=undefined;throw error})
+  fields=Promise.all(channels.map(async key=>[key,await dataMap(key)] as const))
+    .then(pairs=>Object.fromEntries(pairs) as Fields).catch(error=>{fields=undefined;throw error})
   return fields
 }
 
@@ -413,10 +421,38 @@ class Lamps {
   }
 }
 
+/** The four film inputs are the coverage, dry fraction and measured half
+ * wheelbase and body length. Both body LODs use the same local projection,
+ * independent of the paint atlas and its seams. The fan starts at the back
+ * of each tyre, rises along the sills and wraps up the rear panel. */
+function roadLayer(tile:THREE.Texture,state:THREE.Node<'vec4'>){
+  const p=positionLocal
+  const flank=smoothstep(.43,.88,abs(p.x))
+  const tail=smoothstep(.61,.96,p.z.div(state.w))
+  const fan=(d:THREE.Node<'float'>)=>smoothstep(-.23,.37,d).mul(smoothstep(.46,2.1,d).oneMinus())
+  const jet=fan(p.z.add(state.z)).add(fan(p.z.sub(state.z))).mul(flank)
+  const side=vec2(p.z.mul(.455).add(p.x.mul(.37)),p.y.mul(.606).sub(p.x.mul(.043)))
+  const top=vec2(p.z.mul(.455),p.x.mul(.606))
+  const thrown=mix(texture(tile,side),texture(tile,top),smoothstep(.48,.86,abs(normalLocal.y)))
+  const dry=state.y.mul(wetness.mul(.44).oneMinus())
+  const y=p.y.sub(jet.mul(.155)).sub(tail.mul(.215)).sub(thrown.r.sub(.42).mul(.39))
+  const high=smoothstep(.21,1.18,y).oneMinus()
+  const low=smoothstep(-.12,.62,y).oneMinus()
+  const cloud=low.mul(1.08).add(high.mul(.158)).mul(thrown.r.mul(1.79).add(.11))
+    .mul(dry.mul(.13).add(.87))
+  const spit=thrown.g.mul(2.24).add(thrown.b.mul(.51)).mul(high.mul(.95).add(.05))
+  const amount=cloud.add(spit).mul(state.x).min(.966)
+  const pigment=mix(vec3(.092,.054,.029),vec3(.397,.298,.186),dry)
+  const colour=pigment.mul(thrown.r.mul(.86).add(.69).sub(thrown.g.mul(.32)).add(thrown.b.mul(.35)))
+  const roughness=thrown.r.mul(.139).add(.34).add(dry.mul(.35))
+  return {amount,colour,roughness}
+}
+type Coating=ReturnType<typeof roadLayer>
+
 /** Hero finishes share the two UV sets, bind-space weather masks and
  * ray-baked cavity shading. The final coating is evaluated in car space,
  * so orange peel, brake dust and glove grain follow every moving part. */
-function finishMaterials(fields:Fields, map:THREE.Texture, orm:THREE.Texture, lamps:Lamps) {
+function finishMaterials(fields:Fields, map:THREE.Texture, orm:THREE.Texture, lamps:Lamps,road:Coating) {
   const panel=(name:string)=>new THREE.MeshPhysicalNodeMaterial({
     name,clearcoat:1,roughness:1,metalness:1,side:THREE.DoubleSide
   })
@@ -443,7 +479,7 @@ function finishMaterials(fields:Fields, map:THREE.Texture, orm:THREE.Texture, la
   // Rounded drops and trails cling to the car rather than the camera.
   // Lift the stored tangential gradient into object space, then take only
   // its tangential component at the panel. Mips flatten sub-pixel drops.
-  const beadSpace=p.div(.79)
+  const beadSpace=p.div(1.115)
   const pair=normalLocal.mul(normalLocal)
   const bias=pair.mul(pair).mul(pair)
   const axes=bias.div(bias.x.add(bias.y).add(bias.z).max(.001))
@@ -455,6 +491,7 @@ function finishMaterials(fields:Fields, map:THREE.Texture, orm:THREE.Texture, la
   const gradient=modelViewMatrix.mul(vec4(local,0)).xyz
   const dew=gradient.sub(normalView.mul(gradient.dot(normalView))).mul(wetness)
   const drops=vec3(bx.a,by.a,bz.a).dot(axes).mul(wetness)
+  const dome=vec3(bx.b,by.b,bz.b).dot(axes).mul(wetness)
 
   // Two specular lobes separate the coloured metal flakes from the polished
   // clear layer. The screen print sits under that coat and hides the flakes.
@@ -464,16 +501,19 @@ function finishMaterials(fields:Fields, map:THREE.Texture, orm:THREE.Texture, la
   const paint=ink.rgb.mul(flake.mul(.21).add(.977))
   const film=mix(paint,vec3(.132,.093,.055),dirt.mul(.404))
   const pitted=mix(film,vec3(.356,.301,.214),speck.mul(.57))
-  enamel.colorNode=mix(pitted,vec3(.013,.011,.009),soot.mul(.72)).mul(ao.mul(.55).add(.45))
-    .mul(float(1).sub(wetness.mul(.049)).sub(drops.mul(.32)))
+  const exposed=mix(pitted,vec3(.013,.011,.009),soot.mul(.72))
+  enamel.colorNode=mix(exposed,road.colour,road.amount).mul(ao.mul(.55).add(.45))
+    .mul(float(1).sub(wetness.mul(.075)).sub(drops.mul(.48)).add(dome.mul(.214)))
   enamel.aoNode=ao.mul(.934)
-  enamel.metalnessNode=table.b.add(.092).add(flake.mul(.19)).sub(decal.mul(.17)).sub(age.mul(.13)).saturate()
-  enamel.roughnessNode=clamp(peel.b.mul(.083).add(.163).add(decal.mul(.041)).add(age.mul(.237)),.135,.66)
-  enamel.clearcoatNode=float(1).sub(decal.mul(.096)).sub(age.mul(.58))
+  enamel.metalnessNode=table.b.add(.092).add(flake.mul(.19)).sub(decal.mul(.17)).sub(age.mul(.13))
+    .saturate().mul(road.amount.oneMinus())
+  const baseRough=clamp(peel.b.mul(.083).add(.163).add(decal.mul(.041)).add(age.mul(.237)),.135,.66)
+  enamel.roughnessNode=mix(baseRough.mul(wetness.mul(.19).oneMinus()),road.roughness,road.amount)
+  enamel.clearcoatNode=float(1).sub(decal.mul(.096)).sub(age.mul(.58)).mul(road.amount.mul(.9).oneMinus())
   enamel.clearcoatRoughnessNode=peel.a.mul(.092).add(.068).add(age.mul(.207)).add(decal.mul(.023))
-    .mul(float(1).sub(wetness.mul(.15)).sub(drops.mul(.22))).max(.046)
-  enamel.normalNode=normalView.add(bump.mul(.028)).add(dew.mul(.25)).normalize()
-  enamel.clearcoatNormalNode=normalView.add(bump.mul(.013)).add(dew.mul(1.34)).normalize()
+    .mul(float(1).sub(wetness.mul(.29)).sub(drops.mul(.22))).add(road.amount.mul(.288)).max(.046)
+  enamel.normalNode=normalView.add(bump.mul(.028)).add(dew.mul(.51)).normalize()
+  enamel.clearcoatNormalNode=normalView.add(bump.mul(.013)).add(dew.mul(1.92)).normalize()
   enamel.ior=1.58
 
   // Turned metal and plated trim share a pass. Only the wheel mesh has the
@@ -490,7 +530,9 @@ function finishMaterials(fields:Fields, map:THREE.Texture, orm:THREE.Texture, la
   const iron=mix(ink.rgb.mul(shine),vec3(.121,.138,.158),heat.mul(.24).mul(table.b))
   const spent=mix(iron,vec3(.043,.029,.018),powder.mul(.63))
   const sootLine=step(.002,masks.b).oneMinus()
-  trim.colorNode=mix(spent,vec3(.0013,.0012,.001),sootLine).mul(ao.mul(.73).add(.27))
+  const plating=mix(spent,vec3(.0013,.0012,.001),sootLine)
+  const crust=road.amount.mul(wheel.oneMinus()).mul(.65)
+  trim.colorNode=mix(plating,road.colour,crust).mul(ao.mul(.73).add(.27))
     .mul(wetness.mul(rubber).mul(.29).oneMinus())
   // Number-plate light. Read just the printed plate, preserving its black
   // lacquer, pale lettering and chrome rim. The chassis can pitch or yaw.
@@ -500,9 +542,10 @@ function finishMaterials(fields:Fields, map:THREE.Texture, orm:THREE.Texture, la
   trim.emissiveNode=ink.rgb.mul(vec3(.84,.72,.56)).mul(plate).mul(lamps.plate).mul(spread)
     .mul(twilight.mul(.82).add(.08))
   trim.aoNode=ao
-  trim.metalnessNode=table.b.mul(powder.mul(-.17).add(1))
-  trim.roughnessNode=clamp(table.g.add(peel.a.sub(.5).mul(.083)).add(powder.mul(.147))
+  trim.metalnessNode=table.b.mul(powder.mul(-.17).add(1)).mul(crust.oneMinus())
+  const turned=clamp(table.g.add(peel.a.sub(.5).mul(.083)).add(powder.mul(.147))
     .add(radial.b.sub(.4).mul(rubber).mul(.18)),.103,.94).mul(wetness.mul(rubber).mul(.36).oneMinus())
+  trim.roughnessNode=mix(turned,road.roughness,crust)
   trim.clearcoatNode=table.r.mul(.89)
   trim.clearcoatRoughnessNode=peel.a.mul(.125).add(.075)
   trim.normalNode=normalView.add(bump.mul(rubber.mul(.061).add(.023))).normalize()
@@ -547,9 +590,11 @@ function finishMaterials(fields:Fields, map:THREE.Texture, orm:THREE.Texture, la
   const outside=step(0,faceDirection)
   const alpha=edge.mul(.502).add(.315).add(dirtOnPane.mul(.37)).mul(outside.mul(.75).add(.25))
   const unswept=mix(float(1),sweep.r.mul(.923).add(.077),front).mul(outside)
-  glass.opacityNode=mix(alpha,edge.mul(.34).add(.094),cap).add(drops.mul(unswept).mul(.54)).saturate()
-  glass.colorNode=mix(colour,vec3(.174,.132,.093),dirtOnPane.mul(.35))
-  glass.roughnessNode=peel.a.mul(.068).add(.046).add(dirtOnPane.mul(.185))
+  const flecks=road.amount.mul(unswept).mul(cap.oneMinus())
+  glass.opacityNode=mix(alpha,edge.mul(.34).add(.094),cap).add(drops.mul(unswept).mul(.68))
+    .add(flecks.mul(.81)).saturate()
+  glass.colorNode=mix(mix(colour,vec3(.174,.132,.093),dirtOnPane.mul(.35)),road.colour,flecks)
+  glass.roughnessNode=peel.a.mul(.068).add(.046).add(dirtOnPane.mul(.185)).add(flecks.mul(.32))
   glass.clearcoatRoughnessNode=grain.a.mul(.048).add(.051).add(dirtOnPane.mul(.107))
   glass.normalNode=normalView.add(bump.mul(.0067)).add(dew.mul(unswept).mul(.68)).normalize()
   glass.clearcoatNormalNode=normalView.add(bump.mul(.0031)).add(dew.mul(unswept).mul(1.53)).normalize()
@@ -692,9 +737,12 @@ export class VehicleVisual {
   readonly wheels: Corner[]
   private readonly levels=new Map<number,THREE.Group>()
   private readonly wheelSets=new Map<number,THREE.Mesh[]>()
-  private readonly material: THREE.MeshStandardMaterial
+  private readonly material: THREE.MeshPhysicalNodeMaterial
   private readonly glazing: THREE.MeshPhysicalMaterial
+  private readonly cutoff=uniform(0)
+  private readonly coating=uniform(new THREE.Vector4())
   private readonly finish?: Finish
+  private readonly rolling: ReturnType<typeof rollingWheel>
   private readonly orm: THREE.DataTexture
   private readonly bulbs: Lamps
   private readonly nearest: number
@@ -713,7 +761,7 @@ export class VehicleVisual {
 
   /** Use loadVehicle() to acquire the shared mesh and texture data. */
   constructor(readonly spec: VehicleSpec, readonly quality: VehicleQuality, private readonly lib: BodyLibrary,
-    private readonly paint: PaintRef, map: THREE.Texture, fields?: Fields) {
+    private readonly paint: PaintRef, map: THREE.Texture, profiles: THREE.Texture, tile:THREE.Texture, fields?: Fields) {
     this.nearest=quality==='hero'?0:1
     this.root.name=spec.model+' #'+spec.number+' · '+spec.driver
     this.root.userData.vehicle=spec.id
@@ -722,16 +770,31 @@ export class VehicleVisual {
     this.root.add(this.body)
     this.bulbs=new Lamps(lib.info)
     this.orm=paintTable(lib.info,spec)
-    if(fields)this.finish=finishMaterials(fields,map,this.orm,this.bulbs)
-    const common = {
-      name: this.root.name+' / paint and trim', map, color: 0xffffff,
-      metalness:1,roughness:1,metalnessMap:this.orm,roughnessMap:this.orm,
+    this.coating.value.set(0,0,spec.wheelbase*.5,spec.length*.5)
+    const road=roadLayer(tile,this.coating)
+    if(fields)this.finish=finishMaterials(fields,map,this.orm,this.bulbs,road)
+    this.rolling=rollingWheel(spec.body,lib.info.keys,profiles,map,this.orm,this.finish?.trim,this.coating)
+    // Close rivals keep a wet clear layer, lamp and grime in the single
+    // combined body draw. The red lookup channel identifies paintwork.
+    const table=texture(this.orm,uv(1))
+    const body=step(.93,table.r)
+    const dirty=body.mul(road.amount)
+    const wet=body.mul(wetness)
+    const base=texture(map,uv()).rgb.mul(wet.mul(.075).oneMinus())
+    this.material=new THREE.MeshPhysicalNodeMaterial({
+      name:this.root.name+' / paint and trim',clearcoat:1,metalness:1,roughness:1,
       emissive:0xffffff,emissiveMap:this.bulbs.texture,emissiveIntensity:4.15,
-      vertexColors:true,side:THREE.DoubleSide,
+      vertexColors:true,side:THREE.DoubleSide
+    })
+    this.material.colorNode=mix(base,road.colour,dirty)
+    this.material.metalnessNode=table.b.add(body.mul(.062)).mul(dirty.oneMinus())
+    this.material.roughnessNode=mix(table.g.mul(wet.mul(.32).oneMinus()),road.roughness,dirty)
+    this.material.clearcoatNode=table.r.mul(dirty.mul(.9).oneMinus())
+    this.material.clearcoatRoughnessNode=wet.mul(-.054).add(.134).add(dirty.mul(.288))
+    if(quality==='rival'){
+      const hash=fract(fract(dot(screenCoordinate.xy,vec2(.06711056,.00583715))).mul(52.982))
+      this.material.maskNode=this.rolling.maskNode=hash.greaterThanEqual(this.cutoff)
     }
-    this.material=quality==='hero'
-      ? new THREE.MeshPhysicalMaterial({...common,clearcoat:.87,clearcoatMap:this.orm,clearcoatRoughness:.166})
-      : new THREE.MeshStandardMaterial(common)
     this.glazing=new THREE.MeshPhysicalMaterial({
       name:'Laminated windshield',color:0xffffff,vertexColors:true,
       transparent:true,opacity:.372,depthWrite:false,forceSinglePass:true,
@@ -753,6 +816,10 @@ export class VehicleVisual {
     this.update({})
   }
 
+  fraction(opacity:number){
+    this.cutoff.value=1-opacity
+    this.glazing.opacity=.372*opacity
+  }
   get lod() {return this.current}
   get cockpit() {return this.inside}
   get lampsOn() {return this.lights}
@@ -786,8 +853,9 @@ export class VehicleVisual {
       const geometry=this.lib.geometry(index)
       if (part==='wheel') {
         const set=this.wheels.map(({axle},i)=>{
-          const rim=new THREE.Mesh(geometry,show?.trim??this.material)
+          const rim=new THREE.Mesh(geometry,level===this.nearest?this.rolling:this.material)
           rim.name='Wheel'
+          rim.userData.roll=new THREE.Vector3(0,1,0)
           if (i%2===0) rim.rotation.y=Math.PI
           if (i>=2) rim.scale.x=info.widthRatio
           rim.castShadow=rim.receiveShadow=true
@@ -850,7 +918,7 @@ export class VehicleVisual {
   /** Use a caller-owned local PMREM. A null texture restores scene lighting. */
   setEnvironment(texture:THREE.Texture | null, intensity=1) {
     if (this.released) return
-    const panels=this.finish ? Object.values(this.finish) : [this.material,this.glazing]
+    const panels=this.finish ? [...Object.values(this.finish),this.rolling] : [this.material,this.glazing,this.rolling]
     for (const surface of panels) {
       if (surface.envMap!==texture) {
         surface.envMap=texture
@@ -906,11 +974,16 @@ export class VehicleVisual {
     this.brake=pose.brake??this.brake
     this.lights=pose.lights??this.lights
     this.rpm=pose.rpm??this.rpm
+    this.coating.value.x=pose.soil??this.coating.value.x
+    this.coating.value.y=pose.dust??this.coating.value.y
+    this.glazing.roughness=.127-.048*wetness.value
+    this.glazing.clearcoatRoughness=.112-.042*wetness.value
     this.body.position.y=pose.heave??this.body.position.y
     this.body.rotation.x=pose.pitch??this.body.rotation.x
     this.body.rotation.z=pose.roll??this.body.rotation.z
     this.bulbs.update(this.lights,this.brake)
     if (this.current<2) {
+      const set=this.wheelSets.get(this.current)!
       for (let i=0;i<4;i++) {
         const {steer,axle}=this.wheels[i]
         const q=corners?.[i]
@@ -918,7 +991,9 @@ export class VehicleVisual {
         // Leave the two axle coordinates at the original surveyed pivots.
         steer.position.y=this.spec.wheels[i][1]+(q?.offset??0)
         steer.rotation.y=-(q?.steer??(i<2?this.steer:0))
-        axle.rotation.x=q?.spin??(-this.travel/this.spec.radius)
+        const spin=q?.spin??(-this.travel/this.spec.radius)
+        axleSample(set[i].userData.roll,i%2?1:-1,spin-axle.rotation.x,q?.omega??0)
+        axle.rotation.x=spin
       }
     }
     if (this.current===0) this.dashboard?.update(this.steer,this.brake,this.rpm,this.speed)
@@ -933,6 +1008,7 @@ export class VehicleVisual {
     this.root.clear()
     this.material.dispose()
     this.glazing.dispose()
+    this.rolling.dispose()
     if(this.finish) for(const material of Object.values(this.finish))material.dispose()
     this.bulbs.texture.dispose()
     this.orm.dispose()
@@ -946,8 +1022,9 @@ export async function loadVehicle(id:number, quality:VehicleQuality='hero'): Pro
   const lib=await library(spec.body)
   const ref=borrow(spec,lib,quality)
   try {
-    const [paint,fields]=await Promise.all([ref.map,quality==='hero'?finishMaps():undefined])
-    return new VehicleVisual(spec,quality,lib,ref,paint,fields)
+    const tile=deposits??=dataMap('soiling').catch(error=>{deposits=undefined;throw error})
+    const [paint,profiles,coating,fields]=await Promise.all([ref.map,wheelProfiles(basePath),tile,quality==='hero'?finishMaps():undefined])
+    return new VehicleVisual(spec,quality,lib,ref,paint,profiles,coating,fields)
   } catch (error) {
     release(ref)
     throw error

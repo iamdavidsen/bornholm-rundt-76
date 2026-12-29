@@ -19,6 +19,8 @@ export class Wake {
   private nextFade=0
   private stamp=-1
   private swapped=false
+  private focusX=Infinity
+  private focusZ=Infinity
   constructor(){
     const m=this.map
     m.name='Tyre paths through pasture'
@@ -110,9 +112,28 @@ export class Wake {
     }else this.marks.set(id,{x,z,time:t})
     this.press(x,z,radius,force,u,v)
   }
+  /** Optional, after update(). Use the same small moving field for tracks
+   * in the camera neighbourhood, never recenter it on a distant patrol. */
+  patrol(x:number,z:number,heading:number,width:number,length:number,reverse:boolean){
+    if(Math.max(Math.abs(x-this.focusX),Math.abs(z-this.focusZ))>18)return
+    if(!this.age)this.shift(this.focusX,this.focusZ)
+    const s=Math.sin(heading),c=Math.cos(heading),sign=reverse?-1:1
+    const u=Math.round(127+126*s*sign),v=Math.round(127-126*c*sign)
+    for(let i=-6;i<=6;i++){
+      const a=i*length*.066
+      const px=x+s*a,pz=z-c*a
+      if(i%2===0)this.press(px,pz,width*.51,161,u,v)
+      for(const b of [-.395,.395]){
+        this.press(px+b*width*c,pz+b*width*s,width*.168,255,u,v)
+      }
+    }
+    this.age=255
+    this.map.needsUpdate=true
+  }
   update(cars:readonly Car[],t:number,stamp:number){
     const focus=cars[0]
     if(!focus)return
+    this.focusX=focus.x;this.focusZ=focus.z
     this.swapped=false
     if(this.stamp!==stamp){
       this.marks=new WeakMap()

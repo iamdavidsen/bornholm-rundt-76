@@ -31,7 +31,7 @@ STARTING OUT
 
 Press Enter to leave the title screen. Press E at the Svaneke flags to enter
 First Light and Enter to start. Follow the gates. Brake for red arrows.
-Every finish pays kroner. A first finish adds 1,200 kr. Visit the marked
+Race finishes pay kroner. A first finish adds 1,200 kr. Visit the marked
 landmarks for 450 kr each. Find event starts to unlock fast travel.
 
 G opens the garage. Use left and right for models, up and down for colours.
@@ -60,6 +60,27 @@ the steering unwind as the tail starts to slide.
 Press O and choose Steering. Direct is the default. Quick turns in faster.
 Smooth retains the original response. Handling controls driving assists
 separately. Set Camera motion to zero to disable speed zoom and blur.
+
+THE AIR BATTLE
+
+Invasion is on by default. Watch for airborne fighters over the coast,
+a portal bringing in new ships, and tracer fire from ground patrols.
+Try the runway near Hangar 01 at Rønne or look west from Hammershus
+toward Carrier 87. Choose O and Air show to switch to a peaceful Flypast
+or turn it Off. The battle cannot harm your car or change a race result.
+
+CHAMPIONSHIPS, TIME TRIALS AND REPLAYS
+
+Y opens the four championships. Both drivers earn team points.
+U opens time trials. Race your best run or import a friend's .br76 ghost.
+Z offers eight speed traps and drift zones. Enter from either side.
+
+From a race result, press V for a replay and C to switch cameras.
+Space pauses and resumes. Left and right jump five seconds. Up and down
+change speed. R restarts playback. L jumps to the final eight seconds.
+V hides or restores controls. Esc goes back to the result.
+Replays stay available until you leave the event or start a new race.
+On long races, the recording keeps the last few minutes.
 
 KEYS
 

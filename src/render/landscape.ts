@@ -1,9 +1,11 @@
 import * as T from 'three/webgpu'
+import type {Visibility} from './visibility'
 import type {Network} from '../world/network'
 import type {Island} from '../world/terrain'
 import {PITCH,WIDTH,DEPTH,STRIDE} from '../world/terrain'
 import {ease} from '../math'
 import {makeGroundMaterial} from './roadSurface'
+import {coverGrowth,cornHeight,dryness,type Growth} from './botany'
 
 interface Mark {
   x:number; z:number; dx:number; dz:number; s:number; hw:number; lines:number; mask:number
@@ -52,9 +54,9 @@ class Survey {
     attrs[index]=m.mask
   }
 }
-const colors=['494637','797d38','ae8933','414526','d4be91','706255','887e70','96904b','a18e76','c49d4b'].map(s=>new T.Color('#'+s))
+const colors=['494637','788244','ac944c','56603a','d4be91','786b5d','887e70','929054','a18e76','c79f58'].map(s=>new T.Color('#'+s))
 const SIDE=128, CELLS=SIDE/PITCH
-const LAYOUT=17
+const LAYOUT=18
 interface Chunk{mesh:T.Mesh|null;used:number}
 /** Every LOD has a shared boundary sampled at two metres. The intermediate
  * triangles fan into neighbouring tiles with no curtain or crack at a seam. */
@@ -86,6 +88,7 @@ function pattern(step:number){
 const layouts=[1,2,4,8].map(pattern)
 export class Landscape {
   private survey:Survey
+  private growth:Growth
   private cache=new Map<number,Chunk>()
   private frame=0
   private lastX=-1e5
@@ -95,6 +98,7 @@ export class Landscape {
   readonly group=new T.Group()
   private constructor(private island:Island,net:Network,private material:T.Material) {
     this.survey=new Survey(net)
+    this.growth=coverGrowth(net)
     this.group.name='Bornholm · adaptive terrain'
     this.group.matrixAutoUpdate=false
   }
@@ -119,15 +123,24 @@ export class Landscape {
       const nx=((h[idx-1]??h[idx])-(h[idx+1]??h[idx]))*.005
       const nz=((h[idx-STRIDE]??h[idx])-(h[idx+STRIDE]??h[idx]))*.005
       const inv=1/Math.sqrt(nx*nx+nz*nz+16)
-      const c=colors[cover[idx]]
+      const kind=cover[idx],c=colors[kind]
       buf[k]=x;buf[k+1]=h[idx]*.005;buf[k+2]=z
       buf[k+3]=nx*inv;buf[k+4]=4*inv;buf[k+5]=nz*inv
       buf[k+6]=road[idx]*.0625;buf[k+7]=dirt[idx]*.0625
       buf[k+8]=cover[idx]===5?1:cover[idx]===8?.7:0
       buf[k+9]=cover[idx]===4?1:cover[idx]===6?-1:0
       if(Math.min(road[idx],dirt[idx])<124)this.survey.write(x,z,buf,k+10)
-      const ao=1-this.island.shade[idx]/255
-      buf[k+14]=c.r*ao;buf[k+15]=c.g*ao;buf[k+16]=c.b*ao
+      const occlusion=this.island.shade[idx]/255
+      let ao=1-occlusion,red=1,green=1,blue=1
+      if(kind===1||kind===7||kind===3){
+        const dry=dryness(x,z,kind,occlusion)
+        red=.53+.76*dry;green=1.02-.14*dry;blue=1.15-.27*dry
+      }else if(kind===2||kind===9){
+        ao*=.53+.46*cornHeight(x,z,kind)
+      }else if(kind===4||kind===5){
+        buf[k+17]=this.growth(x,buf[k+1],z,kind,Math.min(road[idx],dirt[idx])*.0625)
+      }
+      buf[k+14]=c.r*ao*red;buf[k+15]=c.g*ao*green;buf[k+16]=c.b*ao*blue
     }
     const geo=new T.BufferGeometry(),v=new T.InterleavedBuffer(buf,LAYOUT)
     geo.setAttribute('position',new T.InterleavedBufferAttribute(v,3,0))
@@ -135,7 +148,9 @@ export class Landscape {
     geo.setAttribute('cover',new T.InterleavedBufferAttribute(v,4,6))
     geo.setAttribute('track',new T.InterleavedBufferAttribute(v,4,10))
     geo.setAttribute('meadow',new T.InterleavedBufferAttribute(v,3,14))
+    geo.setAttribute('growth',new T.InterleavedBufferAttribute(v,1,17))
     geo.setIndex(new T.BufferAttribute(indices,1))
+    geo.computeBoundingBox()
     geo.computeBoundingSphere()
     const mesh=new T.Mesh(geo,this.material)
     mesh.matrixAutoUpdate=false
@@ -177,6 +192,12 @@ export class Landscape {
       if(item.mesh){item.mesh.removeFromParent();item.mesh.geometry.dispose()}
       this.cache.delete(k)
     }
+  }
+  /** Keep resident tiles ready for the mirror and instant look-back.
+   * Layer zero controls only the main draw, unlike Mesh.visible which
+   * the separate mirror scene uses to discover its own terrain. */
+  cull(view:Visibility){
+    for(const mesh of this.active)mesh.layers.mask=!view.enabled||view.seesBox(mesh.geometry.boundingBox!)?1:0
   }
   dispose(){
     for(const tile of this.cache.values())tile.mesh?.geometry.dispose()

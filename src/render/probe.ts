@@ -9,6 +9,7 @@ import {clamp} from '../math'
 
 const colours:Record<string,string>={house1:'#eef0e1',house2:'#d29b4d',house3:'#f3ddb5',
   house4:'#a9472a',house5:'#dda148',house6:'#b84525',bakery:'#e1bc53',inn:'#d19e72',
+  apotek:'#f2eadc',boghandel:'#b05a41',radio:'#dcab66',vaerksted:'#ebe4cc',keramik:'#efb23f',fisk:'#f4ede0',
   farm:'#b43921',smokehouse:'#f1e7ca',hammershus:'#846457',lighthouse:'#715943'}
 const tint=new T.Color(),local=new T.Matrix4(),size=new T.Vector3()
 function batch(scene:T.Scene,geo:T.BufferGeometry,capacity:number){
@@ -74,8 +75,8 @@ export class Reflection {
         const {x:bx,y,z:bz,name,yaw,width:w,depth:d}=b
         const dx=bx-x,dz=bz-z
         if(dx*dx+dz*dz>11664)continue
-        const h=architectureSize[name][2]*b.scale*.77
-        place(boxes,bx,y+h*.5-.4,bz,yaw,w,h+.84,d,colours[name]??'#ece4d3')
+        const style=b.frontage??name,h=architectureSize[style][2]*b.scale*.77
+        place(boxes,bx,y+h*.5-.4,bz,yaw,w,h+.84,d,b.wash??colours[style]??'#ece4d3')
         place(boxes,bx,y+h*1.1,bz,yaw,w*1.04,h*.31,d*.91,'#b54727')
         if(dx*dx+dz*dz<2401)for(let k=-1;k<=1;k++){
           const sin=Math.sin(yaw),cos=Math.cos(yaw)

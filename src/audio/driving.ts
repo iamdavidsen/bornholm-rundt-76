@@ -3,6 +3,7 @@ import type { Car } from '../drive/physics'
 import { clamp, ease, random, sat } from '../math'
 import { Motor } from './motor'
 import { Roadside } from './roadside'
+import { TracksideAir, type CameraEar } from './trackside'
 import { Layer, filter, gain, move, pan, shot, type Banks, type Stage } from './voices'
 
 export interface Listening {
@@ -129,7 +130,7 @@ export class Road {
   private texture = 0
   private blend = 0
 
-  constructor(stage: Stage, private banks: Banks, at: number) {
+  constructor(stage: Stage, private banks: Banks, at: number, entry?: Car) {
     this.wheels = gain(stage.motor, 1)
     this.air = gain(stage.world, 1)
     this.shell = filter(this.air, 12500)
@@ -142,6 +143,12 @@ export class Road {
     this.slipSide = pan(this.wheels)
     this.previous = at
     this.nextBird = at + 2.2 + this.rand()*5
+    if (entry) {
+      // Entering a cockpit during a cut is not itself a landing.
+      this.lastLanding = entry.landing
+      this.lastLoad = surfaceMix(entry).bump
+      this.nextBird = Infinity
+    }
     this.layers = {
       paving: new Layer(banks,'paving',this.tread,at),
       gravel: new Layer(banks,'gravel',this.stoneSide,at),
@@ -290,6 +297,8 @@ const amount = (arg?: number | boolean) => sat(Number(arg ?? 0))
 export class DrivingMix {
   private driver?: Motor
   private road?: Road
+  private track?: TracksideAir
+  private replayView?: 'cockpit' | 'trackside'
   private field = new Map<Car, Motor>()
   private candidates: Candidate[] = []
   private selectionTime = 0
@@ -329,12 +338,12 @@ export class DrivingMix {
 
   constructor(readonly stage: Stage, readonly banks: Banks, readonly roadside = new Roadside()) {}
 
-  private select(at: number, player: Car, others: readonly Car[]) {
+  private select(at: number, player: Car, others: readonly Car[], ear: CameraEar = player) {
     let count = 0
     for (const car of others) {
       if (car === player) continue
-      const x = car.x - player.x, z = car.z - player.z
-      const d2 = x*x + z*z + (car.y - player.y)**2
+      const x = car.x - ear.x, z = car.z - ear.z
+      const d2 = x*x + z*z + (car.y - ear.y)**2
       if (d2 > 140**2) continue
       // Give existing sources a small margin so cars running side by side
       // at the cutoff never chatter in and out of the mix.
@@ -364,7 +373,7 @@ export class DrivingMix {
   frame(at: number, player: Car, others: readonly Car[], options: Listening = {}) {
     const view = options.view?.toLowerCase() ?? 'chase', town = amount(options.town)
     const cabin = view === 'cockpit', heading = options.heading ?? player.heading
-    if (!this.driver || this.driver.car !== player) {
+    if (this.replayView || !this.driver || this.driver.car !== player) {
       this.clear(at)
       this.driver = new Motor(player,this.stage.motor,this.banks,at,0,true)
       this.road = new Road(this.stage,this.banks,at)
@@ -383,11 +392,39 @@ export class DrivingMix {
       amount(options.rain), amount(options.wind), amount(options.night), options.wiperPhase??0)
   }
 
+  /** Reuse the same decoded engine bank and five-voice field budget in
+   * replay. Keep the star car even when a rival passes closer to the mic.
+   * A cut retires the previous shot's delayed pops and impact history. */
+  replay(at: number, player: Car, others: readonly Car[], ear: CameraEar, rate: number, cut: boolean) {
+    if (!(rate > 0)) { this.clear(at); return }
+    const cabin=!!ear.cockpit,view=cabin?'cockpit':'trackside'
+    if (cut || this.replayView !== view || !this.driver || this.driver.car !== player) {
+      this.clear(at)
+      this.replayView=view
+      this.driver = new Motor(player,this.stage.motor,this.banks,at,0,cabin?true:'trackside')
+      if (cabin) this.road = new Road(this.stage,this.banks,at,player)
+      else this.track = new TracksideAir(this.stage,this.banks,at)
+    }
+    if (at >= this.selectionTime || this.count !== others.length) this.select(at, player, others, ear)
+    this.stage.view(at,view,.35*(1-ease((ear.y-player.y-4)/28)))
+    this.driver.update(at,ear,ear.heading,cabin,rate)
+    this.track?.update(at,player,ear)
+    if (this.road) {
+      let wet=0, rain=0
+      for (const w of player.wheels) {wet+=w.damp*.25;rain+=w.rain*.25}
+      this.road.update(at,player,view,wet,0,.2,wet?wet*sprayOnGlass(player,others):0,rain)
+    }
+    for (const motor of this.field.values()) motor.update(at,ear,ear.heading,cabin,rate)
+  }
+
   clear(at: number) {
     this.driver?.stop(at)
     this.road?.stop(at)
+    this.track?.stop(at)
     this.driver = undefined
     this.road = undefined
+    this.track = undefined
+    this.replayView = undefined
     for (const motor of this.field.values()) motor.stop(at)
     this.field.clear()
     this.candidates.length = 0

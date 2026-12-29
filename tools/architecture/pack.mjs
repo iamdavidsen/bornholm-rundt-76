@@ -6,13 +6,14 @@ import { fileURLToPath } from 'node:url'
 import { MeshoptEncoder as encoder, MeshoptSimplifier as simplifier } from 'meshoptimizer'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const work = join(here, '.work')
-const out = process.env.ARCHITECTURE_CHECK ? join(work,'rebuilt') : resolve(here,'../../public/architecture')
+const work = process.env.ARCHITECTURE_WORK || join(here, '.work')
+const out = process.env.ARCHITECTURE_CHECK ? join(here,'.work','rebuilt') : resolve(here,'../../public/architecture')
 await Promise.all([encoder.ready, simplifier.ready])
 const source = JSON.parse(read(join(work,'source.json')))
 const want = process.argv.slice(2)
 const names = want.length ? want : Object.keys(source).filter(name=>!name.endsWith('-sails'))
-const towns = new Set(['house1','house2','house3','house4','house5','house6','inn','bakery','smokehouse'])
+const towns = new Set(['house1','house2','house3','house4','house5','house6','inn','bakery','smokehouse',
+    'apotek','boghandel','radio','vaerksted','keramik','fisk','stadsgaard','vognport','altan'])
 const ships = new Set(['cutter','cutter2','sailboat','sailboat_open'])
 const quays = new Set(['klippebris','havnekran','kornlager','bagfyr','nicolai','gudhjem','pakhus','baadehavn',
     'sildehuset','havnekontor','ishus','davit','gods','garn','jolle','varevogn','lastvogn','redning','sildekasser','landgang'])

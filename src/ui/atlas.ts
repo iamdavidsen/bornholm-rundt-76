@@ -1,3 +1,5 @@
+import {starsFor} from '../race/challenges'
+import {challengePin} from './challenges'
 import {destination} from '../race/sights'
 import type {Drive} from '../race/drive'
 import type {Event as RaceEvent,Category} from '../race/events'
@@ -12,7 +14,7 @@ import type {Entry} from '../render/fleet'
 import {distance,type XZ,clamp,ease} from '../math'
 
 type Pen=CanvasRenderingContext2D
-export const PAD_ID=-1000
+const PAD_ID=-1000,CHALLENGE_ID=-2000
 const field=['#194553','#768359','#a39b68','#375647','#dab782','#7f7368','#ad8570','#899767','#756d5d','#b6a777'].map(s=>parseInt(s.slice(1),16))
 // In the same order as LAND in world/terrain, water through winter wheat.
 // Terrain stays subdued enough for a road, checkpoint or car to read at a glance.
@@ -324,6 +326,18 @@ export class Atlas {
       c.save();c.translate(p.x,p.z);c.rotate(car.heading)
       star(c,0,0,(size-3)/k,selected?colours.amber:colours.paper);c.restore()
     }
+    if(!race&&!d.trial)for(const site of d.challenges.sites){
+      if(distance(car,site)>r/k*1.25)continue
+      const selected=guide?.target.challenge===site.id
+      if(site.kind==='drift'){
+        const zone=path(site.line)
+        stroke(c,zone,colours.dark,11/k)
+        stroke(c,zone,'#66ebe0',6/k)
+      }
+      c.save();c.translate(site.x,site.z);c.rotate(car.heading);c.scale(1/k,1/k)
+      challengePin(c,site,0,0,selected?20:16,starsFor(site,d.career.data.challenges[site.id]??0),selected)
+      c.restore()
+    }
     if(!race)for(const e of d.events){
       const {x,z}=e.marker
       if(distance(car,e.marker)>r/k*1.26)continue
@@ -363,17 +377,39 @@ export class Atlas {
   selected=0
   custom:XZ|null=null
   selectedSpot=-1
+  selectedChallenge=-1
   private icons:{x:number,y:number,r:number,id:number}[]=[]
   private sx(x:number){return (x-this.cx)*this.k+this.w*.5}
   private sy(z:number){return (z-this.cz)*this.k+this.h*.5}
   get practice(){return this.custom===airfield.entrance}
   selectPractice(){
+    this.selectedChallenge=-1
     this.custom=airfield.entrance
     this.selectedSpot=-1
     if(this.zoom>1.1){this.cx=airfield.pad.x;this.cz=airfield.pad.z}
   }
+  get challenging(){return this.selectedChallenge>=0}
+  selectChallenge(i:number){
+    const sites=this.drive.challenges.sites
+    this.selectedChallenge=(i+sites.length)%sites.length
+    this.selectedSpot=-1
+    const site=sites[this.selectedChallenge]
+    this.custom=this.drive.challengeTarget(site)
+    if(this.zoom>1.1){this.cx=site.x;this.cz=site.z}
+  }
+  challenges(){
+    if(this.challenging){this.select(this.selected);return}
+    const d=this.drive
+    let best=Infinity,index=0
+    d.challenges.sites.forEach((s,i)=>{
+      const value=distance(d.car,s)+(starsFor(s,d.career.data.challenges[s.id]??0)===3?16000:0)
+      if(value<best){best=value;index=i}
+    })
+    this.selectChallenge(index)
+  }
   get exploring(){return this.selectedSpot>=0}
   selectSpot(i:number){
+    this.selectedChallenge=-1
     const list=this.drive.places
     this.selectedSpot=(i+list.length)%list.length
     const p=list[this.selectedSpot]
@@ -392,7 +428,7 @@ export class Atlas {
   }
   select(i:number){
     const list=this.drive.events
-    this.selected=(i+list.length)%list.length;this.selectedSpot=-1;this.custom=null
+    this.selected=(i+list.length)%list.length;this.selectedSpot=this.selectedChallenge=-1;this.custom=null
     if(this.zoom>1.1){const m=list[this.selected].marker;this.cx=m.x;this.cz=m.z}
   }
   centre(car=false){
@@ -408,6 +444,11 @@ export class Atlas {
     const z=old/this.zoom-1
     this.move((px-this.w*.5)*z,(py-this.h*.5)*z)
   }
+  label(id:number){
+    if(id===PAD_ID)return airfield.name
+    if(id<=CHALLENGE_ID)return this.drive.challenges.sites[CHALLENGE_ID-id].name
+    return id>=0?this.drive.events[id].name:this.drive.places[-id-1].name
+  }
   hit(x:number,y:number){
     return this.icons.filter(i=>Math.hypot(i.x-x,i.y-y)<i.r+6)
       .sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y))[0]?.id
@@ -416,13 +457,14 @@ export class Atlas {
     const id=this.hit(x,y)
     if(id!==undefined){
       if(id===PAD_ID)this.selectPractice()
+      else if(id<=CHALLENGE_ID)this.selectChallenge(CHALLENGE_ID-id)
       else if(id>=0)this.select(id)
       else this.selectSpot(-id-1)
       return true
     }
     const p={x:this.cx+(x-this.w*.5)/this.k,z:this.cz+(y-this.h*.5)/this.k}
     if(this.drive.island.height(p.x,p.z)<this.drive.island.waterline(p.x,p.z)+.25)return false
-    this.custom=p;this.selectedSpot=-1
+    this.custom=p;this.selectedSpot=this.selectedChallenge=-1
     return true
   }
   render(canvas:HTMLCanvasElement){
@@ -440,20 +482,37 @@ export class Atlas {
     const race=d.events[this.selected]
     const sight=d.places[this.selectedSpot]
     const road=this.custom?path(d.net.navigate(d.car,sight?.approach??this.custom)):this.model.eventPaths[this.selected]
+    const selected=d.challenges.sites[this.selectedChallenge]
+    if(selected&&this.custom&&distance(this.custom,selected)>5){
+      const inroad=d.net.navigate(this.custom,selected)
+      for(const q of inroad)road.lineTo(q.x,q.z)
+    }
     if(sight?.end)road.lineTo(sight.end[0],sight.end[1])
     c.lineJoin=c.lineCap='round'
     stroke(c,road,colours.dark,8/k)
     stroke(c,road,this.custom?colours.amber:categories[race.kind].color,5/k)
+    if(this.challenging)for(const site of d.challenges.sites){
+      const line=path(site.line)
+      stroke(c,line,colours.dark,10/k)
+      stroke(c,line,site.kind==='speed'?colours.amber:'#66ebe0',6/k)
+    }
     c.restore()
     const size=clamp(k*180,11,18)
     const taken=this.icons=[] as {x:number,y:number,r:number,id:number}[]
-    if(!this.exploring)d.events.forEach((e,id)=>{
+    if(this.challenging){
+      d.challenges.sites.forEach((site,i)=>{
+        const x=this.sx(site.x),y=this.sy(site.z)
+        const r=i===this.selectedChallenge?size+5:size+1
+        taken.push({x,y,r,id:CHALLENGE_ID-i})
+        challengePin(c,site,x,y,r,starsFor(site,d.career.data.challenges[site.id]??0),i===this.selectedChallenge)
+      })
+    }else if(!this.exploring)d.events.forEach((e,id)=>{
       const x=this.sx(e.marker.x),y=this.sy(e.marker.z)
       const r=this.selected===id&&!this.custom?size+4:size
       taken.push({x,y,r,id})
     })
     const fx=this.sx(airfield.pad.x),fy=this.sy(airfield.pad.z),ar=size+(this.practice?4:0)
-    if(!this.exploring){
+    if(!this.exploring&&!this.challenging){
     taken.push({x:fx,y:fy,r:ar,id:PAD_ID})
     c.save();c.translate(fx,fy);c.scale(ar/14,ar/14)
     if(this.practice)circle(c,0,0,19,colours.paper)
@@ -464,7 +523,7 @@ export class Atlas {
     }
     // At island scale several landmarks share a few pixels. Keep the current
     // pin fixed, nudge its neighbours and draw a short stem to the true site.
-    const order=d.places.map((_,i)=>i)
+    const order=this.challenging?[]:d.places.map((_,i)=>i)
     if(this.exploring)order.unshift(...order.splice(this.selectedSpot,1))
     for(const i of order){
       const p=d.places[i]
@@ -541,7 +600,7 @@ export class Atlas {
         c.fillText('✓',x+r*.67,y-r*.69+4)
       }
     }
-    if(this.custom&&!this.practice&&!this.exploring){
+    if(this.custom&&!this.practice&&!this.exploring&&(!selected||distance(selected,this.custom)>size*2/k)){
       const x=this.sx(this.custom.x),y=this.sy(this.custom.z)
       circle(c,x,y,12,colours.ink);circle(c,x,y,9,colours.amber);circle(c,x,y,4,colours.ink)
     }

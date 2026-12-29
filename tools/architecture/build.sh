@@ -20,6 +20,7 @@ py="${PYTHON:-../../../.venv-bornholm/bin/python}"
 "$py" elevations.py
 "$py" dusk.py
 node pack.mjs
+../heritage/build.sh
 node --import tsx verify.mjs
 if [ -n "${ARCHITECTURE_CHECK:-}" ]; then
   for f in .work/rebuilt/*.glb .work/rebuilt/*.webp; do

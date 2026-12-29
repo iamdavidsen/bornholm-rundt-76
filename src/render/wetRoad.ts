@@ -1,7 +1,7 @@
 import type * as T from 'three/webgpu'
 import {Break,Fn,If,Loop,dot,float,getScreenPositionAndDepth,getViewPosition,int,mix,reflect,
   smoothstep,uniform,unpackRGBToNormal,uv,vec2,vec3,vec4} from 'three/tsl'
-import {wetness} from './lighting'
+import {eclipse,twilight,wetness} from './lighting'
 
 /** Screen-space reflections for a damp road. Only the wet part of the road
  * carries a positive mask in velocity.b. Reuse the pre-existing lighting
@@ -10,6 +10,7 @@ import {wetness} from './lighting'
 export function wetRoad(camera:T.PerspectiveCamera,lit:T.Node<'vec4'>,beauty:T.TextureNode,
   depth:T.TextureNode,normals:T.TextureNode,flow:T.TextureNode,enabled:T.Node<'float'>){
   const inv=uniform(camera.projectionMatrixInverse)
+  const worldToView=uniform(camera.matrixWorldInverse)
   const projection=uniform(camera.projectionMatrix)
   // WebGPU maps a point D metres ahead to A - B / D. Both A and B
   // change when the driver switches to the short near plane in the
@@ -74,6 +75,26 @@ export function wetRoad(camera:T.PerspectiveCamera,lit:T.Node<'vec4'>,beauty:T.T
           const tap=(coord:T.Node<'vec2'>)=>beauty.sample(coord).level(float(0)).rgb.min(5)
           const reflection=tap(q.xy).mul(.52).add(tap(q.xy.add(spread)).add(tap(q.xy.sub(spread))).mul(.24))
           rgb.assign(mix(rgb,reflection,weight))
+        }).ElseIf(eclipse.w.greaterThan(1).and(twilight.greaterThan(.03)),()=>{
+          // The nearest 32 m remain in charge of car and street reflections.
+          // For a clear ray, intersect a small distant disc around the breach
+          // and sample the actual HDR image, keeping its animated colours.
+          const gate=worldToView.mul(vec4(eclipse.xyz,1)).xyz.toVar()
+          const arm=gate.sub(p),path=dot(arm,ray)
+          const miss=arm.sub(ray.mul(path)).length().div(eclipse.w)
+          If(path.greaterThan(32).and(miss.lessThan(1.59)).and(gate.z.lessThan(-32)),()=>{
+            const q=getScreenPositionAndDepth(p.add(ray.mul(path)),projection).toVar()
+            const edge=q.xy.min(q.xy.oneMinus())
+            const visible=sampleDepth(q).greaterThan(a.sub(b.div(gate.z.negate().mul(.68))))
+            If(visible.and(edge.x.min(edge.y).greaterThan(.008)),()=>{
+              const falloff=smoothstep(.45,1.59,miss).oneMinus()
+              const sheen=wet.mul(twilight).mul(falloff).mul(.34)
+              const tap=(coord:T.Node<'vec2'>)=>beauty.sample(coord).level(float(0)).rgb.min(3.2)
+              const smear=vec2(.00067,.0061)
+              const reflection=tap(q.xy).mul(.52).add(tap(q.xy.add(smear)).add(tap(q.xy.sub(smear))).mul(.24))
+              rgb.assign(mix(rgb,reflection,sheen))
+            })
+          })
         })
       })
     })

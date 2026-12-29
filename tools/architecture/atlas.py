@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 import cv2
 import json
+from street import BLOCKS
 
 HERE=Path(__file__).resolve().parent
 WORK=HERE/'.work'
@@ -41,7 +42,7 @@ HOUSES={
  'house3':(15.,7.,5.57,2.98),'house4':(11.,6.4,3.22,2.82),
  'house5':(13.5,7.,3.39,3.06),'house6':(8.5,6.4,3.09,2.92),
  'bakery':(11.6,6.6,3.573,2.691),'inn':(16.2,7.2,6.126,3.12),
- 'smokehouse':(18.,8.,3.42,1.02)
+ 'smokehouse':(18.,8.,3.42,1.02),**BLOCKS
 }
 
 # The two detached farm wings use the final strip of elevation space.
@@ -54,14 +55,16 @@ WINGS=[
 ]
 
 def assign_facades():
-    # Shelf packing preserves the same texel density in every village street.
+    # Allocate the most pixels to the fronts that carry signs and stock.
+    # Garden walls and gable ends are seen obliquely from the course.
     for scale in range(50,20,-1):
         faces=[]
         for key,(width,depth,eave,rise) in HOUSES.items():
             for i in range(4):
                 a,b=(width,eave) if i<2 else (depth,eave+rise)
-                w=int(np.ceil(a*scale/4))*4+16
-                h=int(np.ceil(b*scale/4))*4+16
+                density=scale*(1 if i==0 else .7 if i==1 else .755)
+                w=int(np.ceil(a*density/4))*4+16
+                h=int(np.ceil(b*density/4))*4+16
                 faces.append((key,i,w,h))
         faces.sort(key=lambda t:(-t[3],-t[2]))
         rows=[]
@@ -229,7 +232,7 @@ def save_atlas(color,relief,orm,emission):
     for name,data,w,h,q in [('Baltic',color,4096,2048,91),('Courses',relief,2048,1024,93),
                             ('Enamel',orm,1024,512,91),('Panes',emission,512,256,91)]:
         img=Image.fromarray(resize(data,w,h))
-        img.save(OUT/(name+'.webp'),method=5,quality=q)
+        img.save(OUT/(name+'.webp'),method=5,quality=q,lossless=name=='Enamel')
 
 if __name__=='__main__':
     cv2.setNumThreads(1)

@@ -1,9 +1,11 @@
+import {challengePanel} from './challenges'
+import {elevation} from './trials'
 import type {Drive} from '../race/drive'
 import {timing,skySummary,weatherMark} from './forecast'
 import type {IslandClock} from '../race/sky'
 import {categories,type Event as RaceEvent} from '../race/events'
 import type {Career} from '../profile'
-import {jumpTargets,difficulty,catalog,showroom,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames} from '../profile'
+import {jumpTargets,difficulty,catalog,showroom,airModes,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames} from '../profile'
 import {VEHICLES,type VehicleSpec} from '../render/vehicles'
 import {SPECS} from '../drive/spec'
 import {distance,formatTime,credits} from '../math'
@@ -27,6 +29,7 @@ export function home(career:Career){
     <h1>Bornholm<br>Rundt <em>’76</em></h1>
     <div class="home-items">
       ${forward('play',career.data.mileage>300?'Continue driving':'Start driving')}
+      ${button('season','Championships','cup','Y','cup-link')}
       <div class="shortcuts">
         ${button('map','Island map','map','M','bare')}
         ${button('garage','Garage','garage','G','bare')}
@@ -108,7 +111,8 @@ export function eventDetails(d:Drive,e:RaceEvent,full=false){
     ${full&&!result?'<small class="bonus">Includes your 1,200 kr first finish bonus</small>':''}
     </div>`
 }
-export function legend(exploring:boolean){
+export function legend(exploring:boolean,challenging=false){
+  if(challenging)return `<span style="color:#ffca44">${icon('bolt')}Speed trap</span><span style="color:#66ebe0">${icon('route')}Drift zone</span>`
   if(exploring)return `<span>${icon('sight')}Landmark</span><span style="color:#ffca44">${icon('sight')}Discovered</span>`
   return Object.entries(categories).map(([k,a])=>`<span style="color:${a.color}">${icon(k as SymbolName)} ${a.short}</span>`).join('')
 }
@@ -122,7 +126,7 @@ export function mapView(d:Drive){
     </div>
     <div class="map-plane">
       <canvas id="island-map" aria-label="Choose a race or mark a destination on Bornholm"></canvas>
-      <div class="map-modes">${button('explore','Explore','sight','L','practice-link explore-link')}${button('practice','Practice','wheel','K','practice-link')}</div>
+      <div class="map-modes">${button('explore','Explore','sight','L','practice-link explore-link')}${button('challenges','Challenges','bolt','Z','practice-link challenge-link')}${button('practice','Practice','wheel','K','practice-link')}</div>
       <div class="map-tools">
         ${tool('zoomIn','plus','Zoom in')}${tool('zoomOut','minus','Zoom out')}
         ${tool('locate','target','Find my car')}${tool('fit','map','See full island')}
@@ -139,6 +143,17 @@ export function mapCard(d:Drive,a:Atlas){
   const clear=d.guide?button('clear','Clear GPS','x','','subtle'):''
   const here=distance(e.marker,d.car)<39
   const tabs=`<div class="map-tabs">${tool('previous','left','Previous event')}<strong>Event &nbsp; ${String(a.selected+1).padStart(2,'0')} &nbsp; / &nbsp; ${d.events.length}</strong>${tool('next','right','Next event')}</div>`
+  if(a.challenging){
+    const site=d.challenges.sites[a.selectedChallenge]
+    const score=d.career.data.challenges[site.id]
+    const stars=d.career.challengeStars
+    return `<div class="map-tabs">${tool('previous','left','Previous challenge')}<strong>Challenge &nbsp; ${a.selectedChallenge+1} &nbsp; / &nbsp; ${d.challenges.sites.length}</strong>${tool('next','right','Next challenge')}</div>
+      ${challengePanel(site,d.career)}
+      <div class="map-actions">${forward('route',d.challengeTarget(site).runUp?'Route to run-up':'Set route')}
+        ${score?button('retryChallenge','Fast travel to run-up','travel','','secondary'):''}${clear}
+      </div>
+      <div class="island-stars">${icon('sight')}<b>${stars} / ${d.challenges.sites.length*3}</b> stars across Bornholm</div>`
+  }
   if(a.practice){
     const best=d.career.longestJump
     const next=jumpTargets.find(goal=>goal.metres>best)
@@ -194,12 +209,12 @@ export function brief(d:Drive,e:RaceEvent){
   return `<div class="veil"></div><div class="dialog racecard">
     <div class="pane-title">${back()}${bank(d.career)}</div>
     <div class="brief-grid">
-      <div>${eventDetails(d,e,true)}</div>
+      <div>${eventDetails(d,e,true)}${elevation(d,e)}</div>
       <div class="right-pane">
         <div class="entry">${roundel(v)}<div><small>${v.team}</small><b>${v.model}</b></div>${tool('garage','garage','Garage','G')}</div>
         ${rivals(d.career)}
         ${timing(d.career.forecast(e.id),'Start conditions')}
-        ${forward('start','Start race')}
+        <div class="grid-entry">${forward('start','Start race')}${button('trials','Time trials','watch','U','bare')}</div>
       </div>
     </div>
   </div>`
@@ -220,6 +235,7 @@ export function finish(d:Drive){
         ${q.bonus?`<div><span>First finish</span><b>${money(q.bonus)}</b></div>`:''}
         <div class="pay-total"><span>Total</span><b>+${money(q.total)}</b></div>
         ${forward('finish','Free roam')}
+        ${button('watch','Watch replay','cameraView','V')}
         <div class="shortcuts">${button('replay','Race again','reset','','bare')}${button('garage','Garage','garage','G','bare')}</div>
       </div>
     </div></div>`
@@ -237,7 +253,7 @@ export function controls(pad:boolean,manual=false){
     ${control(pad?'Y':'C','Change view')}
     ${control(pad?'R3':'Shift','Look back')}
     ${control(pad?'X':'R','Recover car')}
-    ${pad?'':control('K / L','Airfield / Explore')}
+    ${pad?'':control('K / L / Z','Practice / Explore / Challenges')}
     ${control(pad?'Menu':'Esc / P','Pause')}
     ${pad?control('Right stick','Look around'):control('T / F3','Telemetry / Graphics stats')+control('V','Photo mode')+control('I / J','Time preset / Weather')+control('H / N','Headlights / Mute')}
   </div>`
@@ -248,13 +264,15 @@ export function pause(d:Drive,pad:boolean,help=false){
     ${title(help?'How to play':'Paused',r?r.event.name:d.town+' &nbsp; / &nbsp; Free roam')}
     ${help?`<div class="help"><p>Drive to a pair of event flags and press <strong>${pad?'A':d.career.options.manual?'Enter':'E'}</strong> to line up. Follow the arrows through each checkpoint. Brake when the arrows turn red.</p>
     <p>Brake before a bend. Turn in, then add power to slide the rear of a rear-drive car. Ease off or steer into the slide to catch it. Choose Assisted in Settings for help with braking.</p>
-    <p>Finish to earn kroner, even if you come last. Buy new cars and choose your team colours in the garage.</p>
-    <p>Open Explore ${pad?'on the map':'with L'} to find ${d.places.length} landmarks. Each discovery earns 450 kr. Visit race starts and landmarks to unlock fast travel.</p></div>`:''}
+    <p>Race a ghost in Time Trials ${pad?'from Championships':'with U'}. Finish races to earn kroner for new cars. Open Championships ${pad?'from Pause':'with Y'} to compete for driver and team titles. Points are 10, 7, 5, 3, 2 and 1.</p>
+    <p>Open Explore ${pad?'on the map':'with L'} to find ${d.places.length} landmarks. Each discovery earns 450 kr. Visit race starts and landmarks to unlock fast travel.</p>
+    <p>Press ${pad?'Y':'V'} on a result screen to watch the replay. ${pad?'A':'Space'} pauses and ${pad?'Y':'C'} changes cameras. In Settings, choose Air show for Invasion, Flypast or Off.</p>
+    <p>Open Challenges ${pad?'on the map':'with Z'} for speed traps and drift zones. Approach either end and race through both gates. New stars pay up to 1,400 kr per site.</p></div>`:''}
     <div class="action-list">
       ${forward('back',help?'Back':'Resume')}
       ${help?'':r?
       button('replay','Restart race','reset')+button('leave','Leave event','exit'):
-      button('map','Island map','map','M')+button('garage','Garage','garage','G')}
+      button('map','Island map','map','M')+button('season','Championships','cup','Y')+button('garage','Garage','garage','G')}
       ${help?'':button('photo','Photo mode','camera','V')+button('settings','Settings','settings','O')}
       ${!r&&!help?button('home','Title screen','exit','','subtle'):''}
     </div>
@@ -286,6 +304,7 @@ export function settings(d:Drive,backend:string,qualityInfo:string,clock:IslandC
         ${switcher('Gearbox','gearbox',o.manual?'Manual':'Auto',o.manual?'Q / E or D-pad ↓ / ↑ · Auto clutch':'')}
         ${switcher('Audio','sound',o.muted?'Muted':'On')}
         ${slider('Volume','volume',o.volume)}
+        ${switcher('Air show','air',airModes[o.air],['Quiet skies','Jets and ships','Aerial battles and ground patrols'][o.air])}
         <div class="specs settings-data">
           ${stats(optDistance(c.data.mileage,c),'Driven')}
           ${stats(optSpeed(c.data.topSpeed,c)+' '+o.units,'Top speed')}

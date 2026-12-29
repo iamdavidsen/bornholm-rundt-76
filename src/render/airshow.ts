@@ -1,0 +1,95 @@
+import * as T from 'three/webgpu'
+import type {Drive} from '../race/drive'
+import {Airspace,flightLead,service,type AirMode,type Listener} from '../race/airspace'
+import {Hangar,loadSquadron} from './hangar'
+import {Defence} from './defence'
+import {Flotilla} from './flotilla'
+import {SkyFire} from './skyfire'
+import {eclipse} from './lighting'
+import {foldShield,liftHeight,openDoors} from '../world/taxi'
+import type {SkyFrame} from '../world/conditions'
+import type {Stage} from './stage'
+
+/** These assets can finish in any order. A lost optional download
+ * must never interrupt a race or load a bare island in its place. */
+export class AirShow{
+  readonly air:Airspace
+  readonly flotilla:Flotilla
+  hangar?:Hangar
+  defence?:Defence
+  private playback?:Defence
+  private effects?:SkyFire
+  private readonly spill=new T.PointLight(0xffcd86,0,85,2)
+  private loading?:Promise<void>
+  private patrols?:Promise<void>
+  private retry=0
+  private time=0
+  constructor(private stage:Stage,private drive:Drive){
+    // A late squadron download must not change the island's light layout
+    // and invalidate its already compiled rendering pipelines.
+    this.spill.name='Ground spill • Third Light'
+    stage.scene.add(this.spill)
+    this.air=new Airspace(drive.island)
+    this.flotilla=new Flotilla(stage.scene)
+    this.preload(drive.career.options.air)
+  }
+  preload(mode:AirMode){
+    if(mode&&!this.loading){
+      this.loading=loadSquadron().then(data=>{
+        const wing=this.hangar=new Hangar(data,this.air)
+        wing.group.visible=false
+        this.stage.scene.add(wing.group)
+        this.effects=new SkyFire(this.stage.scene,this.spill)
+      }).catch(e=>{this.retry=this.time+10;this.loading=undefined;console.warn('Flight assets',e)})
+    }
+    if(mode===2&&!this.patrols){
+      this.patrols=Defence.create(this.drive).then(ground=>{
+        this.defence=ground
+        ground.group.visible=false
+        this.stage.scene.add(ground.group)
+      }).catch(e=>{this.retry=this.time+15;this.patrols=undefined;console.warn('Island patrols',e)})
+    }
+  }
+  update(dt:number,car:Listener,sky:SkyFrame,camera:T.PerspectiveCamera,mode:AirMode,show:boolean,tier:number,recorded?:Airspace|null){
+    if(recorded!==undefined)mode=recorded?.mode??0
+    this.time+=dt
+    if(mode&&this.time>=this.retry)this.preload(mode)
+    eclipse.value.w=0
+    const active=!!mode&&!show
+    if(this.hangar)this.hangar.group.visible=active
+    if(active&&mode===2&&recorded&&this.defence&&!this.playback){
+      this.playback=this.defence.replayCopy()
+      this.stage.scene.add(this.playback.group)
+    }
+    const units=recorded?this.playback:this.defence
+    if(this.defence)this.defence.group.visible=active&&mode===2&&!recorded
+    if(this.playback)this.playback.group.visible=active&&mode===2&&!!recorded
+    if(!active||!this.hangar){
+      this.effects?.hide()
+      this.flotilla.hide()
+      this.stage.field.doors(0)
+      if(recorded===undefined&&!mode&&this.air.mode)this.air.reset(car,0)
+      return
+    }
+    const a=recorded??this.air
+    if(!recorded){
+      a.cues.length=0
+      const {session,guide,snap}=this.drive
+      const lead=mode!==2?car:session?flightLead(car,session.event.line,session.player.s):
+        guide?flightLead(car,guide.line,guide.s):
+        snap.distance<snap.road.width?flightLead(car,snap.road.line,snap.s,Math.cos(car.heading-snap.heading)<0):car
+      a.advance(dt,lead,mode)
+    }
+    if(mode===2){
+      const g=a.gate
+      eclipse.value.set(g.x,g.y,g.z,g.radius*49)
+    }
+    const range=this.stage.sky.visibility
+    const deckTime=a.time-a.ready.deck+service.deck
+    const ships=this.flotilla.update(camera,sky,this.stage.film.distance,range,liftHeight(deckTime),foldShield(deckTime))
+    this.hangar.update(a,camera,ships,range+120)
+    this.stage.field.doors(openDoors(a.time-a.ready.ronne+service.ronne))
+    if(mode===2)units?.update(a.time,camera.position,a.targets,recorded||!dt?undefined:a.fire,dt?this.stage.wake:undefined,car)
+    this.effects?.update(a,camera,sky,range,tier)
+  }
+}

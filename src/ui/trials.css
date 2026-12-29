@@ -1,0 +1,76 @@
+.cup-title .bare{margin-left:auto;margin-right:2.4rem}
+.grid-entry{display:grid;grid-template-columns:1fr;gap:.22rem}
+.racecard .right-pane{gap:1.04rem}
+.racecard .elevation{color:var(--turq);margin-top:1.24rem}
+.elevation{color:var(--turq)}
+.elevation svg{height:3.47rem;width:100%}
+.elevation>div,.trial-opponent,.trial-best,.trial-final{display:flex;align-items:center;justify-content:space-between}
+.elevation>div{margin-top:.39rem;font-size:.81rem}
+.elevation small{letter-spacing:.07em;color:var(--muted);font-size:.64rem}
+.trial-sheet{border-color:var(--turq);width:min(59rem,94vw)}
+.trial-body{display:grid;grid-template-columns:1fr 1fr;gap:3.5rem;margin-top:1.94rem}
+.trial-body section{display:flex;flex-direction:column}
+.trial-sheet .kicker,.trial-sheet .tag{color:var(--turq)}
+.trial-body .map-tabs{margin-top:0}
+.trial-body .entry{margin-bottom:1.3rem}
+.trial-body .entry b:not(.roundel){font-size:1.27rem}
+.trial-body .tag{margin-bottom:.75rem}
+.trial-body .switches{margin:.94rem 0}
+.trial-body .switches button{font-size:.72rem}
+.trial-body button:disabled{opacity:.42;cursor:default;border-color:transparent}
+.trial-body .secondary{justify-content:center;height:3.27rem;font-size:.83rem}
+.trial-body .primary,.trial-body .shortcuts{margin-top:.83rem}
+.trial-body p{margin:1rem 0 auto;padding-bottom:1.1rem;font-size:.87rem}
+.trial-body .trial-plan{display:flex;gap:1.53rem;align-items:center;border-bottom:1px solid var(--line);margin:1rem 0;padding-bottom:1rem}
+.trial-plan .route-badge{width:7.8rem;height:5.7rem;color:var(--turq)}
+.trial-plan b{font-size:1rem}
+.trial-plan span{font-size:.8rem;display:flex;gap:.53rem;align-items:center;margin-top:.4rem;line-height:1.3}
+.trial-best{gap:1rem;padding-top:.82rem;margin-top:auto;border-top:1px solid var(--line)}
+.elevation+.trial-best{margin-top:1.1rem}
+.trial-opponent,.trial-best{font-size:.85rem;color:var(--muted)}
+.trial-best>b,.trial-opponent>b{color:var(--turq);font-size:1rem}
+.trial-best b{margin-right:auto}
+.trial-best .bare{font-size:.78rem}
+.trial-opponent{font-size:.84rem;min-height:2.8rem;gap:.6rem;padding:.35rem .7rem;border-left:3px solid var(--turq);background:#90d5db0f}
+.trial-sheet h2{margin-top:.8rem}
+.trial-sector{display:grid;grid-template-columns:1fr 1.4fr 1fr;min-height:2.2rem;align-items:center;font-size:.88rem;font-weight:700}
+.trial-sector>small{color:var(--muted);font-size:.63rem}
+.trial-sector>*:nth-child(3){text-align:right}
+.trial-sector+.trial-sector{border-top:1px solid var(--line)}
+.trial-body.summary{font-variant-numeric:tabular-nums}
+.trial-sector+.trial-best{margin-top:.7rem}
+.trial-final h3{font-size:2.6rem;color:var(--gold)}
+.trial-final{margin-bottom:.81rem}
+.trial-body.summary p{margin-top:0}
+.trial-body.summary .secondary{margin-top:.65rem}
+.quicker{color:#8bf2cc}
+.slower{color:#ff9979}
+#pace-clock{height:3.3rem;display:flex;align-items:flex-start;justify-content:center;flex-direction:column;background:#0b1c29b8;border-left:3px solid var(--turq);padding:.41rem .79rem;font-variant-numeric:tabular-nums;gap:.19rem}
+#pace-title{font-size:.6rem;font-weight:800;letter-spacing:.09em}
+#pace-delta{font:var(--heavy);font-size:1.56rem;text-transform:uppercase}
+@media(max-width:850px){
+  .trial-body{gap:1.48rem}
+  .trial-sheet{padding-inline:1.39rem}
+  .trial-plan .route-badge{width:6.25rem}
+  .trial-body .trial-plan{gap:.82rem}
+  .trial-body .switches button{font-size:.66rem}
+}
+@media(max-width:700px),(max-aspect-ratio:4/5){
+  .trial-body{grid-template-columns:1fr;margin-top:.9rem}
+  .cup-title .bare kbd,.cup-title b,.trial-sheet .bank{display:none}
+  .cup-title .bare{margin-right:0;font-size:.78rem;gap:.34rem}
+  .trial-body .map-tabs{margin-bottom:.92rem}
+  .trial-body .entry{margin-bottom:1rem;padding-bottom:.76rem}
+  .trial-body .switches{margin:.78rem 0}
+  .trial-body .switches button{font-size:.8rem}
+  .trial-body .trial-plan{margin:.68rem 0;padding-bottom:.36rem}
+  .trial-sheet h2{font-size:2.3rem}
+  .trial-plan .route-badge{width:7.5rem;height:4.7rem}
+  .trial-body p{margin:.6rem 0;padding:0}
+  .trial-body .elevation svg{height:2.2rem}
+  .elevation+.trial-best{margin-top:.66rem;padding-top:.44rem}
+  #pace-clock{height:2.6rem;padding-inline:.46rem}
+  #pace-title{font-size:.5rem}
+  #pace-delta{font-size:1.15rem}
+}
+@media(max-width:390px){.cup-title .bare{font-size:0}.cup-title .bare svg{width:1.6rem;height:1.6rem}}

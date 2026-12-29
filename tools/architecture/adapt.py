@@ -1,5 +1,6 @@
 """Reduce procedural meshes, project measured materials and build the LOD cuts."""
 from atlas import *
+from street import WASHED
 import ctypes as C
 from math import *
 import sys
@@ -71,6 +72,14 @@ def mapped(name,p,ids,keys,uv,tints,fac,materials,branch,parts,taglist):
           'Black glaze':'glaze','Turf':'leaf','Hollyhocks':'leaf','Zinc':'metal','Iron':'iron'}
     choices=list(ISLANDS)
     material=np.array([choices.index(settings.get(k,'plain')) for k in keys])[materials]
+    if name in WASHED:
+        # Isolate the original wall pigment from mouldings, sash paint,
+        # downpipes and dormer trim. Rendered masonry has its own UV island.
+        shell=(taglist[branch[parts]]=='pitched/poly_yz')&np.isin(keys[materials],['Plaster','Rendered brick'])
+        pigment=tints[shell][0]
+        washed=np.all(np.abs(tints-pigment)<.001,axis=1)&np.isin(keys[materials],['Plaster','Rendered brick'])
+        material[washed]=choices.index('bond')
+        tints[washed]=1.
     shakes=np.array(['cone_shakes/cyl' in key for key in taglist])[branch[parts]]
     material[shakes]=choices.index('shake')
     if name=='smokehouse':material[material==choices.index('tile')]=choices.index('shake')
@@ -203,6 +212,7 @@ def adapt(name):
     stack=has('stack/box')&((dz>.74)|((dx>.83)&(dz>.062)&(dz<.082)))
     if name in HOUSES:
         essential=stack
+        keep|=has('display','blade')&(radius>.057)
     elif name=='farm':
         shell=tagged('poly_yz')|(tagged('pitched/poly_yz')&(dx>7.93))
         plinth=tagged('box')&mat('Granite')&(longest>17.)
@@ -333,6 +343,7 @@ def adapt(name):
     group[text]=2
     group[core]=3
     group[has('tilefield')|tagged('awning')]=4
+    group[has('display','blade','balcony')]=4
     if name.endswith('-sails'):group[:]=4
     if name=='hammershus':
         group[has('/stone','/box','/poly_xz')]=1

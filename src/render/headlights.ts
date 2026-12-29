@@ -24,19 +24,22 @@ const rearLights={
 } as const
 const forward=new T.Vector3(),position=new T.Vector3(),eye=new T.Vector3()
 const right=new T.Vector3(),up=new T.Vector3(),toEye=new T.Vector3()
+const spreadAxis=new T.Vector3()
 
 /** The player’s lamps cast a warm, shallow dipped beam onto the actual
  * lit materials, from the sprung body. A single projected source stands
  * in for the pair. The narrow hot spot fades to a wider pool close in. */
 function projector(){
-  const source=new T.SpotLight(0xffe6c6,0,86,.639,.6,1.66)
+  const source=new T.SpotLight(0xffe6c6,0,108,.639,.6,1.66)
   source.name='Dipped headlights'
   source.shadow.camera.near=.12
   const bulb=uniform(source.position)
   const filter=(coord:T.Node<'vec3'>)=>{
-    const u=abs(coord.x.sub(.5)),v=abs(coord.y.sub(.5))
-    const wash=smoothstep(.014,.183,v).oneMinus().mul(smoothstep(.11,.42,u).oneMinus())
-    const hot=smoothstep(.009,.051,v).oneMinus().mul(smoothstep(.054,.224,u).oneMinus())
+    // The cutoff on the driving side reaches a little farther across
+    // the verge. The reflector's longer lobe stays near the centre line.
+    const u=abs(coord.x.sub(.515)),v=abs(coord.y.sub(.5))
+    const wash=smoothstep(.014,.179,v).oneMinus().mul(smoothstep(.13,.41,u).oneMinus())
+    const hot=smoothstep(.012,.067,v).oneMinus().mul(smoothstep(.047,.197,u).oneMinus())
     // Limit the whiteout on a nearby vertical tail panel while preserving
     // the pool at grazing incidence on gravel or the crown of the road.
     const delta=positionWorld.sub(bulb)
@@ -44,9 +47,13 @@ function projector(){
     // Raked tarmac needs extra throw at speed. Keep specular from the
     // tail and windows of a car in the beam below the central cutoff.
     const flat=smoothstep(.72,.975,abs(normalWorldGeometry.y))
-    const offset=delta.y.mul(delta.y)
-    const plane=smoothstep(.009,.21,offset).mul(flat)
-    const distanceBoost=smoothstep(78,1000,range2).mul(4.5).add(.84)
+    // Measure the height above the local tangent plane. A banking road
+    // or a crown at lamp height should not interrupt the beam. A steep
+    // bank cutting across the beam must not get the full grazing boost.
+    const height=abs(normalWorldGeometry.dot(delta))
+    const plane=flat.mul(height.mul(-.65).add(1.34).clamp(.19,1))
+    const distanceBoost=smoothstep(88,1000,range2).mul(5.25).add(.85)
+      .add(smoothstep(680,3900,range2).mul(19))
     const ground=distanceBoost.mul(range2.mul(.039).min(1))
     const vertical=range2.div(range2.add(555)).mul(.089)
     const face=mix(vertical,ground,plane)
@@ -117,6 +124,25 @@ export class Headlights{
         position.y+right.y*a*w+up.y*b*h,position.z+right.z*a*w+up.z*b*h,col,gain,a,b)
     }
     this.quad(first,first+1,first+2,first+3)
+  }
+  /** Cross section of the cone seen through suspended water. A soft
+   * ribbon faces the eye around the lamp's axis. It uses the same radial
+   * falloff and depth test as the lenses, with no scene fog pass. */
+  private shaft(camera:T.PerspectiveCamera,col:T.Color,power:number,toward:number){
+    toEye.copy(camera.position).sub(position)
+    const reach=Math.min(13.6,toEye.length()*(1.9-1.23*Math.max(0,toward)))
+    if(reach<.34)return
+    spreadAxis.crossVectors(forward,toEye).normalize()
+    for(let i=0;i<=6;i++){
+      const t=(i/6)**1.35,d=t*reach,width=.171+d*.178
+      const k=this.count
+      for(let j=-1;j<=1;j+=2){
+        this.point(position.x+forward.x*d+spreadAxis.x*width*j,
+          position.y+(forward.y-.019)*d+spreadAxis.y*width*j,
+          position.z+forward.z*d+spreadAxis.z*width*j,col,power*(1-t),j,.71*t)
+      }
+      if(i)this.quad(k-2,k-1,k,k+1)
+    }
   }
   private pool(c:Car,rig:VehicleVisual,front:boolean,col:T.Color,amount:number){
     const cs=Math.cos(c.heading),sn=Math.sin(c.heading),sign=front?1:-1
@@ -238,7 +264,8 @@ export class Headlights{
     const needed=frame?Math.max(night,.19*frame.cloud+.32*frame.rain+.35*frame.mist):night
     const twilight=.068+.932*needed
     const glow=1+(frame?.mist??0)*.35
-    for(let i=0;i<entries.length&&this.count<15300;i++){
+    const moisture=(frame?.mist??0)+.41*(frame?.rain??0)
+    for(let i=0;i<entries.length&&this.count<15200;i++){
       const {car,rig}=entries[i],player=i===0
       if(!rig.root.visible)continue
       const d=eye.copy(camera.position).sub(rig.root.position).length()
@@ -259,13 +286,17 @@ export class Headlights{
       }
       const toward=eye.dot(forward)
       const strength=sat((toward-.34)/.65)**3*sat((145-d)/46)
-      if(lit&&strength>.006){
+      const shaft=rig.cockpit?0:moisture*twilight*sat((toward+.95)*3)*sat((1-toward)*40)*sat((81-d)*.035)
+      if(lit&&(strength>.006||shaft>.012)){
         for(const lamp of spec.lamps){
           position.fromArray(lamp).applyQuaternion(rig.body.quaternion)
             .applyQuaternion(rig.root.quaternion).add(rig.root.position).addScaledVector(forward,.084)
-          const r=.34+clamp(d*.009,0,.72)
-          this.lens(r*glow,r*glow,tint,(.12+twilight*.86)*strength)
-          if(needed>.015&&strength>.12)this.lens(2.36*r,.108*r,tint,strength*twilight*.52)
+          if(shaft>.012)this.shaft(camera,tint,shaft*(.103+.14*strength),toward)
+          if(strength>.006){
+            const r=.34+clamp(d*.009,0,.72)
+            this.lens(r*glow,r*glow,tint,(.12+twilight*.86)*strength)
+            if(needed>.015&&strength>.12)this.lens(2.36*r,.108*r,tint,strength*twilight*.52)
+          }
         }
       }
       // Keep the bright centre on the sprung lens when braking, even

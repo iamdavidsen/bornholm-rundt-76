@@ -8,6 +8,7 @@ import {world} from './world'
 import {makeTowns} from '../src/world/towns'
 import {makeFlora} from '../src/world/flora'
 import {makeGeology} from '../src/world/geology'
+import {makeHeritage} from '../src/world/heritage'
 import {makeNorth,beacon,basins,bankDistance} from '../src/world/north'
 import {shapeBeaches} from '../src/world/beach'
 import {Obstacles} from '../src/world/obstacles'
@@ -44,6 +45,7 @@ const line=beach.line.flatMap(p=>[-.49,-.25,0,.25,.49].map(w=>{
 }))
 shapeBeaches(island,network)
 prepareAirfield(island,solid,flora)
+makeHeritage(island,network,towns,solid,flora,geology)
 surveyRoadside(island,network,solid)
 
 test('dunes preserve both edges of White Sands and have no woody plants on open sand',()=>{
@@ -99,13 +101,13 @@ test('each lake has its own recovery height with navigable slopes between the ba
   assert.equal(island.waterline(122,6600),0)
 })
 
-test('all nineteen postcard destinations are accessible, discoveries pay once and travel persists',()=>{
+test('all twenty-three postcard destinations are accessible, discoveries pay once and travel persists',()=>{
   let raw=''
   const store={getItem:()=>raw,setItem:(_key:string,text:string)=>{raw=text}}
   const career=new Career(store)
   const d=new Drive(island,network,solid,career)
   const initial=career.data.cash
-  assert.equal(d.places.length,19)
+  assert.equal(d.places.length,23)
   for(const [index,p] of d.places.entries()){
     assert.equal(d.visit(p),false)
     const target=destination(p)

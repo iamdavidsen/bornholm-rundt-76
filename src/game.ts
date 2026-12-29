@@ -2,9 +2,16 @@ import type {Stage} from './render/stage'
 import {Quality} from './render/quality'
 import {Director} from './render/camera'
 import {RenderPoses} from './render/poses'
+import {RaceTape} from './race/replay'
+import {SkyReplay} from './race/skyReplay'
+import {Telecast} from './render/telecast'
+import {Playback} from './ui/replay'
+import {advance,skyAt,type SkyPlan} from './world/conditions'
 import {FramePacer} from './render/pacing'
 import {Fleet} from './render/fleet'
+import {ChallengeGates} from './render/challenges'
 import {Course} from './render/course'
+import {AirShow} from './render/airshow'
 import {TyreEffects} from './render/tyres'
 import {VEHICLES,type VehicleVisual} from './render/vehicles'
 import {Drive,testAreas} from './race/drive'
@@ -16,11 +23,16 @@ import type {Body} from './drive/spec'
 import {Controls,type Action} from './input'
 import {Career,catalog,showroom,difficulty,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames} from './profile'
 import {roadShutter} from './render/film'
+import {championships,register,finished,roundEvent} from './race/championship'
+import {cupHub,cupResult} from './ui/championship'
+import {Trials} from './ui/trials'
+import {soloEvent} from './race/ghost'
+import {GhostCar} from './render/ghost'
 import {GameAudio} from './audio'
 import {Hud} from './ui/hud'
 import {SavePanel} from './ui/saves'
 import {destination} from './race/sights'
-import {Atlas,PAD_ID} from './ui/atlas'
+import {Atlas} from './ui/atlas'
 import {airfield} from './world/airfield'
 import {type Screen,$,el,bars} from './ui/elements'
 import * as panels from './ui/panels'
@@ -44,6 +56,8 @@ export class Game {
   readonly quality:Quality
   readonly effects:TyreEffects
   readonly course:Course
+  readonly airshow:AirShow
+  readonly gates:ChallengeGates
   readonly atlas:Atlas
   readonly hud:Hud
   private readonly saves:SavePanel
@@ -54,6 +68,11 @@ export class Game {
   private trialBack:Menu[]=[]
   private preview:Car
   private shopping=0
+  private readonly trials:Trials
+  private readonly ghost:GhostCar
+  private cupIndex=0
+  private cupScores=false
+  private cupRestart=false
   private buying=false
   private garagePose=-1
   private time=0
@@ -67,6 +86,10 @@ export class Game {
   private inProgress=false
   private onError:(e:unknown)=>void
   private readonly poses:RenderPoses
+  private recording?:{tape:RaceTape,air:SkyReplay,plan:SkyPlan,base:number,start:number}
+  private playback?:Playback
+  private broadcast?:Telecast
+  private reviewGeneration=-1
   private frameCounter=0
   private inputOverride:((d:Drive)=>DriveInput)|null=null
   constructor(readonly stage:Stage,readonly island:Island,readonly net:Network,readonly career:Career,
@@ -80,11 +103,17 @@ export class Game {
     this.quality=new Quality(stage,career)
     this.camera=new Director(stage.camera,island,stage.obstacles)
     this.controls=new Controls(stage.renderer.domElement)
-    this.fleet=new Fleet(stage.scene,hero)
+    this.fleet=new Fleet(stage.scene,hero,island,net)
     this.course=new Course(stage.scene,island)
+    this.airshow=new AirShow(stage,this.drive)
+    this.gates=new ChallengeGates(stage.scene,island,this.drive.challenges)
     this.effects=new TyreEffects(stage.scene,island)
     this.atlas=new Atlas(this.drive)
     this.hud=new Hud(this.drive,this.atlas,this.controls)
+    this.ghost=new GhostCar(stage.scene)
+    this.trials=new Trials(this.drive,()=>{
+      if(this.screen==='trials'||this.screen==='results'&&this.drive.watch)this.paint()
+    })
     this.saves=new SavePanel(this.drive,()=>this.paint())
     this.event=this.drive.nearby??this.drive.closest
     this.preview=new Car()
@@ -94,7 +123,11 @@ export class Game {
     this.controls.onTouch=()=>document.documentElement.classList.add('touch')
     if(this.controls.touch)this.controls.onTouch()
     this.controls.onWake=()=>{void this.audio.resume()}
-    this.controls.onBlur=()=>{if(this.screen==='play')this.action('pause',false);this.drive.save()}
+    this.controls.onBlur=()=>{
+      if(this.screen==='play')this.action('pause',false)
+      if(this.screen==='replay'){this.playback?.blur();this.syncAudio()}
+      this.drive.save()
+    }
     document.addEventListener('click',e=>{
       const b=(e.target as Element).closest<HTMLElement>('[data-action]')
       if(!b||b.hidden||b.closest('[hidden]'))return
@@ -134,7 +167,7 @@ export class Game {
     const o=this.career.options
     this.audio.setVolume(o.volume)
     this.audio.setMuted(o.muted)
-    this.audio.setPaused(this.screen!=='play')
+    this.audio.setPaused(this.screen!=='play'&&!(this.screen==='replay'&&this.playback?.rate))
   }
   private get display(){return this.screen==='home'||this.screen==='garage'||this.mode.includes('home')||this.mode.includes('garage')}
   private get showId(){return this.screen==='garage'||this.mode.includes('garage')?this.shopping:this.career.data.current}
@@ -157,7 +190,11 @@ export class Game {
     const action=$<HTMLButtonElement>('[data-action="explore"]')
     action.setAttribute('aria-pressed',String(sight))
     action.querySelector('span')!.textContent=sight?'Races':'Explore'
-    el('map-legend').innerHTML=panels.legend(sight)
+    const trying=this.atlas.challenging
+    const challenge=$<HTMLButtonElement>('[data-action="challenges"]')
+    challenge.setAttribute('aria-pressed',String(trying))
+    challenge.querySelector('span')!.textContent=trying?'Races':'Challenges'
+    el('map-legend').innerHTML=panels.legend(sight,trying)
     this.drawMap()
     this.focused=-1
   }
@@ -184,7 +221,7 @@ export class Game {
         const [x,y]=coords(e)
         const i=this.atlas.hit(x,y)
         canvas.style.cursor=i===undefined?'crosshair':'pointer'
-        canvas.title=i===undefined?'':i===PAD_ID?airfield.name:i>=0?this.drive.events[i].name:this.drive.places[-i-1].name
+        canvas.title=i===undefined?'':this.atlas.label(i)
         return
       }
       if(Math.hypot(e.clientX-startX,e.clientY-startY)>5)moved=true
@@ -211,6 +248,8 @@ export class Game {
     let html=''
     const c=this.career,d=this.drive
     switch(this.screen){
+      case 'trials':html=this.trials.view();break
+      case 'season':html=cupHub(d,this.cupIndex,this.cupScores,this.cupRestart);break
       case 'home':html=panels.home(c);break
       case 'garage':html=panels.garage(c,this.shopping,this.buying);break
       case 'brief':html=panels.brief(d,this.event);break
@@ -222,14 +261,17 @@ export class Game {
       case 'pause':html=panels.pause(d,this.controls.gamepad);break
       case 'credits':html=panels.creditsView();break
       case 'saves':html=this.saves.view();break
-      case 'results':html=panels.finish(d);break
+      case 'replay':html=this.playback!.view();break
+      case 'results':html=d.watch?this.trials.result():d.session!.event.special?.kind==='cup'?cupResult(d):panels.finish(d);break
       case 'wait':html='<div class="wait"><div>'+bars+'Lining up</div></div>';break
     }
     this.root.innerHTML=html
     this.focused=-1
     if(this.screen==='garage')this.centreCar()
+    if(this.screen==='replay')this.playback!.bind(this.root)
     if(this.screen==='map')this.initMap()
     if(this.screen==='results'){
+      if(!this.recording?.tape.ready)this.root.querySelector('[data-action="watch"]')?.remove()
       const you=$('.result-row.you',this.root)
       if(you)you.scrollIntoView({block:'nearest'})
     }
@@ -247,9 +289,15 @@ export class Game {
     }
     else if(push&&this.screen!==screen)this.mode.push(this.screen)
     const keepPose=(this.screen==='photo'&&screen==='forecast'||this.screen==='forecast'&&screen==='photo')
+    if(this.screen==='trials'&&screen!=='trials'&&screen!=='garage')this.trials.invalidate()
     if(this.screen==='saves'&&screen!=='saves')this.saves.clear()
     if(this.screen==='photo'&&!keepPose)this.clock.photograph(false)
     if(screen==='photo'&&!keepPose)this.clock.photograph(true)
+    if(this.screen==='replay'&&screen!=='replay'){
+      this.playback=undefined;this.broadcast=undefined
+      this.effects.clear()
+      this.island.setConditions(this.clock.sample())
+    }
     this.screen=screen
     this.controls.setPointer(['garage','photo','play'].includes(screen))
     this.controls.lookX=this.controls.lookY=0
@@ -274,6 +322,7 @@ export class Game {
         this.atlas.select(i>=0?i:this.drive.events.indexOf(this.drive.closest))
         const target=this.drive.guide?.target
         if(target?.name===airfield.name||(!target&&this.drive.atAirfield))this.atlas.selectPractice()
+        else if(target?.challenge)this.atlas.selectChallenge(this.drive.challenges.sites.findIndex(s=>s.id===target.challenge))
         else if(target?.spot)this.atlas.selectSpot(this.drive.places.findIndex(s=>s.id===target.spot))
         else if(target&&!target.id)this.atlas.custom=target
       }
@@ -285,6 +334,7 @@ export class Game {
   private closePanel(){
     if(this.screen==='home')return
     if(this.screen==='results'){this.leave();return}
+    if(this.screen==='season'&&this.cupRestart){this.cupRestart=false;this.paint();return}
     if(this.screen==='forecast'&&this.clock.draft)this.clock.cancel()
     if(this.screen==='garage'&&this.buying){this.buying=false;this.paint();return}
     const back=()=>this.screenTo(this.mode.pop()??'play',false,false)
@@ -299,18 +349,46 @@ export class Game {
     if(this.drive.session===null&&!this.cruise.entrants.length)this.traffic()
     this.screenTo('play',true)
   }
+  private openSeason(index=-1){
+    const c=this.career
+    if(index<0)index=championships.findIndex(cup=>{
+      const run=c.data.season[cup.id]?.entry
+      return run&&!finished(cup,run)
+    })
+    if(index>=0)this.cupIndex=index
+    this.cupScores=this.cupRestart=false
+    this.screenTo('season')
+  }
+  private enterRound(){
+    const d=this.drive,c=this.career,cup=championships[this.cupIndex]
+    if(d.session||d.trial||!cup)return
+    let entry=c.data.season[cup.id]?.entry
+    if(!entry||finished(cup,entry)||this.cupRestart){
+      entry=register(c.data.season,cup,c.data.current,c.options.difficulty)
+      c.save()
+    }
+    if(entry.driver!==c.data.current&&!d.switchVehicle(entry.driver))return
+    this.event=roundEvent(cup,entry,d.events)
+    void this.begin().catch(this.onError)
+  }
   private async begin(){
     if(this.inProgress)return
-    this.island.setConditions(this.clock.start(this.event.id))
-    if(!this.drive.begin(this.event)){
+    const solo=this.event.special?.kind==='solo'
+    if(solo){this.inProgress=true;await this.trials.ready}
+    this.island.setConditions(this.clock.start(this.event.id,!!this.event.special))
+    if(!this.drive.begin(this.event,solo?this.trials.opponent:null,solo&&this.trials.guestActive)){
+      this.inProgress=false
       this.island.setConditions(this.clock.finish())
       return
     }
+    const session=this.drive.session!
+    this.recording={tape:new RaceTape(session,this.island),air:new SkyReplay(this.island),
+      plan:{...this.clock.live},base:this.time,start:session.elapsed}
     this.inProgress=true
     this.screenTo('wait',true)
     this.effects.clear()
     this.fleet.clear()
-    await Promise.all([this.fleet.use(this.career.data.current),
+    await Promise.all([this.fleet.use(this.career.data.current),this.ghost.prepare(this.drive.watch?.opponent),
       this.fleet.prepare(this.drive.session!.ids.filter(id=>id!==this.career.data.current))])
     this.inProgress=false
     this.play()
@@ -318,6 +396,8 @@ export class Game {
   private leave(garage=false){
     this.island.setConditions(this.clock.finish())
     this.drive.end()
+    this.recording=undefined
+    this.ghost.clear()
     this.fleet.clear()
     this.effects.clear()
     this.traffic()
@@ -374,13 +454,14 @@ export class Game {
       this.audio.cue('confirm')
       this.traffic()
       this.drive.message(v.model,v.team+'  /  Nº '+v.number,2.1)
-      if(this.mode.at(-1)==='brief')this.screenTo(this.mode.pop()!,false,false)
+      if(this.mode.at(-1)==='brief'||this.mode.at(-1)==='season'||this.mode.at(-1)==='trials')this.screenTo(this.mode.pop()!,false,false)
       else this.play()
     })
   }
   private route(){
     const a=this.atlas,d=this.drive
-    if(a.custom){
+    if(a.challenging)d.setDestination(d.challengeTarget(d.challenges.sites[a.selectedChallenge]))
+    else if(a.custom){
       const name=a.practice?airfield.name:a.selectedSpot<0?'Waypoint':d.places[a.selectedSpot].name
       d.setDestination(a.exploring?destination(d.places[a.selectedSpot]):{x:a.custom.x,z:a.custom.z,name})
     }else d.routeTo(d.events[a.selected])
@@ -394,6 +475,7 @@ export class Game {
       case 'sound':o.muted=!o.muted;this.syncAudio();break
       case 'guide':o.racingLine=!o.racingLine;break
       case 'gearbox':o.manual=!o.manual;break
+      case 'air':o.air=mod(o.air+delta,3) as 0|1|2;break
       case 'assist':o.handling=mod(o.handling+delta,handlingModes.length);break
       case 'steering':o.steering=mod(o.steering+delta,steeringModes.length);break
       case 'view':o.view=mod(o.view+delta,cameraNames.length);break
@@ -475,6 +557,73 @@ export class Game {
     }
     if(key==='gearUp')key='confirm'
     if(key==='fullscreen'){this.fullscreen();return}
+    if(sc==='replay'){
+      if(key==='cancel'||key==='back'){this.screenTo('results',true);return}
+      if(key==='mute'){c.options.muted=!c.options.muted;c.save()}
+      else this.playback!.action(key)
+      this.syncAudio()
+      return
+    }
+    if(key==='space')return
+    if(sc==='results'&&r&&(key==='watch'||key==='photo'||pad&&key==='camera')){
+      const tape=this.recording?.tape
+      if(!tape?.ready)return
+      this.playback=new Playback(tape,r.event,c)
+      this.broadcast=new Telecast(this.stage.camera,this.island,d.obstacles,tape,r.event)
+      this.screenTo('replay',true)
+      return
+    }
+    if(key==='trials'){
+      if(sc==='trials')this.closePanel()
+      else if(!d.trial&&!r&&(play||sc==='pause'||sc==='home'||sc==='season'||sc==='brief')){
+        this.trials.select(sc==='brief'?this.event:d.closest)
+        this.screenTo('trials')
+        this.audio.cue('click')
+      }
+      return
+    }
+    if(sc==='trials'||sc==='results'&&d.watch){
+      if(this.trials.action(key))return
+      if(sc==='trials'){
+        if(prev||next){this.trials.navigate(dir);this.audio.cue('click');return}
+        if(key==='startTrial'||key==='confirm'&&this.focused<0){
+          this.event=soloEvent(this.trials.event)
+          void this.begin().catch(this.onError)
+          return
+        }
+        if(key==='sun'||key==='forecast'||key==='settings'||key==='map')return
+      }else if(key==='trialSetup'){
+        const guest=this.trials.guestActive
+        this.leave()
+        this.trials.select(this.event,guest)
+        this.screenTo('trials')
+        return
+      }else if(key==='confirm'&&this.focused<0)key='replay'
+    }
+    if(key==='season'){
+      if(sc==='season')this.closePanel()
+      else if(!r&&!d.trial&&(play||sc==='pause'||sc==='home')){this.openSeason();this.audio.cue('click')}
+      return
+    }
+    if(sc==='results'&&r?.event.special?.kind==='cup'){
+      if(key==='nextRound'||key==='confirm'&&this.focused<0){
+        this.leave()
+        this.openSeason(this.cupIndex)
+        return
+      }
+      if(key==='replay')return
+    }
+    if(sc==='season'){
+      if(prev||next||key.startsWith('cup-')){
+        this.cupIndex=prev||next?mod(this.cupIndex+dir,championships.length):+key.slice(4)
+        this.cupScores=this.cupRestart=false
+        this.paint();this.audio.cue('click');return
+      }
+      if(key==='cupTable'){this.cupScores=!this.cupScores;this.paint();return}
+      if(key==='cupReplace'){this.cupRestart=!this.cupRestart;this.paint();return}
+      if(key==='cupStart'||key==='confirm'&&this.focused<0){this.enterRound();return}
+      if(key==='sun'||key==='forecast')return
+    }
     if(sc==='options'&&key==='saves'&&!r&&!d.trial){
       d.save()
       this.screenTo('saves')
@@ -506,6 +655,13 @@ export class Game {
       if(play)d.message(label??'Event forecast','',1.2)
       if(sc==='options'||sc==='photo'||sc==='brief')this.paint()
       return
+    }
+    if(key==='challenges'&&!r&&!d.trial&&(sc==='map'||play||sc==='home')){
+      if(sc!=='map'){
+        this.screenTo('map')
+        if(!this.atlas.challenging)this.atlas.challenges()
+      }else this.atlas.challenges()
+      this.selectEvent();return
     }
     if(key==='explore'&&!r&&(sc==='map'||play||sc==='home')){
       if(sc!=='map'){
@@ -601,7 +757,8 @@ export class Game {
     if(sc==='map'){
       switch(key){
         case 'previous':case 'next':
-          if(this.atlas.exploring)this.atlas.selectSpot(this.atlas.selectedSpot+dir)
+          if(this.atlas.challenging)this.atlas.selectChallenge(this.atlas.selectedChallenge+dir)
+          else if(this.atlas.exploring)this.atlas.selectSpot(this.atlas.selectedSpot+dir)
           else this.atlas.select(this.atlas.selected+dir)
           this.selectEvent();return
         case 'zoomIn':case 'zoomOut':this.atlas.scale(key==='zoomIn'?1.5:1/1.5);this.drawMap();return
@@ -609,6 +766,7 @@ export class Game {
         case 'route':this.route();return
         case 'clear':d.setDestination(null);this.play();return
         case 'skidpad':case 'runway':case 'jumps':if(d.practice(key==='jumps'?'jumps':key==='runway')){this.traffic();this.play()}return
+        case 'retryChallenge':if(d.retryChallenge(d.challenges.sites[this.atlas.selectedChallenge])){this.traffic();this.play()}return
         case 'visit':if(d.visit(d.places[this.atlas.selectedSpot])){this.traffic();this.play()}return
         case 'travel':if(d.travel(d.events[this.atlas.selected])){this.traffic();this.play()}return
         case 'race':this.event=d.events[this.atlas.selected];this.screenTo('brief');return
@@ -653,60 +811,92 @@ export class Game {
       if(this.accumulator<2*FIXED_DT)this.poses.remember(d.car,d.session?.entrants??this.cruise.entrants,d.playerChanged)
       this.island.setConditions(this.clock.tick(FIXED_DT))
       const motion=this.inputOverride?.(d)??command
-      const prize=d.jumps.bonus
+      const prize=d.jumps.bonus||d.challenges.bonus
       d.tick(motion)
-      if(!prize&&d.jumps.bonus)this.audio.cue('gate')
+      if(d.session)this.recording?.tape.record()
+      if(!prize&&(d.jumps.bonus||d.challenges.bonus))this.audio.cue('gate')
       if(!d.session)this.cruise.tick(d.car,FIXED_DT)
       else for(const event of d.session.signals.splice(0)){
         this.audio.cue(event)
         if(event==='return'){this.effects.clear();this.camera.reset()}
       }
       if(d.trial?.time===0){this.returnCar();break}
-      if(d.session?.result){this.screenTo('results',true);break}
+      if(d.session?.result){
+        if(d.watch)this.trials.finish()
+        this.screenTo('results',true);break
+      }
     }
   }
   private render(dt:number){
     const opt=this.career.options,d=this.drive
     const show=this.display,playing=this.screen==='play',photo=this.clock.photography
+    const playback=this.screen==='replay'?this.playback:undefined
+    const review=playback?.advance(dt),frame=review?.frame
+    const sceneDt=review?.dt??(playing?dt:0)
     if(show||playing)this.time+=dt
-    const sky=this.clock.sample()
+    let time=this.time,sky=this.clock.sample()
+    if(frame){
+      const recorded=this.recording!,plan={...recorded.plan}
+      const elapsed=frame.elapsed-recorded.start
+      advance(plan,elapsed)
+      time=recorded.base+elapsed
+      sky=skyAt(plan,undefined,time)
+      if(review?.cut)this.reviewGeneration--
+    }
     // Menus can show real wind and rain without advancing a race or forecast.
-    sky.time=this.time
+    sky.time=time
     this.stage.sky.setConditions(sky)
     this.stage.film.setWet(sky.damp)
     this.stage.film.setBloom(opt.bloom)
     this.island.setConditions(sky)
     if(show&&this.fleet.hero.spec.id===this.showId)this.setPreview()
-    const runs=show?[]:d.session?.entrants??this.cruise.entrants
+    const runs=show?[]:frame?.entrants??d.session?.entrants??this.cruise.entrants
     const {film,camera,shadows,probe}=this.stage
     if(show)this.showroomTime+=dt
     if(playing)this.poses.present(this.accumulator/FIXED_DT,d.playerChanged)
-    this.fleet.update(show?this.preview:d.car,runs,this.time,show,this.poses)
+    if(frame)this.fleet.update(frame.car,runs,time,false,undefined,{event:d.session!.event,elapsed:frame.elapsed})
+    else this.fleet.update(show?this.preview:d.car,runs,time,show,this.poses,d.session??undefined)
     const car=this.fleet.cars[0]
     const hero=this.fleet.hero
-    if(show){
+    if(d.watch&&d.session)this.ghost.show(frame?.elapsed??(d.session.elapsed+this.accumulator-FIXED_DT),car)
+    let cut=false
+    if(review)cut=this.broadcast!.shoot(review.frame,hero,playback!.mode,sceneDt,review.edit,this.controls,opt.motion)
+    else if(show){
       hero.setCockpit(false)
       this.camera.showroom(car,this.showroomTime,dt,this.controls,this.screen==='garage')
     }else if(photo)this.camera.photo(car,hero,dt,this.controls)
     else this.camera.drive(car,hero,opt.view,this.controls,playing?dt:0,opt.motion,d.playerChanged)
-    this.stage.grove.sightline(camera,!show&&!photo&&(opt.view<2||this.controls.rear)?car:undefined)
-    updateWind(this.time,sky.wind)
-    this.course.update(d,windPhase.value,!show&&!photo)
-    if(this.effectStamp!==d.playerChanged){this.effects.clear();this.effectStamp=d.playerChanged}
+    this.stage.grove.sightline(camera,!show&&!photo&&(review?!hero.cockpit:opt.view<2||this.controls.rear)?car:undefined)
+    updateWind(time,sky.wind)
+    this.course.update(d,windPhase.value,!show&&!photo,frame)
+    this.gates.update(car,!show&&!d.session&&!d.trial,sky.night)
+    if(this.effectStamp!==d.playerChanged||review?.cut){this.effects.clear();this.effectStamp=d.playerChanged}
     this.effects.setConditions(sky,hero.cockpit,show?{rig:hero,car}:undefined)
-    this.effects.update(playing?dt:0,camera,show?[]:this.fleet.visible,film.distance,d.obstacles.breakables.active)
-    if(playing)this.stage.wake.update(this.fleet.cars,this.time,d.playerChanged)
+    this.effects.update(sceneDt,camera,show?[]:this.fleet.visible,film.distance,review?undefined:d.obstacles.breakables.active)
+    if(playing||review)this.stage.wake.update(this.fleet.cars,time,review?this.reviewGeneration:d.playerChanged)
+    const battle=review?this.recording!.air.sample(review.frame.elapsed,review.cut)??null:undefined
+    this.airshow.update(sceneDt,car,sky,camera,opt.air,show,this.quality.tier,battle)
+    if(d.session&&this.recording&&(playing||this.screen==='results'&&this.recording.tape.ready)){
+      this.recording.air.record(d.session.result?.time??d.session.elapsed,this.airshow.air)
+    }
     shadows.update(this.fleet.cars,camera)
-    probe.update(hero,this.fleet.visible,this.time,film.distance)
+    probe.update(hero,this.fleet.visible,time,film.distance)
     this.stage.headlights.update(camera,this.fleet.visible,show||this.fleet.lights,opt.light,film.distance,sky)
-    this.stage.mirror.watch(hero,this.fleet.visible,this.time,this.quality.tier,playing,d.playerChanged)
-    const shutter=playing?roadShutter(car.speed,opt.motion,dt):0
-    this.stage.render(this.time,film.distance,shutter)
+    this.stage.mirror.watch(hero,this.fleet.visible,time,this.quality.tier,playing||!!review,review?this.reviewGeneration:d.playerChanged)
+    const shutter=!cut&&sceneDt>0?roadShutter(car.speed,opt.motion,dt):0
+    this.stage.render(time,film.distance,shutter)
+    if(playback){
+      const mic=this.broadcast!.mic
+      this.audio.setPaused(!playback.rate)
+      this.audio.replay(car,this.fleet.cars,mic,playback.rate,cut)
+      this.audio.flight(battle,mic,mic.heading,hero.cockpit)
+    }
     if(this.capturing)this.saveImage()
     if(playing){
       const land=this.island.land(car.x,car.z)
       this.audio.update(car,this.fleet.cars,{view:cameraNames[opt.view],heading:this.camera.heading,
         strikes:d.obstacles.breakables.active,wet:sky.damp,rain:sky.rain,wind:sky.wind,night:sky.night,wiperPhase:this.effects.wiperPhase,town:land==='town'?.9:.05,coast:sat((8-car.y)/6)})
+      this.audio.flight(this.airshow.air,car,this.camera.heading,hero.cockpit)
       this.hud.update(dt,camera,runs)
       this.hud.readout(this.clock.live)
       if(this.hud.showStats)this.hud.stats(this.stage.backend,this.quality.fps,this.quality.label)
@@ -724,7 +914,7 @@ export class Game {
       if(document.hidden){this.lastTime=0;this.pacer.reset();requestAnimationFrame(this.frame);return}
       const real=this.lastTime?(now-this.lastTime)*.001:1/60
       const playing=this.screen==='play'
-      const live=playing||this.screen==='forecast'||this.screen==='photo'||this.screen==='garage'||this.screen==='home'
+      const live=playing||this.screen==='replay'&&!!this.playback?.rate||this.screen==='forecast'||this.screen==='photo'||this.screen==='garage'||this.screen==='home'
       if(!this.pacer.draw(now,live)){requestAnimationFrame(this.frame);return}
       this.lastTime=now
       const dt=clamp(real,0,.17)

@@ -1,3 +1,4 @@
+import {readBook} from './race/championship'
 import {restore,showroom,type Progress} from './profile'
 import {VEHICLES} from './render/vehicles'
 import type {Drive} from './race/drive'
@@ -24,6 +25,9 @@ export function readCareer(text:string,drive:Pick<Drive,'events'|'places'>):Prog
       !Array.isArray(raw.spots)||!Array.isArray(raw.visited)||!raw.records||typeof raw.records!=='object'||
       Array.isArray(raw.records)||!raw.sky||!raw.jumps)throw new Error('Invalid career file')
   const p=restore(JSON.stringify(raw))
+  readBook(raw.season,p.owned,true)
+  if(raw.challenges!==undefined&&(!raw.challenges||typeof raw.challenges!=='object'||Array.isArray(raw.challenges)||
+    Object.keys(raw.challenges).some(id=>!Object.hasOwn(p.challenges,id)||p.challenges[id]!==raw.challenges[id])))throw new Error('Invalid challenge record')
   const events=new Map(drive.events.map(e=>[e.id,e]))
   if(raw.position!==null&&(!p.position||Math.abs(p.position.heading)>1e8))throw new Error('Invalid location')
   if(raw.spots.some((id:unknown)=>!drive.places.some(l=>l.id===id))||

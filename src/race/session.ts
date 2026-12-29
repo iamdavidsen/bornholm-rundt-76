@@ -6,6 +6,7 @@ import {angle,clamp,distance,random,shuffled} from '../math'
 import {VEHICLES} from '../render/vehicles'
 import {Career,difficulty,type Winnings} from '../profile'
 import {Driver} from './ai'
+import {currentRound,entrants as cupEntries,grid as cupGrid} from './championship'
 import type {Island} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
 
@@ -37,6 +38,7 @@ function invitations(event:RaceEvent):readonly Body[]{
 }
 
 export function entryList(event:RaceEvent,player:number){
+  if(event.field===1)return [player]
   const paired=event.field===20
   const headliner=event.rival??1
   const opponent=headliner===player?(player===0?1:0):headliner
@@ -83,10 +85,14 @@ export function entryList(event:RaceEvent,player:number){
   return ids
 }
 export class Session {
+  readonly ids:number[]
   readonly entrants:Competitor[]
   readonly player:Competitor
   /** Active traffic for driver perception. Finishers stay in entrants for scoring. */
   readonly cars:Car[]
+  private readonly commands:DriveInput[]=[]
+  private readonly beforeGate:number[]=[]
+  private readonly beforeSide:number[]=[]
   elapsed=-3.19
   signals:Signal[]=[]
   result:Winnings|null=null
@@ -98,14 +104,19 @@ export class Session {
   private count=4
   private prevAngle=0
   constructor(readonly event:RaceEvent,private career:Career,private island:Island,
-      private obstacles:Obstacles,readonly ids=entryList(event,career.data.current)){
-    const dif=difficulty[career.options.difficulty].value
-    this.entrants=ids.map((id,i)=>{
+      private obstacles:Obstacles,ids?:number[]){
+    const round=currentRound(career.data.season??{},event,career.data.current)
+    this.ids=ids??(round?cupGrid(round.cup,round.entry):entryList(event,career.data.current))
+    // A reverse grid changes track position. The original opponent keeps
+    // their skill even if winning the previous round put them at the back.
+    const rival=round?cupEntries(round.cup,round.entry.driver)[0]:this.ids[0]
+    const dif=difficulty[event.special?.kind==='cup'?event.special.difficulty:career.options.difficulty].value
+    this.entrants=this.ids.map((id,i)=>{
       const s=3+(event.field-i-1)*3.94
-      const offset=event.field===2?1.95:1.75
+      const offset=event.field===1?0:event.field===2?1.95:1.75
       const p=sample(event.line,s,(i%2===0?-1:1)*offset)
       const car=new Car(VEHICLES[id].body).reset(p.x,p.z,p.heading,island.ground)
-      const pace=id===career.data.current?undefined:new Driver(event.line,i,dif,island.ground)
+      const pace=id===career.data.current?undefined:new Driver(event.line,i,dif,island.ground,id,id===rival)
       return {id,s,car,pace,next:0,finish:0,timeLost:0,resets:0,hiddenFor:0,gateTimes:[]}
     })
     this.player=this.entrants.find(e=>e.id===career.data.current)!
@@ -167,7 +178,23 @@ export class Session {
       this.signals.push('return')
     }
   }
-  private locate(entry:Competitor,dt:number){
+  /** A pack can travel more than 60 m during a recovery. Never restore
+   * contact while another car still occupies the returning chassis. */
+  private canRejoin(entry:Competitor){
+    const c=entry.car,sin=Math.sin(c.heading),cos=Math.cos(c.heading)
+    for(const other of this.entrants){
+      if(other===entry||other.finish)continue
+      const b=other.car,x=b.x-c.x,z=b.z-c.z
+      if(x*x+z*z>36||Math.abs(c.y-b.y)>1.16)continue
+      const angle=b.heading-c.heading
+      const along=Math.abs(Math.cos(angle)),across=Math.abs(Math.sin(angle))
+      const width=(c.spec.width+b.spec.width*along+b.spec.length*across)*.5
+      const length=(c.spec.length+b.spec.length*along+b.spec.width*across)*.5
+      if(Math.abs(x*cos+z*sin)<width+.14&&Math.abs(x*sin-z*cos)<length+.25)return false
+    }
+    return true
+  }
+  private locate(entry:Competitor,dt:number,previousNormal:number,previousSide:number){
     const c=entry.car
     const {line,gates}=this.event
     const gate=gates[entry.next]
@@ -177,10 +204,17 @@ export class Session {
     const dx=c.x-gate.x,dz=c.z-gate.z
     const normal=dx*Math.sin(gate.heading)-dz*Math.cos(gate.heading)
     const lateral=dx*Math.cos(gate.heading)+dz*Math.sin(gate.heading)
-    // An actual gate plane crossing, in order. Overshoot allowance covers a fast fixed tick.
-    if(entry.s>gate.s-3.1&&normal>=-.18&&normal<5&&Math.abs(lateral)<=gate.radius){
+    // Sweep the transponder across the timing beam. The instant of
+    // intersection determines both the side clearance and the split.
+    // Entering from the side beyond a flag or reversing over the stripe
+    // cannot count, even if a car finishes its tick between the posts.
+    const crossed=previousNormal<=0&&normal>=0&&normal>previousNormal
+    const u=crossed?-previousNormal/(normal-previousNormal):0
+    const side=previousSide+(lateral-previousSide)*u
+    if(crossed&&entry.s>gate.s-Math.max(3.1,gate.radius)&&Math.abs(side)<=gate.radius){
+      const split=this.elapsed-dt*(1-u)
       entry.next++
-      entry.gateTimes.push(this.elapsed)
+      entry.gateTimes.push(split)
       if(entry===this.player){
         this.gateFlash=.85
         this.missed=false
@@ -188,15 +222,18 @@ export class Session {
       }
       entry.timeLost=0
       if(gate.finish){
-        entry.finish=this.elapsed
+        entry.finish=split
         entry.s=this.event.length
-        // A finisher is already invisible and collision-free. Leaving its
-        // frozen pose in the avoidance list can block both lanes at the line.
+        // The renderer handles the run-out. Stop exposing a frozen
+        // transponder to the drivers that still need to cross.
         this.cars.splice(this.cars.indexOf(c),1)
         return
       }
     }
-    const missed=entry.next<gates.length&&entry.s>gates[entry.next].s+7
+    // Projection onto an open route saturates exactly at the finish.
+    // Keep measuring along the terminal tangent for missed flags.
+    const missed=entry.next<gates.length&&(entry.s>gates[entry.next].s+7||
+      gate.finish&&entry.s>gate.s-gate.radius&&normal>7)
     // Across open ground the flags define the course. Drivers can choose
     // their approach to the next gate, including a wider entry to a bend.
     const corridor=this.event.kind==='cross'&&!entry.pace?68:25
@@ -231,16 +268,30 @@ export class Session {
       }
       return
     }
-    const player=this.player
-    for(const entry of this.entrants){
+    const player=this.player,list=this.entrants
+    // Everyone observes the same instant. At 200 km/h integrating one
+    // car before its neighbour would move it almost half a metre ahead.
+    for(let i=0;i<list.length;i++){
+      const entry=list[i]
       if(entry.finish)continue
-      entry.hiddenFor=Math.max(0,entry.hiddenFor-dt)
-      const cmd=entry===player?input:entry.pace?.update(entry.car,entry.s,this.cars,player.s,dt)??stopped
-      entry.car.step(cmd,this.island.ground,dt)
+      if(entry.hiddenFor>0){
+        entry.hiddenFor=Math.max(0,entry.hiddenFor-dt)
+        if(!entry.hiddenFor&&!this.canRejoin(entry))entry.hiddenFor=.12
+      }
+      const gate=this.event.gates[entry.next]
+      const dx=entry.car.x-gate.x,dz=entry.car.z-gate.z
+      const sn=Math.sin(gate.heading),cs=Math.cos(gate.heading)
+      this.beforeGate[i]=dx*sn-dz*cs
+      this.beforeSide[i]=dx*cs+dz*sn
+      this.commands[i]=entry===player?input:entry.pace?.update(entry.car,entry.s,this.cars,player.s,dt)??stopped
+    }
+    for(let i=0;i<list.length;i++){
+      const entry=list[i]
+      if(entry.finish)continue
+      entry.car.step(this.commands[i],this.island.ground,dt)
       const impact=this.obstacles.solve(entry.car)
       if(entry===player)this.impact=Math.max(this.impact,impact)
     }
-    const list=this.entrants
     for(let i=0;i<list.length;i++){
       const a=list[i]
       if(a.finish||a.hiddenFor>0)continue
@@ -251,10 +302,11 @@ export class Session {
         if(a===player||b===player)this.impact=Math.max(this.impact,hit)
       }
     }
-    for(const e of list)if(!e.finish)this.locate(e,dt)
+    for(let i=0;i<list.length;i++)if(!list[i].finish)this.locate(list[i],dt,this.beforeGate[i],this.beforeSide[i])
     if(this.player.finish){
       this.signals.push('finish')
-      this.result=this.career.record(this.event,this.position,this.player.finish)
+      const order=this.event.special?.kind==='cup'?this.standings.map(row=>row.id):undefined
+      this.result=this.career.record(this.event,this.position,this.player.finish,order)
     }
   }
 }

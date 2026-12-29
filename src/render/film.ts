@@ -8,6 +8,7 @@ import {clamp,ease} from '../math'
 import {print} from './printstock'
 import {SUN,twilight,wetness,halation,airWater,lightPower} from './lighting'
 import {wetRoad} from './wetRoad'
+import {wheelExposure} from './rolling'
 
 /** Fraction of the measured frame's motion covered by the virtual shutter.
  * Exposures are about 3.8 ms at 100 km/h and 9 ms at 200 with default motion.
@@ -205,15 +206,21 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
   let previousNear=camera.near,previousFov=camera.fov
   const previousKey=SUN.clone()
   const eye=camera.position.clone(),orientation=camera.quaternion.clone()
+  let havePose=false,previousTime=0
   function render(t:number,motion:number){
     // At a fixed hour the user can replace sun with cloud without
     // changing the shadow direction, wetness or lamp strength.
     const power=lightPower()
-    const cut=(Math.abs(power-previousPower)>.216||Math.abs(previousLight-twilight.value)>.128||Math.abs(previousWet-wetness.value)>.26||
-      previousKey.dot(SUN)<.994||Math.abs(previousAir-airWater)>.27||
-      previousNear!==camera.near||Math.abs(camera.fov-previousFov)>1.35||
+    const lightingCut=Math.abs(power-previousPower)>.216||Math.abs(previousLight-twilight.value)>.128||
+      Math.abs(previousWet-wetness.value)>.26||previousKey.dot(SUN)<.994||Math.abs(previousAir-airWater)>.27
+    const cameraCut=!havePose||previousNear!==camera.near||Math.abs(camera.fov-previousFov)>1.35||
       eye.distanceToSquared(camera.position)>400||
-      Math.abs(orientation.dot(camera.quaternion))<.954)
+      Math.abs(orientation.dot(camera.quaternion))<.954
+    // The fallback reprojects camera motion in this frame's colour only.
+    // It has no history to discard on an exposure change. Both paths
+    // need two valid poses before they can open the motion shutter.
+    const cut=cameraCut||(cinematic&&lightingCut)
+    havePose=true
     // Scene depths are in [0,1]. Reject every history sample for exactly
     // one frame, including the thin bright edges the resolver normally locks.
     if(cut)limits.value.set(-2,2)
@@ -237,6 +244,8 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
     eye.copy(camera.position)
     orientation.copy(camera.quaternion)
     shutter.value=cut?0:clamp(motion,0,2.2)
+    wheelExposure.value=Math.min(.022,shutter.value*clamp(t-previousTime,0,1/6))
+    previousTime=t
     if(!flow){
       edgeExposure.value=edgeEnabled?shutter.value*.82:0
       toPrior.value.multiplyMatrices(previousVP,camera.matrixWorld)

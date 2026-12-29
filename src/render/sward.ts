@@ -7,6 +7,8 @@ import {positionLocal,positionGeometry,uniform,vec3,sin,normalView,faceDirection
 import {type Island,PITCH,STRIDE} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
 import {random,TAU,clamp,ease,sat} from '../math'
+import {grainGrowth,standColours,type Growth} from './botany'
+import {LivingGrass} from './treeMaterials'
 
 /** Thin grain where a field runs into a rock cut. Both the nearby
  * stalks and distant cards use this boundary, leaving open fields alone. */
@@ -37,20 +39,21 @@ class Geometry {
 }
 /** Curled blades, seed heads, low clover and little daisy clusters.
  * Patch normals bend toward the sky, mimicking two-sided back lighting. */
-function blades(seed:number,crop=false,bloom=false){
+function blades(seed:number,crop=false,bloom=false,dune=false){
   const g=new Geometry(),rng=random(seed)
-  const palette=(crop?['d9a441','ba852b','a88843','edd68a','aa7022']:
-    ['617627','95a343','6a7131','70752d','777137','445b21','899250','b59449','b5a15b']).map(s=>new T.Color('#'+s))
+  const palette=(crop?['c9a35a','af8e3d','9b9147','e3cd8e','a47e32']:
+    dune?['6b8654','7a884c','d2b571','918f57','c5b879','a6a870','819061']:
+    ['4c7334','829348','5e732e','63783d','6a8044','3f5729','799343','9c9950','b1aa67']).map(s=>new T.Color('#'+s))
   const petals=['faecd3','fabc26','cbccd8','fffed9','db4f16'].map(s=>new T.Color('#'+s))
   const petal=petals[seed%petals.length]
-  for(let i=0;i<(bloom?22:crop?64:78);i++){
-    const a=TAU*rng(),r=Math.sqrt(rng())*.66
+  for(let i=0;i<(bloom?16:crop?51:dune?52:57);i++){
+    const a=TAU*rng(),r=Math.sqrt(rng())*(dune?.327:.66)
     const x=Math.cos(a)*r,z=Math.sin(a)*r
-    const h=(crop?.85+rng()*.27:.36+rng()*.93)*(bloom?1.12:1-r*.37)
-    const w=bloom?.008:crop?.013:.006+.016*rng()
+    const h=(crop?.85+rng()*.27:.36+rng()*.93)*(bloom?1.12:1-r*(dune?.91:.37))
+    const w=bloom?.004:crop?.009:dune?.004+.007*rng():.004+.012*rng()
     const c=palette[Math.floor(rng()*palette.length)]
     const bend=(crop?.026:.034)+rng()*(crop?.058:bloom?.123:.23)
-    const phi=rng()*TAU
+    const phi=dune?a+(rng()-.5)*1.58:rng()*TAU
     const bx=bend*Math.sin(phi)+x*.122,bz=bend*Math.cos(phi)+z*.122
     const dx=Math.cos(phi)*w,dz=-Math.sin(phi)*w
     const k=g.p.length/3,shade=.42+rng()*.65
@@ -64,7 +67,7 @@ function blades(seed:number,crop=false,bloom=false){
       }
     }
     g.faces.push(k,k+1,k+3,k,k+3,k+2,k+2,k+3,k+4)
-    if(crop&&rng()<.46){
+    if((crop||dune)&&rng()<(crop?.43:.15)){
       // A tapered ear follows the bow of its stem. Thin crossed planes
       // retain the seed silhouette from a low camera and seen end-on.
       const lean=.031+rng()*.045,scl=.77+rng()*.55
@@ -74,23 +77,31 @@ function blades(seed:number,crop=false,bloom=false){
         for(let j=0;j<4;j++){
           const side=j===1?1:j===3?-1:0
           const t=j===0?0:j===2?1:.46
-          const width=scl*.014*side
+          const width=scl*(dune?.0056:.009)*side
           g.p.push(u+lean*Math.sin(phi)*t+Math.cos(twist)*width,h+scl*(t*.132-.017),
             v+lean*Math.cos(phi)*t-Math.sin(twist)*width)
           g.n.push(.42*Math.sin(twist),.91,.42*Math.cos(twist))
-          g.color(c,(.93+t*.68)*shade)
+          g.color(c,(.93+t*.74)*shade)
         }
         g.faces.push(o,o+1,o+2,o,o+2,o+3)
       }
     }else if(bloom&&rng()<.66){
-      const o=g.p.length/3
-      const u=x+bx,v=z+bz,b=.022+rng()*.029
+      const u=x+bx,v=z+bz,b=.016+rng()*.016
+      const hue=seed===254?new T.Color(0x301c15):new T.Color(0xf6b33c)
+      // A tiny disk of florets within separate spoon-shaped petals.
+      // The slight droop and tilt keep a side-lit flower visible in profile.
+      const lean=rng()-.5,tilt=rng()-.5
       for(let j=0;j<6;j++){
-        const t=TAU*j/6
-        g.p.push(u+Math.cos(t)*b,h+Math.sin(t)*.021,v+Math.sin(t)*b)
-        g.n.push(0,1,0)
-        g.color(petal,1.67*shade)
-        if(j>=2)g.faces.push(o,o+j-1,o+j)
+        const o=g.p.length/3
+        for(let l=0;l<4;l++){
+          const t=TAU*(j+[.5,.91,.09,-.5][l])/6
+          const radius=l===3?0:l===0?.34:1
+          const px=Math.cos(t)*radius,pz=Math.sin(t)*radius
+          g.p.push(u+px*b,h+b*(lean*px+tilt*pz+.21*radius),v+pz*b)
+          g.n.push(-lean+.19*px,.96,-tilt+.19*pz)
+          g.color(l===3?hue:petal,(1.13+radius*.42)*shade)
+        }
+        g.faces.push(o,o+1,o+2,o,o+2,o+3)
       }
     }
   }
@@ -119,8 +130,8 @@ function grit(seed:number,dark=false){
   }
   return g.toGeometry()
 }
-type Patch={used:number,groups:Float32Array[]}
-export function makeSward(island:Island,obstacles:Obstacles,wake:Wake){
+type Patch={used:number,groups:Float32Array[],tints:(Float32Array|null)[]}
+export function makeSward(island:Island,obstacles:Obstacles,wake:Wake,growth:Growth){
   const group=new T.Group()
   group.name='Near ground cover'
   const limit=uniform(32)
@@ -128,18 +139,21 @@ export function makeSward(island:Island,obstacles:Obstacles,wake:Wake){
     .mul(.83).add(sin(positionLocal.x.mul(.33).sub(positionLocal.z.mul(1.32)).add(windPhase.mul(1.84))).mul(.62).mul(gust))
   const far=smoothstep(limit.mul(.64),limit,positionLocal.sub(cameraPosition).length())
   const tip=positionGeometry.y
-  const grass=new T.MeshLambertNodeMaterial({vertexColors:true,side:T.DoubleSide,emissive:0x070b03})
+  const grass=new LivingGrass({vertexColors:true,side:T.DoubleSide})
   grass.normalNode=normalView.mul(faceDirection)
   grass.positionNode=worldLocked(positionLocal.add(vec3(wind.mul(.054).mul(tip),far.mul(-1.3),wind.mul(.02).mul(tip)).mul(tip)).add(wake.displacement()))
   const pebble=new T.MeshStandardNodeMaterial({vertexColors:true,side:T.DoubleSide,roughness:.89})
   pebble.positionNode=worldLocked(positionLocal.sub(vec3(0,far.mul(.092),0)))
   const batches=[
     blades(170,false),blades(56,true),blades(85,false,true),blades(81,false,true),
-    blades(254,false,true),grit(37),grit(13,true)
+    blades(254,false,true),grit(37),grit(13,true),blades(588,false,false,true)
   ].map((g,k)=>{
-    const m=new T.InstancedMesh(g,k<5?grass:pebble,[6250,3600,550,550,380,2200,1240][k])
-    m.name=k<5?'Living verge '+k:'Gravel fan '+k
-    if(k<5)wake.attach(m)
+    const living=k<5||k===7
+    const m=new T.InstancedMesh(g,living?grass:pebble,[6250,3600,550,550,380,2200,1240,2100][k])
+    m.name=k===7?'Marram and dune grass':living?'Living verge '+k:'Gravel fan '+k
+    if(living)wake.attach(m)
+    if(k<2||k===7)m.instanceColor=new T.InstancedBufferAttribute(new Float32Array(m.instanceMatrix.count*3),3)
+      .setUsage(T.StreamDrawUsage)
     m.instanceMatrix.setUsage(T.StreamDrawUsage);m.frustumCulled=false
     m.receiveShadow=true;m.castShadow=k===0||k===1
     m.count=0;group.add(m);return m
@@ -152,15 +166,17 @@ export function makeSward(island:Island,obstacles:Obstacles,wake:Wake){
       const x=8*(i+(a+rnd())/15),z=8*(j+(b+rnd())/15)
       const idx=island.cell(x,z),cover=island.cover[idx]
       const dist=island.shoulder(x,z),dirt=island.dirt[idx]<island.road[idx]
-      if(cover===0||cover===4||cover===6&&dist>.17)continue
+      if(cover===0||cover===6&&dist>.17)continue
       const y=island.height(x,z)
       if(y<.08)continue
+      const dune=cover===4?growth(x,y,z,cover,dist):0
+      if(cover===4&&(dune<.047||rnd()>.81*dune))continue
       const grit=dist<.36+(dirt?-.34:.02)||cover===8||cover===5
       if(grit){
         if(!dirt&&dist<-.56&&cover!==8)continue
         if(rnd()>(cover===8?.29:cover===5?.09:dist<-.71?.076:.5))continue
       }
-      if(!grit&&(dist>5&&rnd()<.48||y<.56))continue
+      if(!grit&&!dune&&(dist>5&&rnd()<.48||y<.56))continue
       const sx=(island.height(x+.38,z)-island.height(x-.38,z))/.76
       const sz=(island.height(x,z+.38)-island.height(x,z-.38))/.76
       if(sx*sx+sz*sz>.86||obstacles.at(x,z,.075,true))continue
@@ -171,6 +187,10 @@ export function makeSward(island:Island,obstacles:Obstacles,wake:Wake){
         const c=W*Math.cos(spin+k),s=W*Math.sin(spin+k)
         arrays[k].push(c,sx*c-sz*s,-s,0,0,H,0,0,s,sz*c+sx*s,c,0,x,y-sink,z,1)
       }
+      if(dune){
+        add(7,.46+rnd()*.63,(.24+dune*.42)*(.55+.55*rnd()),.025)
+        continue
+      }
       if(grit){
         const s=(.41+rnd()*.85)*(dist<-.74?.6:1)
         add((dirt||cover===8)&&rnd()>.22?5:6,s,s,.005)
@@ -180,12 +200,14 @@ export function makeSward(island:Island,obstacles:Obstacles,wake:Wake){
       const height=(.11+.28*fav+.22*rnd())*ramp*(cover===3?.79:1)
       const width=(.57+rnd()*.94)*clamp((dist+.12)*.95,.36,1)
       const fringe=crop?cropFringe(island.cover,idx,x,z):1
-      add(crop?1:0,crop?1.36*(.49+.51*fringe):width,crop?(.76+.26*rnd())*fringe:height,.038)
+      add(crop?1:0,crop?1.36*(.49+.51*fringe):width,crop?(.76+.26*rnd())*fringe*grainGrowth(island,x,z,idx):height,.038)
       if(!crop&&fav>.49&&rnd()<.33&&dist>.69&&dist<7.3){
         add(2+Math.floor(rnd()*2.5),.64+rnd()*.58,height*(.76+rnd()*.56),.04)
       }
     }
-    return {used:0,groups:arrays.map(a=>new Float32Array(a))}
+    const groups=arrays.map(a=>new Float32Array(a))
+    const tints=groups.map((rows,k)=>batches[k].instanceColor?standColours(island,rows,k===1):null)
+    return {used:0,groups,tints}
   }
   let frame=0,lastX=-1e5,lastZ=0,lastScale=-1
   const forward=new T.Vector3(),old=new T.Vector3()
@@ -216,12 +238,16 @@ export function makeSward(island:Island,obstacles:Obstacles,wake:Wake){
       g.groups.forEach((v,k)=>{
         const mesh=batches[k]
         if(!v.length)return
-        const data=mesh.instanceMatrix.array
+        const data=mesh.instanceMatrix.array,tints=g.tints[k],tint=mesh.instanceColor?.array
         for(let i=0;i<v.length;i+=16){
           if(!clump(v[i+12]-x,v[i+14]-z))continue
           if(mesh.count>=mesh.instanceMatrix.count)return
           const a=mesh.count++*16
           for(let j=0;j<16;j++)data[a+j]=v[i+j]
+          if(tints&&tint){
+            const at=(mesh.count-1)*3,c=(i/16)*3
+            tint[at]=tints[c];tint[at+1]=tints[c+1];tint[at+2]=tints[c+2]
+          }
         }
       })
     }
@@ -231,6 +257,11 @@ export function makeSward(island:Island,obstacles:Obstacles,wake:Wake){
         mesh.instanceMatrix.clearUpdateRanges()
         mesh.instanceMatrix.addUpdateRange(0,mesh.count*16)
         mesh.instanceMatrix.needsUpdate=true
+        if(mesh.instanceColor){
+          mesh.instanceColor.clearUpdateRanges()
+          mesh.instanceColor.addUpdateRange(0,mesh.count*3)
+          mesh.instanceColor.needsUpdate=true
+        }
         if(mesh.material===grass)wake.commit(mesh)
       }
     }

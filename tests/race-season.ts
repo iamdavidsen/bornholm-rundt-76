@@ -10,6 +10,9 @@ import { Driver } from '../src/race/ai'
 import { Session } from '../src/race/session'
 import { IslandClock } from '../src/race/sky'
 import { surveyRoadside } from '../src/render/roadside'
+import { makeHeritage } from '../src/world/heritage'
+import { preparePlayground } from '../src/world/playground'
+import { shapeShore } from '../src/world/shore'
 import { prepareAirfield } from '../src/world/airfield'
 import { shapeBeaches } from '../src/world/beach'
 import { makeFarmsteads } from '../src/world/farmsteads'
@@ -32,8 +35,12 @@ makeUplands(island, network, solid, flora, geology)
 makeNorth(island, network, towns, solid, flora, geology)
 makeFarmsteads(island, network, towns, solid, flora, geology)
 shapeBeaches(island, network)
+shapeShore(island, network, solid, flora, geology)
 prepareAirfield(island, solid, flora)
+preparePlayground(island, network, solid, flora)
+makeHeritage(island, network, towns, solid, flora, geology)
 surveyRoadside(island, network, solid)
+solid.linkWild(island, flora, geology)
 
 const drivers: Record<string, number> = {
   harbour: 24, kirke: 28, hammer: 31, vang: 22, coastal: 26, town: 25,
@@ -53,6 +60,7 @@ for (const [level, tier] of difficulty.entries()) {
     career.data.current = Number(process.argv[4] ?? drivers[e.id] ?? 0)
     const clock = new IslandClock(career)
     island.setConditions(clock.start(e.id))
+    solid.breakables.restore()
     const race = new Session(e, career, island, solid)
     const me = race.player
     const driver = new Driver(e.line, race.entrants.indexOf(me), .62, island.ground)
@@ -64,6 +72,7 @@ for (const [level, tier] of difficulty.entries()) {
     const end = (e.length / 7 + 100) / FIXED_DT
     for (let tick = 0; tick < end && !race.result; tick++) {
       island.setConditions(clock.tick(FIXED_DT))
+      solid.tick(FIXED_DT)
       const cmd = driver.update(me.car, me.s, race.cars, me.s)
       if (me.s > 135 && me.car.speed > cap) cmd.throttle = 0
       race.tick(cmd)

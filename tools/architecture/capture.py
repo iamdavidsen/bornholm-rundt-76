@@ -17,13 +17,15 @@ import numpy as np
 HERE=Path(__file__).resolve().parent
 WORK=HERE/'.work'
 ROOT=HERE.parents[2]
-sys.path[:0]=[str(ROOT/'production'/p) for p in ['locations','director','vehicles']]
+sys.path[:0]=[str(HERE)]+[str(ROOT/'production'/p) for p in ['locations','director','vehicles']]
 sys.dont_write_bytecode=True
 import landmarks as L
+import street
+from street import BLOCKS,street_model
 
 NAMES=['house1','house2','house3','house4','house5','house6','inn','bakery','smokehouse',
        'farm','cutter','cutter2','sailboat','sailboat_open','church','churchyard','lighthouse',
-       'mill','aarsdale','dueodde','hammershus']
+       'mill','aarsdale','dueodde','hammershus',*BLOCKS]
 HARBOURS=['klippebris','havnekran','kornlager','bagfyr','nicolai','gudhjem','pakhus',
           'baadehavn','sildehuset','havnekontor','ishus','davit','gods','garn','jolle',
           'varevogn','lastvogn','redning','sildekasser','landgang']
@@ -61,6 +63,8 @@ def finish(self):
 L.Kit.mesh=tagged
 L.Kit.finish=finish
 L.material=functools.lru_cache(maxsize=None)(lambda key:bpy.data.materials.new(str(key)))
+for method in ('blade','display','balcony'):
+    tag(street,method)
 for method in ('label','round','box','cyl','rod','beam','poly_yz','poly_xz','pipe','taper'):
     tag(L.Kit,method)
 for method in ('pitched','gutter','aperture','entry','angle_posts','stack','flowers','dormer',
@@ -89,7 +93,9 @@ def mapped_roof(g,*args,**kw):
     black=clay and g.name in ('house4','inn','Gudhjem • shed 5') and not p['dormer']
     # This tone multiplies the clay sheet's intrinsic firing colour.
     aged={'house1':'f4efe6','house2':'d4c3ac','house3':'dfcbb9','house4':'fff0de',
-          'house5':'e4d7cd','house6':'f5ddcf','bakery':'d5bcaf','inn':'f8dac3'}
+          'house5':'e4d7cd','house6':'f5ddcf','bakery':'d5bcaf','inn':'f8dac3',
+          'apotek':'988a85','radio':'d6bcac','altan':'c6ab92','vaerksted':'b99681',
+          'stadsgaard':'f6efdb','fisk':'fff2d6','keramik':'dbb6a4'}
     pigment=aged.get(g.name,'f0e2d5') if clay else '686864'
     STACK.append('tilefield')
     for j in (0,1):
@@ -282,6 +288,7 @@ def harbour_model(name):
     }[name]()
 
 def build(name):
+    if name in BLOCKS:return [(street_model(name),1.)]
     if name in HARBOURS:return [(harbour_model(name),1.)]
     if name=='hammershus':return [(castle(),1.)]
     if name=='dueodde':return [(dueodde(),1.)]

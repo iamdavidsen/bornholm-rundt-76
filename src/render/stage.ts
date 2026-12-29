@@ -7,6 +7,7 @@ import {map} from './maps'
 import {createFilm} from './film'
 import {Landscape} from './landscape'
 import {atmosphere} from './weather'
+import {Visibility} from './visibility'
 import {ContactShadows} from './contact'
 import {makeFarmsteads} from '../world/farmsteads'
 import {createFarmsteads} from './farmsteads'
@@ -19,6 +20,8 @@ import {createUplands} from './uplands'
 import {makeHarbours} from '../world/harbours'
 import {createHarbours} from './harbours'
 import {makeTowns} from '../world/towns'
+import {makeHeritage} from '../world/heritage'
+import {createHeritage} from './heritage'
 import {createPlayground} from './playground'
 import {preparePlayground} from '../world/playground'
 import {makeFlora} from '../world/flora'
@@ -70,18 +73,20 @@ export async function createStage(canvas:HTMLCanvasElement,island:Island,net:Net
   shapeShore(island,net,obstacles,flora,geology)
   prepareAirfield(island,obstacles,flora)
   preparePlayground(island,net,obstacles,flora)
-  const [terrain,sky,architecture,grove,meadow,stone,roadside,harbours,uplands,north,farms]=await Promise.all([
+  const courtyards=makeHeritage(island,net,towns,obstacles,flora,geology)
+  const [terrain,sky,architecture,grove,meadow,stone,roadside,harbours,uplands,north,farms,heritage]=await Promise.all([
     Landscape.create(island,net),atmosphere(scene,island,backend==='WebGPU'),loadArchitecture(towns.placements),
-    makeGrove(flora,island),makeMeadow(island,obstacles),makeStone(geology),createRoadside(island,net,obstacles),createHarbours(ports),createUplands(summits),createNorth(headland),createFarmsteads(farmlands)
+    makeGrove(flora,island),makeMeadow(island,obstacles,net),makeStone(geology),createRoadside(island,net,obstacles),createHarbours(ports),createUplands(summits),createNorth(headland),createFarmsteads(farmlands),createHeritage(scene,courtyards)
   ])
   const field=createAirfield(island)
   const track=createPlayground(island,obstacles)
-  const streets=promenade(island,net,towns,obstacles)
+  const streets=promenade(island,net,towns,obstacles,courtyards)
   obstacles.linkWild(island,flora,geology)
   const debris=new BreakFX(obstacles.breakables)
   scene.add(debris.mesh,debris.foliage)
   const shadows=new ContactShadows(island)
   scene.add(farms.group,north.group,uplands.group,harbours.group,field.group,track.group,terrain.group,architecture.group,grove.group,shadows.mesh,meadow.group,streets.group,stone.group,roadside.group)
+  const visibility=new Visibility(island,towns.plots)
   const dir=new T.Vector3()
   const film=createFilm(renderer,scene,camera,backend==='WebGPU',sky.stock)
   const headlights=new Headlights(scene,island,streets.lanterns,film.cinematic,ports)
@@ -96,12 +101,16 @@ export async function createStage(canvas:HTMLCanvasElement,island:Island,net:Net
     camera.getWorldDirection(dir)
     terrain.update(p.x,p.z,scale)
     sky.update(p,dir,t,scale)
+    visibility.begin(camera,sky.sun,scale)
+    terrain.cull(visibility)
+    sky.cull(visibility.enabled?visibility.horizon.dryRadius(p):0)
     architecture.update(camera,t,scale,sky.visibility)
     harbours.update(camera,t,scale,sky.visibility)
     uplands.update(camera,t,scale,sky.visibility)
     north.update(camera,t,scale,sky.visibility)
     farms.update(camera,t,scale,sky.visibility)
     streets.update(camera,t,scale)
+    heritage.update(camera,t,scale)
     field.update(camera,t,scale)
     track.update(camera,t,scale,sky.visibility)
     stone.update(camera,scale)
@@ -112,6 +121,6 @@ export async function createStage(canvas:HTMLCanvasElement,island:Island,net:Net
     mirror.render()
     film.render(t,motion)
   }
-  return {film,probe,mirror,headlights,wake:meadow.wake,renderer,backend,scene,camera,terrain,sky,towns,architecture,obstacles,grove,shadows,roadside,resize,render}
+  return {film,probe,mirror,headlights,visibility,field,wake:meadow.wake,renderer,backend,scene,camera,terrain,sky,towns,architecture,obstacles,grove,shadows,roadside,resize,render}
 }
 export type Stage=Awaited<ReturnType<typeof createStage>>

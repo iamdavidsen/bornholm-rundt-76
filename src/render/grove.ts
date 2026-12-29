@@ -3,6 +3,7 @@ import type {Copse,Flora,Plant} from '../world/flora'
 import type {Island} from '../world/terrain'
 import {TAU,ease,random} from '../math'
 import {makeTreeMaterials} from './treeMaterials'
+import {activeView} from './visibility'
 import {SUN} from './lighting'
 
 interface Tree {name:string;radius:number;bottom:number;top:number;height:number}
@@ -94,33 +95,51 @@ export function tiltedTree(matrix:T.Matrix4,p:Plant,eye?:T.Vector3){
 class Batch {
   private objects:T.InstancedMesh[]=[]
   private count=0
+  private total=0
   private detail:T.InstancedBufferAttribute
   private colors:T.InstancedBufferAttribute
   private matrix:T.InstancedBufferAttribute
   private tilted=new T.Matrix4()
-  constructor(private cap:number,private impostor:boolean){
+  constructor(private cap:number,private impostor:boolean,private sunOnly=false){
     this.detail=new T.InstancedBufferAttribute(new Float32Array(cap*2),2).setUsage(T.StreamDrawUsage)
     this.colors=new T.InstancedBufferAttribute(new Float32Array(cap*3),3).setUsage(T.StreamDrawUsage)
     this.matrix=new T.InstancedBufferAttribute(new Float32Array(cap*16),16).setUsage(T.StreamDrawUsage)
   }
   add(group:T.Group,geometry:T.BufferGeometry,material:T.Material,name:string,order:number){
+    if(this.sunOnly){
+      // Share the vertex/index buffers; only instance attributes need
+      // independent rows for the sun and the driving camera.
+      const copy=new T.BufferGeometry().setIndex(geometry.index)
+      for(const [name,attribute] of Object.entries(geometry.attributes))copy.setAttribute(name,attribute)
+      geometry=copy
+    }
     geometry.setAttribute('forest',this.detail)
     const mesh=new T.InstancedMesh(geometry,material,0)
     mesh.instanceMatrix=this.matrix
     mesh.instanceColor=this.colors
     mesh.name=name
     mesh.count=0
-    mesh.castShadow=mesh.receiveShadow=!this.impostor
+    mesh.castShadow=this.sunOnly
+    mesh.receiveShadow=!this.impostor&&!this.sunOnly
     mesh.frustumCulled=false
     mesh.renderOrder=order
+    if(this.sunOnly){
+      mesh.onBeforeShadow=()=>{mesh.count=this.total}
+      mesh.onAfterShadow=()=>{mesh.count=0}
+    }
     this.objects.push(mesh)
     group.add(mesh)
   }
   include(p:Plant,threshold:number,dx:number,dz:number,d:number,eye:T.Vector3){
     if(this.count>=this.cap)return
     const i=this.count++,k=i*16,a=this.matrix.array
-    const bright=.82+.4*p.warmth
-    this.colors.setXYZ(i,bright*(.88+.24*p.warmth),bright,bright*(1.17-.33*p.warmth))
+    // The needles are cooler than beech. The same tint follows every
+    // shoot, trunk and far crown, including during their overlap.
+    const pine=p.index>=4&&p.index<7
+    const bright=.83+.37*p.warmth
+    const red=pine?.812:p.index===1?.984:.868
+    const blue=pine?1.426:p.index===1?1.013:1.227
+    this.colors.setXYZ(i,bright*(red+.217*p.warmth),bright,bright*(blue-.337*p.warmth))
     if(p.motion){
       const slice=tiltedTree(this.tilted,p,this.impostor?eye:undefined)
       const {qx,qz}=p.motion
@@ -147,9 +166,9 @@ class Batch {
     a[k+12]=p.x;a[k+13]=p.y;a[k+14]=p.z;a[k+15]=1
   }
   commit(){
-    const n=this.count
+    const n=this.total=this.count
     for(const mesh of this.objects){
-      mesh.count=n
+      mesh.count=this.sunOnly?0:n
       mesh.visible=n>0
     }
     if(!n)return
@@ -172,7 +191,7 @@ export async function makeGrove(flora:Flora,island?:Island){
   const group=new T.Group()
   group.name='Bøg, fyr og krat'
   const templates=nearModels(data)
-  const near:Batch[]=[],far:Batch[]=[]
+  const near:Batch[]=[],far:Batch[]=[],depth:Batch[]=[]
   const atlasHeight=metadata.reduce((h,tree)=>h+tree.height,0)
   let row=0
   for(let i=0;i<metadata.length;i++){
@@ -181,12 +200,34 @@ export async function makeGrove(flora:Flora,island?:Island){
     const fake=new Batch(i>=7?2200:10400,true)
     real.add(group,templates[2*i],i>=4&&i<7?materials.pine:materials.beech,tree.name+' · bark',0)
     real.add(group,templates[2*i+1],materials.leaf,tree.name+' · shoots',1)
+    const shade=new Batch(i>=7?360:320,false,true)
+    shade.add(group,templates[2*i],i>=4&&i<7?materials.pine:materials.beech,tree.name+' · trunk shadow',0)
+    shade.add(group,templates[2*i+1],materials.leaf,tree.name+' · canopy shadow',1)
+    depth.push(shade)
     fake.add(group,farModel(tree,row,atlasHeight),materials.crown,tree.name+' · crown',2)
     row+=tree.height
     near.push(real);far.push(fake)
   }
-  const batches=[...near,...far]
+  const batches=[...near,...far,...depth]
+  const projected=new T.Sphere()
   const bounds=new T.Sphere(),vp=new T.Matrix4(),frustum=new T.Frustum()
+  // Survey once after all local landscape edits. These bounds are only
+  // used beyond the maximum shrub and sun-caster distance. A fallen tree
+  // always takes the individual path regardless of where its roots were.
+  const ceiling=new Float32Array(128*144),floor=new Float32Array(128*144)
+  const reachXZ=new Float32Array(128*144)
+  for(const [key,cell] of flora){
+    let high=-Infinity,low=Infinity,r=0
+    for(const p of cell.items){
+      if(p.index>=7)continue
+      const tree=metadata[p.index],top=p.y+tree.top*p.scale*(1.09-.15*p.warmth)
+      high=Math.max(high,top+.6)
+      low=Math.min(low,top+.5)
+      const width=tree.radius*p.scale*(.92+.19*p.warmth)+.6
+      r=Math.max(r,Math.max(Math.abs(p.x-cell.x),Math.abs(p.z-cell.z))+width)
+    }
+    ceiling[key]=high;floor[key]=low;reachXZ[key]=r
+  }
   const thickets=new Map<Copse,{plants:Plant[],used:number}>()
   let frame=0
   function update(camera:T.Camera,scale=1,t=0){
@@ -195,11 +236,17 @@ export async function makeGrove(flora:Flora,island?:Island){
     camera.updateMatrixWorld()
     vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
     frustum.setFromProjectionMatrix(vp,camera.coordinateSystem,camera.reversedDepth)
-    const {x,z}=camera.position
+    const {x,z}=camera.position,view=activeView(camera)
     const range=1220*scale
     const shrubRange=296*scale
     const treeDetail=94*scale+6,shrubDetail=38*scale+3
-    function include(p:Plant){
+    function projectedCrown(p:Plant){
+      const tree=metadata[p.index],h=tree.top*p.scale,shift=.5*h/SUN.y
+      projected.center.set(p.x-shift*SUN.x,p.y+h*.48,p.z-shift*SUN.z)
+      projected.radius=shift*1.12+tree.radius*p.scale
+      return frustum.intersectsSphere(projected)
+    }
+    function include(p:Plant,clear=false){
       const m=p.motion
       if(m?.hidden)return
       const dx=x-(m??p).x,dz=z-(m??p).z,d2=dx*dx+dz*dz
@@ -208,31 +255,55 @@ export async function makeGrove(flora:Flora,island?:Island){
       if(d2>=end*end)return
       const d=Math.sqrt(d2)
       const swap=m?Math.max(126,165*scale):(shrub?shrubDetail:treeDetail)*(.81+.19*p.scale)
-      const real=ease((swap-d)/(.23*swap))
-      if(real>0&&m){
-        // The upright tree's shadow bound no longer encloses its crown.
-        // Keep the entire moving model within visible woodland cells.
-        near[p.index].include(p,real,dx,dz,d,camera.position)
-      }else if(real>0){
-        // Keep off-screen casters whose canopies project onto the visible road.
+      const reach=view&&!m&&d<swap*1.12?swap*(1+.1*view.aim(-dx,-dz,d)):swap
+      const real=ease((reach-d)/(.23*reach))
+      if(view&&!m){
         const tree=metadata[p.index]
-        const h=tree.top*p.scale,shift=.5*h/SUN.y
-        bounds.center.set(p.x-shift*SUN.x,p.y+h*.48,p.z-shift*SUN.z)
-        bounds.radius=shift*1.12+tree.radius*p.scale
-        if(frustum.intersectsSphere(bounds))near[p.index].include(p,real,dx,dz,d,camera.position)
+        const h=tree.top*p.scale*(1.09-.15*p.warmth),low=tree.bottom*p.scale*1.1
+        const width=tree.radius*p.scale*(.92+.19*p.warmth)+.55
+        const half=(h-low)*.5
+        bounds.center.set(p.x,p.y+low+half,p.z)
+        bounds.radius=Math.sqrt(half*half+width*width)+.55
+        const shown=frustum.intersectsSphere(bounds)&&(clear||!view.hidden(p.x,p.y+h+.55,p.z,width))
+        if(!shown){
+          if(real>0&&projectedCrown(p)&&view.casts(bounds.center,bounds.radius))depth[p.index].include(p,real,0,0,1,camera.position)
+          return
+        }
+        if(real>0){
+          near[p.index].include(p,real,dx,dz,d,camera.position)
+          if(view.withinMap(bounds.center,bounds.radius))depth[p.index].include(p,real,0,0,1,camera.position)
+        }
+        if(real<1)far[p.index].include(p,real+ease((d/end-.84)/.16),dx,dz,d,camera.position)
+        return
+      }
+      if(real>0&&(m||projectedCrown(p))){
+        // Keep a moving, falling tree even after its crown has left
+        // the upright model's bounds.
+        near[p.index].include(p,real,dx,dz,d,camera.position)
+        depth[p.index].include(p,real,0,0,1,camera.position)
       }
       if(real<1)far[p.index].include(p,real+ease((d/end-.84)/.16),dx,dz,d,camera.position)
     }
     const firstI=Math.max((x-range)>>6,0),lastI=Math.min((x+range)>>6,127)
     const firstJ=Math.max((z-range)>>6,0),lastJ=Math.min((z+range)>>6,143)
     for(let j=firstJ;j<=lastJ;j++)for(let i=firstI;i<=lastI;i++){
-      const cell=flora.get(i+j*128)
+      const key=i+j*128,cell=flora.get(key)
       if(!cell)continue
       const d=(cell.x-x)**2+(cell.z-z)**2
       if(d>(range+54)**2)continue
       bounds.center.set(cell.x,cell.y,cell.z)
       bounds.radius=d<139*139?99:62
       if(!frustum.intersectsSphere(bounds))continue
+      if(view&&d>(shrubRange+70)**2){
+        if(!reachXZ[key])continue
+        const status=view.occlusion?view.horizon.enclosure(cell.x,cell.z,floor[key],ceiling[key],reachXZ[key]):0
+        if(status>0){
+          for(const p of cell.items)if(p.motion)include(p)
+          continue
+        }
+        for(const p of cell.items)if(p.index<7)include(p,status<0)
+        continue
+      }
       for(const p of cell.items)include(p)
       if(island&&d<(shrubRange+54)**2){
         let extra=thickets.get(cell)

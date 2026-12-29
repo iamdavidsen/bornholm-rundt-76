@@ -6,6 +6,9 @@ import type {Obstacles} from '../world/obstacles'
 import {angle,distance,type XZ} from '../math'
 import {project,sample,type RouteSample} from './line'
 import {makeEvents,type Event as RaceEvent} from './events'
+import {Challenges,challengeDestination,type Challenge} from './challenges'
+import {currentRound} from './championship'
+import {Stopwatch,type GhostRun} from './ghost'
 import {Session} from './session'
 import {Jumps} from './jumps'
 import {Practice} from './practice'
@@ -28,7 +31,7 @@ interface Trial {
   damage:number
 }
 
-export interface Destination extends XZ {name:string;id?:string;spot?:string;via?:XZ}
+export interface Destination extends XZ {name:string;id?:string;spot?:string;challenge?:string;runUp?:boolean;via?:XZ}
 export interface Guidance {
   target:Destination
   line:RouteSample[]
@@ -40,9 +43,11 @@ export class Drive {
   readonly events:RaceEvent[]
   readonly places:Sight[]
   readonly jumps=new Jumps()
+  readonly challenges:Challenges
   readonly meters=new Practice()
   car:Car
   session:Session|null=null
+  watch:Stopwatch|null=null
   trial:Trial|null=null
   closest:RaceEvent
   nearby:RaceEvent|null=null
@@ -63,6 +68,7 @@ export class Drive {
   private travelled=0
   constructor(readonly island:Island,readonly net:Network,readonly obstacles:Obstacles,readonly career:Career){
     this.events=makeEvents(net)
+    this.challenges=new Challenges(net)
     this.places=sights(net)
     const start=this.events[0]
     this.closest=start
@@ -139,6 +145,25 @@ export class Drive {
     this.guide={target,line,s:0,remaining:d,roadEnd}
     this.navigateTimer=0
   }
+  challengeTarget(site:Challenge,ready=false):Destination{
+    const car=this.car,entry=site.approach
+    // Once on the run-up and heading towards a beam, guide the driver to
+    // the beam. Even a player coming from the opposite end can qualify.
+    const facing=site.route===this.snap.road&&this.snap.distance<site.route.width&&
+      (site.x-car.x)*Math.sin(car.heading)-(site.z-car.z)*Math.cos(car.heading)>0
+    if(ready||distance(car,entry)<20||facing&&distance(car,site)<distance(site,entry)+18)
+      return {x:site.x,z:site.z,challenge:site.id,name:site.name}
+    return {...challengeDestination(site),runUp:true}
+  }
+  retryChallenge(site:Challenge){
+    if(this.trial||this.session||!site||!this.career.data.challenges[site.id])return false
+    const {x,z,heading}=site.approach
+    const lane=Math.min(1.47,site.route.width*.19)
+    const p={x:x+Math.cos(heading)*lane,z:z+Math.sin(heading)*lane,heading}
+    this.arrive(this.obstacles.at(p.x,p.z,2.4)?{x,z,heading}:p)
+    this.setDestination(this.challengeTarget(site,true))
+    return true
+  }
   routeTo(event:RaceEvent){
     this.setDestination({...event.marker,id:event.id,name:event.name})
   }
@@ -146,7 +171,11 @@ export class Drive {
     const g=this.guide
     if(!g)return
     if(distance(g.target,this.car)<(g.target.id?30:14)){
-      if(!g.target.id&&!g.target.spot)this.message('Waypoint reached',g.target.name)
+      if(g.target.runUp){
+        const site=this.challenges.sites.find(s=>s.id===g.target.challenge)
+        if(site){this.setDestination(this.challengeTarget(site,true));return}
+      }
+      if(!g.target.id&&!g.target.spot&&!g.target.challenge)this.message('Waypoint reached',g.target.name)
       this.guide=null;return
     }
     const route=g.line
@@ -165,6 +194,7 @@ export class Drive {
   }
   private clearMeters(){
     this.jumps.clear()
+    this.challenges.clear()
     this.meters.reset(this.car)
   }
   /** A test drive never changes the purchased car, saved position or
@@ -260,8 +290,14 @@ export class Drive {
     this.save()
     return true
   }
-  begin(event:RaceEvent){
-    if(this.trial||!this.session&&distance(this.car,event.marker)>42)return false
+  begin(event:RaceEvent,against?:GhostRun|null,guest=false){
+    const special=event.special
+    if(this.trial||!special&&!this.session&&distance(this.car,event.marker)>42)return false
+    const driver=this.career.data.current
+    const live=currentRound(this.career.data.season,event,driver)
+    if(special?.kind==='cup'&&!live)return false
+    if(against&&against.course!==event.id)return false
+    this.watch=special?.kind==='solo'?new Stopwatch(against??null,guest):null
     this.save()
     this.obstacles.breakables.restore()
     this.session=new Session(event,this.career,this.island,this.obstacles)
@@ -278,6 +314,7 @@ export class Drive {
     const event=this.session.event
     const p=this.session.result?sample(event.line,event.length-2,1.9):this.spawn(event)
     this.session=null
+    this.watch=null
     this.car.reset(p.x,p.z,p.heading,this.island.ground)
     this.car.controls.parked=true
     this.lastSafe=p
@@ -316,7 +353,10 @@ export class Drive {
     const dt=FIXED_DT
     this.obstacles.tick(dt)
     const c=this.car
-    if(this.session)this.session.tick(cmd)
+    if(this.session){
+      this.session.tick(cmd)
+      this.watch?.update(this.session)
+    }
     else {
       c.step(cmd,this.island.ground,dt)
       this.obstacles.solve(c)
@@ -325,6 +365,14 @@ export class Drive {
       if(dry<-.54||this.depthTimer>.77)this.reset()
       else {
         this.jumps.tick(c,dry,this.trial?null:this.career)
+        if(!this.trial){
+          const scored=this.challenges.tick(c)
+          if(scored){
+            const {best,bonus}=this.career.recordChallenge(scored.site,scored.score)
+            this.challenges.award(best,bonus)
+          }
+          if(this.challenges.phase==='live'&&this.guide?.target.challenge===this.challenges.site?.id)this.guide=null
+        }
         if(this.atAirfield||this.meters.state!=='idle')this.meters.tick(c,cmd.throttle)
       }
       this.navigateTimer+=dt

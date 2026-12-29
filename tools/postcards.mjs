@@ -21,7 +21,11 @@ const views={
   echo:[3808,99,5552,3762,94,5515,29],
   oele:[6161,39,6838,6187,37.5,6798,28],
   dueodde:[6731,21,8861,6680,24,8778,35],
-  aarsdale:[7834,21,5679,7761,19,5675,30]
+  aarsdale:[7834,21,5679,7761,19,5675,30],
+  vandtaarn:[7588,13.41,4634,7613,25.9,4677,36],
+  hasle:[833,11.169,3515,797,11.58,3534,31],
+  nyker:[1800,38.4,4688,1818,43.53,4654,34,1],
+  aakirke:[4238,58.4,6560,4206,65.53,6594,36]
 }
 const width=+(process.env.WIDTH||1440),height=width*4/9
 const dest=process.env.DEST||'public/sights'
@@ -29,6 +33,7 @@ const use=process.argv.slice(2)
 mkdirSync(dest,{recursive:true})
 const {browser,page,errors}=await openBrowser({width,height})
 try{
+  await page.routeWebSocket('**/*',()=>{})
   await page.goto('http://127.0.0.1:5173/tests/look.html')
   await page.waitForFunction(()=>window.preview!=null,null,{timeout:35000})
   const filters=Object.entries(views).filter(([id])=>!use.length||use.includes(id))
@@ -37,7 +42,8 @@ try{
       const {stage,rig}=window.preview
       const {camera}=stage
       rig.root.visible=false
-      const [x,y,z,tx,ty,tz,fov]=a
+      const [x,y,z,tx,ty,tz,fov,light=0]=a
+      window.preview.setLight(light)
       camera.position.set(x,y,z);camera.lookAt(tx,ty,tz)
       camera.fov=fov;camera.updateProjectionMatrix()
       stage.shadows.update([],camera)

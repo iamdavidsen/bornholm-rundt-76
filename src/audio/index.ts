@@ -1,7 +1,10 @@
 import type { Car } from '../drive/physics'
+import type { Airspace } from '../race/airspace'
+import { FlightMix, loadFlight } from './flight'
 import { sat } from '../math'
 import { Stage, decode, loadFiles, playCue, type Files, type Cue } from './voices'
 import { DrivingMix, type Listening } from './driving'
+import { micHeading, trackLevel, type CameraEar } from './trackside'
 import { Roadside, type RoadSurvey } from './roadside'
 
 export type { Cue, Listening }
@@ -17,6 +20,13 @@ export class GameAudio {
   private building?: Promise<void>
   private stage?: Stage
   private mix?: DrivingMix
+  private wing?: FlightMix
+  private flightTrim = 1
+  private flightRate = 1
+  private lastCut = -Infinity
+  private scrubUntil = -Infinity
+  private fetchingWing = false
+  private retryWing = 0
   private readonly roadside = new Roadside()
   private paused = false
   private muted = false
@@ -71,7 +81,7 @@ export class GameAudio {
     if (this.muted === muted) return
     this.muted = muted
     this.stage?.volume(muted ? 0 : this.volume)
-    if (muted && this.ctx) this.mix?.clear(this.ctx.currentTime)
+    if (muted) this.clear()
   }
 
   /** Optional, once after the scene has positioned its signs and reflectors. */
@@ -83,34 +93,87 @@ export class GameAudio {
     if (!Number.isFinite(level) || this.volume === sat(level)) return
     this.volume = sat(level)
     if (!this.muted) this.stage?.volume(this.volume)
-    if (!this.volume && this.ctx) this.mix?.clear(this.ctx.currentTime)
+    if (!this.volume) this.clear()
   }
 
   setPaused(paused: boolean) {
     if (this.paused === paused) return
     this.paused = paused
     this.stage?.pause(paused)
-    if (paused && this.ctx) this.mix?.clear(this.ctx.currentTime)
+    if (paused) this.clear()
   }
 
   cue(type: Cue) {
-    if (type === 'return' && this.ctx) this.mix?.clear(this.ctx.currentTime)
+    if (type === 'return') this.clear()
     if (this.closed || this.muted || !this.volume || !this.stage) return
     playCue(this.stage.ui, this.mix?.banks, type, this.stage.ui.context.currentTime)
   }
 
   update(player: Car, others: readonly Car[] = [], options: Listening = {}) {
     if (this.paused || this.muted || !this.volume || this.ctx?.state !== 'running' || this.closed) return
+    this.flightRate = this.flightTrim = 1
+    this.lastCut = this.scrubUntil = -Infinity
     this.mix?.frame(this.ctx.currentTime, player, others, options)
+  }
+
+  /** Supply a world-space camera measured in race seconds. On a seek,
+   * start a fresh sound field instead of replaying intervening events. */
+  replay(player: Car, others: readonly Car[], ear: CameraEar, rate: number, cut: boolean) {
+    if (this.paused || this.muted || !this.volume || this.ctx?.state !== 'running' || this.closed) return
+    const now=this.ctx.currentTime
+    if (cut) {
+      // Repeated seeks from dragging a playhead should never instantiate
+      // dozens of fresh buffer readers every frame. Resume on settling.
+      if (now-this.lastCut < .085) this.scrubUntil=now+.06
+      this.lastCut=now
+    }
+    if (now < this.scrubUntil || !(rate > 0)) {
+      this.mix?.clear(now)
+      this.wing?.clear(now)
+      this.flightTrim=0
+      return
+    }
+    // Keep sound already in the air as the camera cuts to a new angle.
+    // FlightMix itself detects a jump or reversal of the recording clock.
+    this.flightRate=rate
+    const distance=Math.hypot(player.x-ear.x,player.y-ear.y,player.z-ear.z)
+    this.flightTrim=Math.min(.82,.22+.71*trackLevel(distance,true))
+    this.mix?.replay(now,player,others,ear,rate,cut)
+  }
+
+  /** Called after update(). A disabled air show does not fetch the optional
+   * bank, and a slow or unavailable download never delays the motor mix. */
+  flight(air: Airspace | null | undefined, listener: CameraEar, heading: number, cockpit: boolean) {
+    const ctx = this.ctx, stage = this.stage
+    if (this.closed || !ctx || !stage || ctx.state !== 'running' || this.paused || this.muted || !this.volume || !this.flightTrim) return
+    if (!air) { this.wing?.clear(ctx.currentTime); return }
+    if (this.wing) {
+      this.wing.frame(ctx.currentTime, air, listener, micHeading(listener,heading), cockpit || !!listener.cockpit, this.flightTrim, this.flightRate)
+    } else if (air.mode && !this.fetchingWing && ctx.currentTime >= this.retryWing) {
+      this.fetchingWing = true
+      void loadFlight(ctx).then(bank => {
+        if (!this.closed) this.wing = new FlightMix(stage, bank)
+      }).catch(() => {
+        this.retryWing = ctx.currentTime + 30
+      }).finally(() => { this.fetchingWing = false })
+    }
+  }
+
+  private clear() {
+    this.flightRate = this.flightTrim = 1
+    this.lastCut = this.scrubUntil = -Infinity
+    if (!this.ctx) return
+    this.mix?.clear(this.ctx.currentTime)
+    this.wing?.clear(this.ctx.currentTime)
   }
 
   dispose() {
     if (this.closed) return
     this.closed = true
     if (this.ctx) {
-      this.mix?.clear(this.ctx.currentTime)
+      this.clear()
       void this.ctx.close().catch(() => undefined)
     }
-    this.stage = this.mix = this.ctx = this.files = undefined
+    this.stage = this.mix = this.wing = this.ctx = this.files = undefined
   }
 }

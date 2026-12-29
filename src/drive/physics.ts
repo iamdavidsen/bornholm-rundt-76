@@ -3,6 +3,7 @@ import { resolveContact } from './collision'
 import { Powertrain } from './powertrain'
 import { Actuators } from './controls'
 import { Corner, GROUND } from './wheel'
+import { roadFilm } from './soiling'
 import { clamp, damp, sat } from '../math'
 export * from './spec'
 export { collideCars } from './collision'
@@ -53,6 +54,7 @@ export class Car {
   surface:Surface='asphalt'
   grounded=true
   slip=0; skid=0
+  soil=0; dust=0
   airTime=0; landing=0; impact=0
   private launchX=0; private launchZ=0
   /** Horizontal travel between the lift-off and touchdown solver samples. */
@@ -295,6 +297,8 @@ export class Car {
     }
     if(this.airTime>.1)this.flightMetres=Math.hypot(this.x-this.launchX,this.z-this.launchZ)
     this.rpm=gearbox.rpm;this.gear=gearbox.gear;this.shiftTime=gearbox.shiftTime
+    const film=roadFilm(this,dt)
+    this.soil=film.soil;this.dust=film.dust
     this.lastY=this.y
     const p=Math.sin(this.pitch),r=Math.sin(this.roll)
     for(const w of this.wheels){

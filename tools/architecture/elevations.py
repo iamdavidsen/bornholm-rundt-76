@@ -1,6 +1,21 @@
 """Bake the distant elevations from their actual detailed meshes and atlas."""
 from adapt import *
 
+def wash_mask(orm):
+    """Project the wall mask through the same depth and UVs as the facades.
+    Red in the surface map was unused. Reuse it for the old street colours
+    with no extra texture in the scene or per-fragment fetch for a mask.
+    """
+    mask=np.zeros_like(orm)
+    x,y,w,h=ISLANDS['bond'][:4]
+    mask[y:y+h,x:x+w]=255
+    for name in sorted(WASHED):
+        data=np.load(WORK/(name+'.cut.npz'))
+        p,u,near=data['p'],data['u'],data['near']
+        house_atlas(name,p,u,np.ones_like(p),mask,near,False)
+    orm[:,:,0]=255-mask[:,:,0]
+    return orm
+
 def srgb(a):
     return np.where(a<.0031308,12.92*a,1.055*np.maximum(a,0.)**(1./2.4)-.055)
 
@@ -143,5 +158,5 @@ if __name__=='__main__':
     if 'farm' in names or any(n in HOUSES for n in names):
         np.save(WORK/'complete.npy',sheet)
         Image.fromarray(sheet[:,2048:]).save(WORK/'facades.png')
-        save_atlas(sheet,*(np.load(WORK/(k+'.npy')) for k in ('relief','orm','emission')))
+        save_atlas(sheet,np.load(WORK/'relief.npy'),wash_mask(np.load(WORK/'orm.npy')),np.load(WORK/'emission.npy'))
 

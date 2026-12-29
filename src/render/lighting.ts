@@ -13,6 +13,8 @@ export const SUN=summer.clone()
 export const sunDirection=uniform(SUN)
 export const twilight=uniform(0)
 export const wetness=uniform(0)
+// World centre and aperture radius for long-distance wet-surface reflections.
+export const eclipse=uniform(new T.Vector4(0,0,0,0))
 // Lens scatter is independent of headlamp brightness. The urban night
 // lights bloom more through humid air than in dry, clear weather.
 export const halation=uniform(0)

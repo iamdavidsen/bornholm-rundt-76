@@ -4,7 +4,7 @@
 
 A single-player, open-world driving game based on the original short film. Start at Svaneke Fyr in a rear-drive Sund Vind 6. Take a road to an event, race the other drivers on the same island, or head into the dunes, woods and fields.
 
-The island uses about a quarter of the real horizontal distances. Its **203 connected road sections cover 127.16 km**, including 32.55 km of gravel. There are **19 race starts** and **19 discoverable places**. The longest event puts 20 cars from ten two-driver teams on a 29.57 km lap. Teammates have their own skill, grid position, steering and pace.
+The island uses about a quarter of the real horizontal distances. Its **203 connected road sections cover 127.16 km**, including 32.55 km of gravel. There are **19 race starts** and **23 discoverable places**. The longest event puts 20 cars from ten two-driver teams on a 29.57 km lap. Teammates have their own skill, grid position, steering and pace.
 
 ## Play
 
@@ -26,6 +26,21 @@ The garage reports performance measured in Sport with Direct keyboard steering. 
 To move progress between the web and offline versions, use **O → Career save → Export save** outside a race. Open **Career save → Import save** at the other address. Compare the cars, balance and distance before you confirm. The destination keeps one previous career for recovery. Exports are local JSON files. No login or cloud sync is involved.
 
 The first profile starts with **3,500 kr**. An owned model includes every livery for that chassis. Saves live in the current browser profile at the current hostname and port. Use the same address each time. Reloading restores scenery. Cars, purchases, best results and exploration are saved separately from the transient landscape.
+
+## Third Light and Inversion
+
+**O → Air show** has three settings. **Invasion** is on by default. Larks and Makos intercept Needles, Talons and the heavy Anvil. Look for an Eclipse opening over the next stretch of road. When a ship is lost, its replacement comes through the opening. The jets launch from Hangar 01 at Rønne or the deck of Carrier 87. Moving tank, anti-aircraft and missile patrols engage the ships. The driver has no weapons and can finish a race without participating in the battle.
+
+For a good view, open the **K** practice map at Rønne, or take the coastal road below Hammershus and look west. Try **J → After rain** at dusk for reflections and tracer light. **Flypast** keeps the jets and ships with weapons silent. **Off** clears the skies. The game loads flight models, sound and the offshore squadron separately from the racing simulation.
+
+## Championships, personal bests and replays
+
+- **Y** opens four championships. Each has three or four rounds, three teams, six drivers, separate team and driver standings, and a reversed grid after the opener. The season saves between rounds.
+- **U** opens time trials on all 19 courses. Run solo or race your own best time. Export a `.br76` file to let someone else race your ghost. The ghost carries car motion and timing. Personal ghost data stays in browser storage, separately from your career export.
+- **Z** shows four speed traps and four drift zones. Pick a run-up and enter from either end. New stars pay a total of up to 1,400 kr per site.
+- On a result screen, press **V** or choose **Watch replay**. **C** cycles Director, Trackside, Chase, Aerial and Cockpit. **Space** pauses or resumes. **← / →** seek five seconds and **↑ / ↓** change playback speed. **R** returns to the start, **L** shows the last eight seconds, **V** hides the controls, and **Esc** returns to the result. A controller can open the replay with **Y**, toggle playback with **A**, change cameras with **Y** and leave with **B**.
+
+Replay uses the recorded field, gate timings, weather and air battle. It never reruns scoring. The rolling buffer retains about three minutes on a 20-car grid and longer with fewer cars. The flight recording has its own limited history. Scrubbing can reset short-lived dust, skids and particle effects. Replays are temporary and are released when you leave or restart the race.
 
 ## Pick a car
 
@@ -90,6 +105,8 @@ node --import tsx tests/race-season.ts
 ```
 
 The full season check uses the shipped surface and weather, and keeps the simulated player slow enough for every AI entry to cross the finish. Browser checks use Playwright Chromium with an isolated profile. On a machine with the test browser installed, run `node tests/garage.mjs` against the preview server for purchase, reload and test-drive checks. Use `node tests/steering.mjs` to check the selector, settings persistence and high-speed runway driving. `node tests/speed-audio.mjs` compares the game mix at matched revs. Run `node tests/strip.mjs` for the skidpad and timed runway, or `node tests/career.mjs` against the development server for a full rendered race. Browser test switches apply to that temporary process alone. The extra instrumentation at `?test` exists only in development.
+
+With the development server running, use `node tests/airshow.mjs` to check the portal, land and sea launches. `node tests/replay.mjs` drives a race to completion, exercises the cameras, seeks and checks for changes to scoring and live state. Set `CUP=1` or `SOLO=1` for the other formats. Set `FILM=webgl` to check the fallback. `node tests/flight-audio.mjs` and `node tests/replay-audio.mjs` measure the sound in a temporary browser. `node tests/visibility.mjs` compares the same streets with and without visibility filtering.
 
 ## Files
 

@@ -40,7 +40,7 @@ GLTFLoader.prototype.loadAsync=async function(url) {
 const placements=names.map((name,i)=>({name,x:i*2200,y:0,z:0}))
 const world=await loadArchitecture(placements)
 assert.equal(sets.size,names.length)
-assert.equal(maps.size,4)
+assert.deepEqual(maps,new Set(['Baltic.webp','Courses.webp','Enamel.webp','Panes.webp','Dusk.webp']))
 const meshByName=new Map()
 for(const item of world.group.children) {
   assert(item.isInstancedMesh)

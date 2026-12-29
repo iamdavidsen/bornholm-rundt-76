@@ -50,7 +50,7 @@
   .purchase .trial-button{flex:1}
 }
 .map-layout{position:absolute;inset:0;display:grid;grid-template-columns:min(30rem,36%) 1fr;background:var(--ink);pointer-events:auto}
-.map-plane{position:relative;overflow:hidden}
+.map-plane{position:relative;container-type:inline-size;overflow:hidden}
 #island-map{display:block;width:100%;height:100%;position:absolute;inset:0;cursor:crosshair;touch-action:none}
 .map-panel,.dialog{color:var(--paper);background:radial-gradient(ellipse at 70% 3%,#153446,#0b2231 60%,#0a1c29);overflow-y:auto;scrollbar-color:#456374 transparent;scrollbar-width:thin;pointer-events:auto;touch-action:pan-y}
 .map-panel{position:relative;display:flex;flex-direction:column;box-shadow:.82rem 0 5rem #09141c52;padding:var(--safe-t) 2.8rem var(--safe-b);z-index:1}
@@ -90,6 +90,21 @@ button.practice-link{display:flex;align-items:center;gap:.56rem;border:1px solid
 .practice-link:hover,.practice-link:focus-visible{background:#234952}
 .practice-link kbd{font-size:.64rem;opacity:.76}
 @media(max-width:710px){.map-modes{left:2.6rem;top:.94rem}button.practice-link{height:2.15rem;font-size:.66rem;padding:0 .63rem}}
+button.challenge-link svg{color:#66ebe0}
+button.challenge-link[aria-pressed=true]{background:#66ebe0;color:var(--ink)}
+button.challenge-link[aria-pressed=true] svg{color:inherit}
+.island-stars{display:flex;align-items:center;gap:.45rem;margin-top:1rem;font-size:.81rem;color:#cbd5da}
+.island-stars svg{width:1.28em;height:1.28em;color:var(--gold);fill:currentColor}
+.island-stars b{color:#fff7e2}
+@container (max-width:560px){
+  .map-modes kbd{display:none}
+  .map-modes{left:2.7rem;gap:.25rem}
+  button.practice-link{font-size:.72rem;padding:0 .51rem;gap:.33rem}
+}
+@container (max-width:370px){
+  .map-modes button svg{display:none}
+  button.practice-link{padding:0 .46rem;font-size:.66rem}
+}
 button.explore-link svg{color:var(--gold);fill:currentColor}
 button.explore-link[aria-pressed=true]{background:var(--gold);color:var(--ink)}
 button.explore-link[aria-pressed=true] svg{color:inherit}

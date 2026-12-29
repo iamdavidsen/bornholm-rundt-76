@@ -46,6 +46,21 @@ for(const data of ['terrain','stone','trees']){
 }
 for(const name of ['world/routes.json','sound/island.wav','sound/paddock.wav','sound/rain.ogg','world/baltic.hdr'])assert.ok(assets.has(name),name)
 assert.equal([...assets].filter(x=>/^cars\/.*\.glb$/.test(x)).length,10)
+for(const name of ['cars/rolling.webp','cars/soiling.webp','world/hedgerow.webp','world/swell.webp',
+    'flight/liveries.webp','flight/plumes.webp','defence/felt.webp','flotilla/deck.webp',
+    'season/coast.webp','season/wild.webp','season/stone.webp','season/gp.webp']){
+  const bytes=readFileSync(resolve(root,name))
+  assert.equal(bytes.toString('ascii',8,12),'WEBP',name)
+}
+assert.equal([...assets].filter(x=>/^sights\/.*\.webp$/.test(x)).length,23)
+const squad=gunzipSync(readFileSync(resolve(root,'flight/squadron.bin.gz')))
+assert.equal(squad.toString('ascii',0,4),'BSA1')
+const names=JSON.parse(squad.toString('utf8',8,8+squad.readUInt32LE(4))).map(row=>row[0])
+for(const part of ['mako1','lark1','anvil','needle','talon'])assert.ok(names.includes(part),part)
+assert.ok(names.some(name=>name.startsWith('eclipse')))
+assert.equal(readFileSync(resolve(root,'flotilla/hulls.bin')).toString('ascii',0,4),'B76N')
+assert.ok(gunzipSync(readFileSync(resolve(root,'defence/patrol.bin.gz'))).length>100000)
+assert.equal(readFileSync(resolve(root,'audio/flight/intercept.wav')).toString('ascii',8,12),'WAVE')
 assert.ok([...assets].some(x=>/^assets\/printstock-.*\.bin$/.test(x)))
 assert.ok(total<1e9,'Page bundle is too large')
 console.log(assets.size+' production files, '+(total/1e6).toFixed(1)+' MB. Relative links work under '+url.pathname)

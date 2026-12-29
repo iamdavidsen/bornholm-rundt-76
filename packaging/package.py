@@ -13,7 +13,11 @@ NAME = "Bornholm-Rundt-76"
 START = ("Play.command", "Play.py", "Play.bat", "Read me.txt")
 RUNTIME = ("index.html", "credits.html", "licenses/Three.txt", "licenses/Meshoptimizer.txt",
            "world/routes.json", "world/terrain.bin.gz", "world/trees.bin.gz", "world/stone.bin.gz",
-           "sound/paddock.wav", "sound/island.wav", "sound/rain.ogg")
+           "sound/paddock.wav", "sound/island.wav", "sound/rain.ogg", "audio/flight/intercept.wav",
+           "flight/squadron.bin.gz", "flight/liveries.webp", "flight/plumes.webp",
+           "defence/patrol.bin.gz", "defence/felt.webp", "flotilla/hulls.bin", "flotilla/deck.webp",
+           "cars/rolling.webp", "cars/soiling.webp", "world/hedgerow.webp", "world/swell.webp",
+           "season/coast.webp", "season/stone.webp", "season/wild.webp", "season/gp.webp")
 COMPRESSED = {".webp", ".png", ".jpg", ".jpeg", ".gz", ".woff", ".webm", ".ogg", ".pdf", ".glb"}
 CODE = {".md", ".py", ".ts", ".c", ".mjs", ".css", ".sh", ".html", ".json", ".bat", ".command", ".txt", ".bin"}
 
@@ -63,7 +67,7 @@ def pack(name, pairs):
     with ZipFile(tmp, "w", allowZip64=True) as archive:
         for item, rel in pairs:
             payload = item.read_bytes()
-            info = ZipInfo(name + "/" + rel, date_time=(2026, 12, 27, 0, 0, 0))
+            info = ZipInfo(name + "/" + rel, date_time=(2026, 12, 29, 0, 0, 0))
             info.create_system = 3
             info.external_attr = (0o100755 if item.name in ("Play.py", "Play.command") or item.suffix == ".sh" else 0o100644) << 16
             method = ZIP_STORED if item.suffix in COMPRESSED else ZIP_DEFLATED

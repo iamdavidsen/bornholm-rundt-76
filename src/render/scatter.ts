@@ -1,10 +1,14 @@
 import * as T from 'three/webgpu'
+import {activeView} from './visibility'
 import type {XYZ} from '../math'
 
 type Batch={
   mesh:T.InstancedMesh
   slots:(Instance|undefined)[]
   count:number
+  drawn:number
+  shadowCount:number
+  tail:Instance[]
   dirty:boolean
 }
 interface Instance extends XYZ {lod:Batch[],switches:number[],matrix:T.Matrix4,tint:T.Color,range:number,bounds:number,moved:boolean}
@@ -39,7 +43,11 @@ export class Scatter {
       mesh.visible=false
       mesh.frustumCulled=false
       this.group.add(mesh)
-      const batch={mesh,slots:[],count:0,dirty:false} as Batch
+      const batch:Batch={mesh,slots:[],count:0,drawn:0,shadowCount:0,tail:[],dirty:false}
+      if(mesh.castShadow){
+        mesh.onBeforeShadow=()=>{mesh.count=batch.shadowCount}
+        mesh.onAfterShadow=()=>{mesh.count=batch.drawn}
+      }
       this.batches.push(batch)
       return batch
     })
@@ -83,7 +91,18 @@ export class Scatter {
       this.insert(item)
     }
   }
+  private submit(batch:Batch,item:Instance){
+    if(batch.count===batch.mesh.instanceMatrix.count)return
+    const n=batch.count++
+    if(batch.slots[n]===item&&!item.moved)return
+    item.moved=false
+    batch.slots[n]=item
+    batch.mesh.setMatrixAt(n,item.matrix)
+    batch.mesh.setColorAt(n,item.tint)
+    batch.dirty=true
+  }
   update(camera:T.Camera,scale:number){
+    const view=activeView(camera)
     const vp=this.vp,frustum=this.frustum,b=this.sphere,eye=camera.position
     camera.updateMatrixWorld()
     vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
@@ -97,28 +116,29 @@ export class Scatter {
       for(const item of cell.items){
         const d=(item.x-eye.x)**2+(item.y-eye.y)**2+(item.z-eye.z)**2
         if(d>(item.range*scale+item.bounds)**2)continue
-        if(d>57*57){
-          b.center.set(item.x,item.y,item.z)
-          b.radius=item.bounds+5
-          if(!frustum.intersectsSphere(b))continue
-        }
+        b.center.set(item.x,item.y,item.z)
+        b.radius=item.bounds+5
+        if(d>57*57&&!frustum.intersectsSphere(b))continue
         let i=0
         while(i+1<item.lod.length&&d>(item.switches[i+1]*scale)**2)i++
         const batch=item.lod[i]
-        if(batch.count===batch.mesh.instanceMatrix.count)continue
-        const n=batch.count++
-        if(batch.slots[n]===item&&!item.moved)continue
-        item.moved=false
-        batch.slots[n]=item
-        batch.mesh.setMatrixAt(n,item.matrix)
-        batch.mesh.setColorAt(n,item.tint)
-        batch.dirty=true
+        if(view){
+          b.radius=item.bounds+1.4
+          if(!frustum.intersectsSphere(b)||d>28*28&&view.hidden(item.x,item.y+b.radius,item.z,b.radius)){
+            if(batch.mesh.castShadow&&view.casts(b.center,b.radius))batch.tail.push(item)
+            continue
+          }
+        }
+        this.submit(batch,item)
       }
     }
     for(const batch of this.batches){
       const m=batch.mesh
+      m.count=batch.drawn=batch.count
+      for(const item of batch.tail)this.submit(batch,item)
+      batch.tail.length=0
+      batch.shadowCount=batch.count
       m.visible=batch.count>0
-      m.count=batch.count
       if(batch.dirty){
         for(const a of [m.instanceMatrix,m.instanceColor])if(a){
           a.clearUpdateRanges()

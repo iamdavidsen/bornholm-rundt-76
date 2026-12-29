@@ -75,7 +75,7 @@ export class SavePanel {
     return `<div class="veil"></div><div class="dialog credits-sheet career-file">${back()}
       ${title(this.next?'Switch career?':'Career save','Bornholm Rundt ’76')}
       <p>${this.next?'This replaces the career in this browser and reloads the island. You can restore the previous career here.':
-        'Take your cars, kroner, records and discoveries to another browser. Your settings stay on this device. Save files are read locally.'}</p>
+        'Transfer cars, kroner, championships, records and discoveries. Settings stay here. Export ghosts separately from Time Trials.'}</p>
       ${this.row(c.data,'This browser')}
       ${this.next?this.row(this.next,from):''}
       ${this.note?`<p role="alert">${this.note}</p>`:''}

@@ -178,6 +178,11 @@ class Markings {
     this.line(lane+14,-47,76,-47,.24,gold,.88)
     this.arc(76,-34,13,-Math.PI/2,Math.PI/2,.24,gold,.88)
     this.line(89,-34,89,center,.24,gold,.88)
+    // Wheel line from the sliding bay doors around the threshold.
+    this.line(-151,-77,-151,-65,.21,gold,.78)
+    this.arc(-161,-65,10,0,Math.PI/2,.21,gold,.78)
+    this.line(-161,-55,-178,-55,.21,gold,.78)
+    this.arc(-178,-43.75,11.25,-Math.PI/2,-Math.PI,.21,gold,.78)
     for(const x of [-176,-161,-146,-131,-64,-49,-34,-19,4,19,34,49,64]){
       this.line(x,-76,x,-55,.13,white,.66)
       this.line(x,-55,x+4,-55,.13,white,.58)
@@ -265,13 +270,39 @@ function structure(body:Parts,material:T.Material){
 }
 
 /** Timber sliding doors, standing-seam roofs and clerestory glazing. */
-function hangar(w:number,d:number,h:number,first:boolean){
+function hangar(w:number,d:number,h:number,first:boolean,doors:Parts[]){
   const p=new Parts(),half=w*.5,front=d*.5
   const eave=h-2.57,tin=first?0x737f80:0x9e4735
   const window=0x456372
-  p.box(0,eave*.5-.3,0,w,eave+.6,d,first?0x97805f:0xc2b7a0)
-   .box(0,.12,0,w+.39,.81,d+.39,0x645f52)
-   .box(0,eave-.27,0,w+.52,.74,d+.36,iron)
+  if(first){
+    // Leave an actual void behind the running doors. Dark return walls,
+    // a line of roof trusses and tool lockers give the opening depth.
+    const gap=(w-4)*.25
+    p.box(0,eave*.5-.3,-front+.19,w,eave+.6,.38,0x1b262d)
+      .box(0,.031,0,w,.123,d,0x3c4445)
+      .box(0,eave-.06,0,w,.18,d,0x313336)
+    for(const side of [-1,1]){
+      const x=(half+gap)*side*.5
+      p.box(x,eave*.5-.3,0,half-gap,eave+.6,d,0x97805f)
+       .box(x,.12,0,half-gap,.81,d+.39,0x645f52)
+       .box((gap-.12)*side,eave*.5,0,.24,eave,d,0x172b32)
+      for(let j=0;j<7;j++){
+        const z=front-3.84*j-.39
+        p.box((gap-.39)*side,eave*.5,z,.54,eave,.31,iron)
+         .box((gap-1.42)*side,eave-1.21,z,3.54,.27,.25,iron,0,0,side*.742)
+         .box((gap-1)*side,.97,z-1.53,1.3,1.85,2.1,j%2?0x614032:0x344c50)
+         .box((gap-.61)*side,2.14,z,.27,.23,.37,gold)
+      }
+    }
+    for(let i=0;i<5;i++){
+      p.box(0,eave-1.03,front-1.2-5.3*i,gap*2,.24,.28,iron)
+       .box(0,eave-1.22,front-1.2-5.3*i,9.23,.12,.17,white)
+    }
+  }else{
+    p.box(0,eave*.5-.3,0,w,eave+.6,d,0xc2b7a0)
+     .box(0,.12,0,w+.39,.81,d+.39,0x645f52)
+  }
+  p.box(0,eave-.27,0,w+.52,.74,d+.36,iron)
   const gable=new T.Shape()
   gable.moveTo(-half,0);gable.lineTo(half,0);gable.lineTo(0,2.54);gable.lineTo(-half,0)
   p.add(new T.ExtrudeGeometry(gable,{depth:d,bevelEnabled:false}),0,eave,-front,ivory)
@@ -294,9 +325,11 @@ function hangar(w:number,d:number,h:number,first:boolean){
     p.box(0,eave+1.3,side*(front+.091),3.7,1.22,.18,0x443f38)
     for(let j=0;j<4;j++)p.box(0,eave+.9+j*.27,side*(front+.21),3.6,.083,.15,silver,.24)
   }
-  const pitch=(w-4)/8
+  const pitch=(w-4)/8,frame=p
   for(let i=0;i<8;i++){
-    const x=(i-3.5)*pitch,z=front+.16+(i%2)*.082
+    const x=(i-3.5)*pitch,moving=first&&i>=2&&i<6
+    const z=front+.16+(i%2)*.082+(moving?.448:0)
+    const p=moving?doors[i<4?0:1]:frame
     p.box(x,eave*.448,z,pitch-.025,eave-.65,.24,tin)
     for(let k=-6;k<=6;k++)p.box(x+k*pitch/13,eave*.35,z+.13,.041,eave*.77,.051,tin)
     for(let k=-1;k<=1;k++){
@@ -636,15 +669,25 @@ export function createAirfield(island:Island){
   const trailer=pos(field.club.u,field.club.v)
   timing.position.set(field.club.u,island.height(trailer.x,trailer.z),field.club.v)
   group.add(paint,socks.group,markers,words,timing)
+  const slides:T.Mesh[]=[],leaves=[new Parts(),new Parts()]
   for(const {kind,u,v,w,d,h} of field.equipment){
-    const geo=kind==='tower'?tower():kind==='hall'?terminal(w,d):hangar(w,d,h,u< -90)
+    const geo=kind==='tower'?tower():kind==='hall'?terminal(w,d):hangar(w,d,h,u< -90,leaves)
     const obj=structure(geo,material)
     obj.name=kind
     const q=pos(u,v)
     obj.position.set(u,island.height(q.x,q.z),v)
     group.add(obj)
+    if(kind==='hangar'&&u< -90){
+      for(const leaf of leaves){
+        const door=structure(leaf,material)
+        obj.add(door);slides.push(door)
+      }
+    }
   }
-  return {group,update(camera:T.Camera,seconds:number,scale:number){
+  return {group,doors(progress:number){
+    slides[0].position.x=-11.745*progress
+    slides[1].position.x=11.745*progress
+  },update(camera:T.Camera,seconds:number,scale:number){
     const p=camera.position
     if(p.x>3200||p.z<5200||p.z>8450){group.visible=false;return}
     const {u,v}=field.uv(p.x,p.z)

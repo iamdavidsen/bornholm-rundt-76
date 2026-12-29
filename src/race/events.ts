@@ -93,6 +93,7 @@ export const program:Card[]=[
 ]
 export type Gate=RoutePoint&{radius:number,finish:boolean,lap:number}
 export type Event=Card & {
+  special?:{kind:'cup',id:string,round:number,difficulty:number}|{kind:'solo'}
   line:RouteSample[]
   length:number
   lapLength:number

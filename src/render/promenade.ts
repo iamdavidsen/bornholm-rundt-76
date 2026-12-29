@@ -5,12 +5,15 @@ import {twilight} from './lighting'
 import {diffuseColor,mix,smoothstep,uv,vec3,uniform,positionLocal,positionGeometry,sin} from 'three/tsl'
 import type {Network} from '../world/network'
 import type {Island} from '../world/terrain'
+import type {Heritage} from '../world/heritage'
 import type {Obstacles} from '../world/obstacles'
 import type {FurnitureKind} from '../world/furniture'
 import {urban,type Towns} from '../world/towns'
 import {sample} from '../race/line'
 import {random,angle,clamp} from '../math'
 import {Parts,Scatter} from './scatter'
+import {footway} from './footway'
+import {forecourts} from './forecourts'
 
 /** Painted iron, oak and glass furniture on the town streets and at the quays. */
 function lamp(){
@@ -100,12 +103,16 @@ function planks(){
   return p.build()
 }
 
-export function promenade(island:Island,net:Network,towns:Towns,solid:Obstacles){
+export function promenade(island:Island,net:Network,towns:Towns,solid:Obstacles,heritage?:Heritage){
+  const entrances=heritage?.lanes.flatMap(lane=>[lane[0],lane[lane.length-1]])??[]
+  const drive=(x:number,z:number)=>entrances.some(p=>Math.abs(p.x-x)<10&&Math.abs(p.z-z)<10&&
+    (p.x-x)**2+(p.z-z)**2<85)
   const scene=new Scatter('Street furniture')
   const matte=new T.MeshStandardMaterial({vertexColors:true,roughness:.72,metalness:.1})
   const mdl=(name:string,geometry:T.BufferGeometry,distance:number,r:number,cap=540)=>
     scene.model(name,[{geometry,material:matte}],distance,r,cap)
   const lanterns:Lantern[]=[]
+  const occupied:{x:number,z:number}[]=[]
   const iron=new T.MeshStandardNodeMaterial({vertexColors:true,roughness:.72,metalness:.1})
   const glass=smoothstep(.44,.759,diffuseColor.g)
   const blue=smoothstep(.08,.38,diffuseColor.b.sub(diffuseColor.r))
@@ -120,6 +127,7 @@ export function promenade(island:Island,net:Network,towns:Towns,solid:Obstacles)
   const pier=mdl('Oak jetty',planks(),365,6)
   const kerb=scene.model('Granite kerbstone',[{geometry:new T.BoxGeometry(1,1,1),
     material:new T.MeshStandardMaterial({color:0xc2bdb2,roughness:.92}),shadow:false}],143,2,1880)
+  const pave=footway(scene,island)
   const rnd=random(1876)
   const furniture=solid.furniture
   furniture.height=(x,z)=>island.height(x,z)
@@ -127,6 +135,8 @@ export function promenade(island:Island,net:Network,towns:Towns,solid:Obstacles)
   const axis=new T.Vector3(0,1,0),pin=new T.Vector3(),edge=new T.Vector3(),vertical=new T.Vector3()
   const hinge=new T.Quaternion(),twisted=new T.Quaternion()
   function place(kind:FurnitureKind,x:number,y:number,z:number,yaw=0,cool=false){
+    if(drive(x,z))return
+    occupied.push({x,z})
     const item=scene.place(cool?wharf:model[kind],x,y,z,yaw)
     if(kind==='lamp')lanterns.push({matrix:item.matrix,cool})
     const textile=kind==='mast'?scene.place(cloth,x,y,z,yaw):null
@@ -175,7 +185,11 @@ export function promenade(island:Island,net:Network,towns:Towns,solid:Obstacles)
         const yaw=Math.atan2(p.z-next.z,next.x-p.x)
         const span=new T.Matrix4().makeRotationY(yaw).multiply(new T.Matrix4().makeRotationZ(Math.atan2(h2-y,len)))
           .scale(new T.Vector3(len*.993,.22,.24)).setPosition((p.x+next.x)*.5,(y+h2)*.5-.028,(p.z+next.z)*.5)
-        scene.add(kerb,span,new T.Color().setScalar(.65+.31*rnd()))
+        const colour=new T.Color().setScalar(.65+.31*rnd())
+        if(!drive(p.x,p.z)){
+          scene.add(kerb,span,colour)
+          if(!quay&&!drive(next.x,next.z))pave(p,next,q,sample(r.line,Math.min(end,d+2),offset+side*1.15),side,d)
+        }
         if(solid.at(q.x,q.z,.55))continue
         if(quay&&d-lastLamp>=51&&d-prev>=4){
           place('lamp',q.x,height,q.z,q.heading,true)
@@ -193,6 +207,9 @@ export function promenade(island:Island,net:Network,towns:Towns,solid:Obstacles)
         }
       }
     }
+  }
+  if(heritage)for(const p of heritage.furniture){
+    place(p.kind,p.x,island.height(p.x,p.z),p.z,p.yaw)
   }
   // Loading apron lights face the open harbour yards, beyond the race line.
   for(const [x,z] of [[571,5691],[536,5715],[518,5662],[572,5648],[568,5754],[5010,2661],[5045,2667],[7922,5021],[7785,4714]]){
@@ -216,5 +233,6 @@ export function promenade(island:Island,net:Network,towns:Towns,solid:Obstacles)
       }
     }
   }
+  forecourts(scene,matte,island,towns,solid,occupied,drive)
   return {group:scene.group,lanterns,update(camera:T.Camera,t:number,scale:number){flag.t.value=windPhase.value;scene.update(camera,scale)}}
 }

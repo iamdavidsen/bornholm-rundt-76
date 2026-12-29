@@ -84,4 +84,4 @@ export const jumpDistance=(m:number,c:Career,precision=1)=>c.options.units==='km
   m.toFixed(precision)+' m':(m/.3048).toFixed(precision)+' ft'
 export const optSpeed=(ms:number,c:Career)=>Math.round(ms*(c.options.units==='km/h'?3.6:2.236936))
 export const stamp=(n:number)=>formatTime(n,3)
-export type Screen='home'|'garage'|'map'|'play'|'pause'|'options'|'brief'|'results'|'photo'|'forecast'|'credits'|'wait'
+export type Screen='replay'|'trials'|'season'|'home'|'garage'|'map'|'play'|'pause'|'options'|'brief'|'results'|'photo'|'forecast'|'credits'|'wait'

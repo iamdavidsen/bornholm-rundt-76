@@ -2,6 +2,7 @@ import type { Car } from '../drive/physics'
 import { clamp, ease, random, sat, TAU } from '../math'
 import { motors } from './bank'
 import { passTime } from './roadside'
+import { tapePitch, trackside, trackLevel, type CameraEar } from './trackside'
 import { Layer, filter, gain, move, pan, shot, type Banks, type Clip } from './voices'
 
 // Body resonance, axle mesh order and overrun character. The engine bands
@@ -28,12 +29,12 @@ export function weights(rpm: number, track: number, bands: readonly (readonly [s
 
 /** A read-only pose for tests and fixed-step car snapshots. Speeds are metres/second. */
 type Pose = Pick<Car, 'x' | 'y' | 'z' | 'vx' | 'vy' | 'vz'>
-export function bearing(listener: Pose, car: Pose, heading: number) {
+export function bearing(listener: Pose | CameraEar, car: Pose, heading: number) {
   const x = car.x - listener.x, z = car.z - listener.z, y = car.y - listener.y
   const distance = Math.max(.25, Math.sqrt(x*x + y*y + z*z))
   const right = (x * Math.cos(heading) + z * Math.sin(heading)) / distance
   const front = (x * Math.sin(heading) - z * Math.cos(heading)) / distance
-  const receding = ((car.vx-listener.vx)*x + (car.vy-listener.vy)*y + (car.vz-listener.vz)*z) / distance
+  const receding = ((car.vx-listener.vx)*x + (car.vy-(listener.vy??0))*y + (car.vz-listener.vz)*z) / distance
   const factor = clamp(343 / (343 + receding), .73, 1.36)
   return { distance, right, front, receding, factor }
 }
@@ -63,6 +64,8 @@ export class Motor {
   private readonly scrub?: Layer
   private readonly draft?: Layer
   private spray?: Layer
+  private grit?: Layer
+  private delay=0
   private turbo?: ReturnType<typeof flywheel>
   private release?: Layer
   private surge=0
@@ -83,8 +86,8 @@ export class Motor {
   private oldX: number
   private oldZ: number
 
-  constructor(readonly car: Car, bus: AudioNode, private banks: Banks, at: number, seed: number, hero = false) {
-    this.hero = hero
+  constructor(readonly car: Car, bus: AudioNode, private banks: Banks, at: number, seed: number, hero: boolean | 'trackside' = false) {
+    this.hero = !!hero
     this.random = random(3974 + seed * 263)
     this.phase = this.random() * TAU
     this.bias = hero ? 1 : .98 + .04 * this.random()
@@ -102,7 +105,9 @@ export class Motor {
     this.pipe = gain(this.throat, 0)
     this.loops = this.profile.slice(0, hero ? 8 : 6).map(([name, rpm]) =>
       new Layer(banks, name, this.pipe, at, car.rpm * this.bias / rpm, this.random() * .96))
-    if (hero) {
+    // At trackside we keep all eight exhaust bands on the featured car,
+    // replacing transmission and cabin detail with external tyre sound.
+    if (hero === true) {
       this.shaft = [1,2,4,30].map(order => flywheel(this.far, at, car.rpm / 120 * order))
       if(car.body==='estate'){
         this.turbo=flywheel(this.far,at,930)
@@ -116,7 +121,7 @@ export class Motor {
   }
 
   private fx(key: Clip, at: number, level: number, pitch: number) {
-    shot(this.far, this.banks, key, at, level, pitch)
+    shot(this.far, this.banks, key, at+this.delay, level, pitch)
   }
 
   private mechanical(at: number, dt: number, n: number, doppler: number, cabin: boolean) {
@@ -129,8 +134,8 @@ export class Motor {
       const pressure=car.transmission.boost
       if(change||lift)this.surge=Math.max(this.surge,pressure*pressure)
       this.surge*=Math.exp(-dt*9.3)
-      this.release!.set(at,.39*this.surge,1.34+.69*pressure,.009,.057)
-      move(this.turbo.osc.frequency,880+1820*pressure+440*n,at,.069)
+      this.release!.set(at,.39*this.surge,(1.34+.69*pressure)*doppler,.009,.057)
+      move(this.turbo.osc.frequency,(880+1820*pressure+440*n)*doppler,at,.069)
       move(this.turbo.amp.gain,.0074*pressure*pressure*(cabin?.78:1),at,.035)
     }
     if (change) {
@@ -191,7 +196,7 @@ export class Motor {
     move(mesh.amp.gain, (reverse ? .014 : cabin ? .0052 : .0027) * roll * (.36 + .64*n) * (.44+.56*load), at)
   }
 
-  update(at: number, listener: Car, heading: number, cabin: boolean) {
+  update(at: number, listener: CameraEar, heading: number, cabin: boolean, replayRate=0) {
     const car = this.car
     const dt = clamp(at-this.previous, .001, .14)
     // A restart or teleport is not a gear change, impact or sudden lift.
@@ -205,35 +210,45 @@ export class Motor {
     this.previous = at
     this.oldX = car.x
     this.oldZ = car.z
-    let level = 1, doppler = 1, hz = 15100
-    if (!this.hero) {
-      const b = bearing(listener, car, heading)
+    let level = 1, doppler = replayRate ? tapePitch(replayRate) : 1, hz = 15100
+    if (this.scrub && this.draft) {
+      const replay = replayRate ? trackside(listener, car, replayRate) : undefined
+      const b = replay ?? bearing(listener, car, heading)
       doppler = b.factor
-      const fog = 1 - ease((b.distance - 71)/67)
       const tail = sat((Math.sin(car.heading)*(car.x-listener.x)
         - Math.cos(car.heading)*(car.z-listener.z))/b.distance)
-      level = .79 * fog * (.87 + .21 * tail) / (1 + (b.distance/9.7)**1.39)
+      const volume = replay ? trackLevel(b.distance, this.hero) :
+        .79 * (1 - ease((b.distance - 71)/67)) / (1 + (b.distance/9.7)**1.39)
+      level = volume * (.87 + .21 * tail)
       hz = (12900 - 4290 * sat(-b.front)) / (1 + b.distance * .029)
       if (cabin) level *= .63
       move(this.position.pan, clamp(1.14 * b.right,-.958,.958), at, .021)
       const slip = car.grounded && car.surface === 'asphalt' ? car.skid : 0
-      let wet = 0
+      let wet = 0, grit = 0
       if (car.grounded) for (const w of car.wheels) {
         if(w.wet && w.grounded) wet += w.damp*(w.surface === 'asphalt' ? .25 : w.surface === 'gravel' ? .084 : 0)
+        if(replay && w.grounded && w.surface!=='asphalt')
+          grit += w.surface==='gravel'?.25:w.surface==='rock'?.18:.105
       }
-      this.scrub!.set(at, (.282 - .079*wet) * ease(slip), .89 * doppler * (1+.19*slip))
+      if(replay){
+        this.delay=Math.min(.14,replay.delay/replayRate)
+        if(grit && !this.grit)this.grit=new Layer(this.banks,'gravel',this.far,at,1,this.phase/TAU)
+        this.grit?.set(at,grit*(.25*sat(car.speed/22)+.12*car.skid),(.56+car.speed/42)*doppler)
+      }
+      this.scrub.set(at, (.282 - .079*wet) * ease(slip), .89 * doppler * (1+.19*slip))
       // Keep the passage of a wet tyre attached to its own car, including
       // occlusion by the driver's cabin, direction and Doppler.
       if(wet && !this.spray)this.spray=new Layer(this.banks,'spray',this.far,at,1,this.phase/TAU)
       this.spray?.set(at, wet*.23*sat(car.speed/34)**.78, (.70+.57*sat(car.speed/52))*doppler)
       const gust = sat(Math.abs(b.receding) / 31) * (1 - ease((b.distance - 2)/14))
-      this.draft!.set(at, .19 * gust + .052 * sat(car.speed/40), 1.27 * doppler)
+      this.draft.set(at, .19 * gust + .052 * sat(car.speed/40), 1.27 * doppler)
       if (at >= this.nextPass && b.distance < 25) {
         const cross = passTime(car.x-listener.x, car.z-listener.z, car.vx-listener.vx, car.vz-listener.vz)
         if (cross) {
-          const power = ease((cross.speed-14)/41) * (1-ease((cross.distance-2)/9))
-          const rate = .84 + sat(cross.speed/77) * .72
-          this.fx(b.right<0 ? 'rush0' : 'rush1', at+Math.max(0,cross.time-.14/rate), power*.52,rate)
+          const miss = replay ? Math.hypot(cross.distance, car.y+.55-listener.y) : cross.distance
+          const power = ease((cross.speed-14)/41) * (1-ease((miss-2)/9))
+          const rate = (.84 + sat(cross.speed/77) * .72) * (replay?.speed??1)
+          this.fx(b.right<0 ? 'rush0' : 'rush1', at+Math.max(0,cross.time/(replayRate||1)-.14/rate), power*.52,rate)
           this.nextPass = at+.56
         }
       }
@@ -263,7 +278,7 @@ export class Motor {
     move(this.pipe.gain, voice, at, dip > .25 ? .009 : .018)
     const freq = 1940 + 1050*n + load * (4610 + 5490*n)
     move(this.throat.frequency, Math.min(this.bus.context.sampleRate*.46,freq*timbre[car.body][3]), at, .027)
-    this.resonance(at, rpm, n, voice, load, cabin)
+    this.resonance(at, rpm*doppler, n, voice, load, cabin)
     const coast = this.hero ? .78 * ease((rpm-1520)/1160) * (1-load)**1.42 : 0
     for (let j = 0; j < this.loops.length; j++) {
       const taper = j < 6 ? Math.sqrt(1-coast*coast) : coast
@@ -279,6 +294,7 @@ export class Motor {
     this.scrub?.stop(at+.145)
     this.draft?.stop(at+.145)
     this.spray?.stop(at+.145)
+    this.grit?.stop(at+.145)
     this.release?.stop(at+.145)
     this.turbo?.osc.stop(at+.145)
     for (const tone of this.shaft ?? []) tone.osc.stop(at+.145)

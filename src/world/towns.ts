@@ -1,7 +1,8 @@
 import {fieldClearings} from './clearings'
+import {frontages,setback} from './frontages'
 import type {Network} from './network'
 import {Island,STRIDE,PITCH} from './terrain'
-import type {Obstacles} from './obstacles'
+import type {Obstacle,Obstacles} from './obstacles'
 import {sample} from '../race/line'
 import {ease,random,TAU,clamp} from '../math'
 import {architectureSize, type ArchitectureName as Name,type ArchitecturePlacement as Placement} from '../render/architecture'
@@ -32,6 +33,8 @@ export interface BuildingPlot extends Placement {
   width:number
   depth:number
   street:boolean
+  /** Additional paved apron in front of this plot, metres. */
+  setback?:number
 }
 export function makeTowns(island:Island,net:Network,solid:Obstacles){
   const rng=random(53762)
@@ -48,6 +51,7 @@ export function makeTowns(island:Island,net:Network,solid:Obstacles){
     }
   }
   const prev=new Map<number,Name>()
+  const buildings=new Map<BuildingPlot,Obstacle>()
   function fit(x:number,z:number,yaw:number,width:number,depth:number,coast=false){
     const c=Math.cos(yaw),s=Math.sin(yaw)
     let low=Infinity,high=-Infinity
@@ -80,7 +84,8 @@ export function makeTowns(island:Island,net:Network,solid:Obstacles){
     if(!force&&!fit(x,z,yaw,width,depth))return false
     const y=island.height(x,z)
     const tint=force||name==='farm'?0xffffff:colors[Math.floor(rng()*colors.length)]
-    plots.push({name,x,y,z,yaw,scale,tint,width,depth,street})
+    const plot:BuildingPlot={name,x,y,z,yaw,scale,tint,width,depth,street}
+    plots.push(plot)
     if(name!=='churchyard'&&name!=='hammershus')prepare(x,z,yaw,y,width,depth,street)
     // Only the masonry is solid. Gardens, sails and the ruin's outer walks stay open.
     if(name!=='churchyard'){
@@ -93,7 +98,7 @@ export function makeTowns(island:Island,net:Network,solid:Obstacles){
       }else if(name==='lighthouse'){
         solid.add('building',x,y-.2,z,6,6,yaw,h)
         solid.add('building',x+Math.cos(yaw)*8.5,y-.2,z-Math.sin(yaw)*8.5,10,7,yaw,9)
-      }else solid.add('building',x,y-.35,z,width-.15,depth-.04,yaw,h)
+      }else buildings.set(plot,solid.add('building',x,y-.35,z,width-.15,depth-.04,yaw,h))
     }
     return true
   }
@@ -180,6 +185,44 @@ export function makeTowns(island:Island,net:Network,solid:Obstacles){
     const x=p.x+(rng()-.5)*815,z=p.z+(rng()-.5)*815
     if(island.height(x,z)>-3||boats.some(b=>(b.x-x)**2+(b.z-z)**2<135**2))continue
     boats.push({name:'sailboat_open',x,y:0,z,yaw:rng()*TAU,scale:.72+rng()*.86})
+  }
+  // Resolve only the requested squares after the entire survey is placed.
+  // A wider pavement cannot consume a random draw and reshuffle a distant
+  // street, farm or harbour, or force demolition of an occupied back plot.
+  const dress=frontages()
+  for(const [p,original] of buildings){
+    if(!p.street||p.name==='smokehouse')continue
+    const {x,z,yaw,width,depth}=p
+    const requested=setback(x,z,yaw)
+    if(requested<2.4)continue
+    const c=Math.cos(yaw),s=Math.sin(yaw)
+    const bins:Obstacle[][]=[]
+    for(const list of solid.bins.values()){
+      const index=list.indexOf(original)
+      if(index!==-1){list.splice(index,1);bins.push(list)}
+    }
+    for(let d=requested;d>=2.4;d-=1){
+      const px=x-s*d,pz=z-c*d
+      if(!fit(px,pz,yaw,width,depth))continue
+      p.x=px;p.z=pz;p.y=island.height(px,pz);p.setback=d
+      const n=Math.ceil((width+depth+d)/PITCH)
+      for(let j=(z>>1)-n;j<=(z>>1)+n;j++)for(let i=(x>>1)-n;i<=(x>>1)+n;i++){
+        const dx=i*PITCH-x,dz=j*PITCH-z,k=j*STRIDE+i
+        const u=Math.abs(dx*c-dz*s),v=dx*s+dz*c
+        if(u>width*.5+1.6||v< -d||v>depth*.5+2.9||Math.min(island.road[k],island.dirt[k])<16)continue
+        island.cover[k]=6
+        island.shade[k]=0
+      }
+      prepare(px,pz,yaw,p.y,width,depth,true)
+      buildings.set(p,solid.add('building',px,p.y-.35,pz,width-.15,depth-.04,yaw,original.top-original.y))
+      dress(p)
+      break
+    }
+    if(!p.setback)for(const list of bins)list.push(original)
+  }
+  for(const [p,o] of buildings){
+    if(!p.setback)dress(p)
+    if(p.frontage)o.top=o.y+architectureSize[p.frontage][2]*p.scale
   }
   return {plots,boats,placements:[...plots,...boats] as Placement[]}
 }
