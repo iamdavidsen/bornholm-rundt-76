@@ -10,6 +10,7 @@ import { Driver } from '../src/race/ai'
 import { Session } from '../src/race/session'
 import { IslandClock } from '../src/race/sky'
 import { surveyRoadside } from '../src/render/roadside'
+import { makeMarkets } from '../src/world/markets'
 import { makeHeritage } from '../src/world/heritage'
 import { preparePlayground } from '../src/world/playground'
 import { shapeShore } from '../src/world/shore'
@@ -39,6 +40,7 @@ shapeShore(island, network, solid, flora, geology)
 prepareAirfield(island, solid, flora)
 preparePlayground(island, network, solid, flora)
 makeHeritage(island, network, towns, solid, flora, geology)
+makeMarkets(island, towns, solid)
 surveyRoadside(island, network, solid)
 solid.linkWild(island, flora, geology)
 

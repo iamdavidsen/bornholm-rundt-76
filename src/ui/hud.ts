@@ -189,7 +189,8 @@ export class Hud {
     const a=this.node.marker
     const dist=distance(d.car,d.closest.marker)
     const runway=d.atAirfield&&!d.atJumps&&!d.atExhibition&&d.car.speed<32&&distance(d.car,d.exhibition.marker)<240
-    const event=!r&&!d.trial&&!d.nearby?(runway?d.exhibition:dist<285?d.closest:null):null
+    const ring=d.atJumps&&!d.atCrossring&&d.car.speed<15&&distance(d.car,d.crossring.marker)<106
+    const event=!r&&!d.trial&&!d.nearby?(ring?d.crossring:runway?d.exhibition:dist<285?d.closest:null):null
     // The second gate lies directly under the Mako's climb. Put distance
     // beside the clock on the launch straight, leaving the sky clear.
     // Restore the overhead marker immediately if the driver needs recovery.
@@ -238,7 +239,7 @@ export class Hud {
     // driver the same braking reference in free roam as in First Light.
     const intro=!g&&!r&&!d.trial&&d.career.options.racingLine&&d.career.data.mileage<3000&&
       d.closest.id==='fyr'&&d.car.speed>10&&distance(d.car,d.closest.marker)<225
-    const line=r?.event.line??g?.line??(intro?d.closest.line:null)
+    const line=r?.guidance??g?.line??(intro?d.closest.line:null)
     if(!line||line.length<2||r?.grid||r?.go)return
     const nearby=intro?project(line,d.car.x,d.car.z,100,202):null
     if(nearby&&(nearby.s>198||nearby.distance>8||Math.cos(nearby.heading-d.car.heading)<.64))return
@@ -248,7 +249,11 @@ export class Hud {
       if(r&&(r.wrongWay>.35||r.missed))return
       const plan=pacePlan(line,d.island.damp,d.island.rain,d.car.spec)
       const field=r&&!d.watch&&!r.mako&&d.career.options.spotter?r:undefined
-      const {bend,brake:urgent,first,traffic}=this.brakeGuide.update(line,plan,s,d.car.speed,field)
+      const {bend:cue,brake:urgent,first,traffic}=this.brakeGuide.update(line,plan,s,d.car.speed,field)
+      // The outside jump merges straight into a right hairpin. Keep
+      // that target through the short kink at the bottom of the ramp.
+      const bank=line===r?.outside&&urgent?plan.next(s,d.car.speed,222):undefined
+      const bend=cue&&bank&&bank.angle>1.8&&bank.s>cue.s&&bank.direction===cue.direction?bank:cue
       if(!bend||intro&&bend.s>225)return
       const away=Math.round((bend.s-s)/5)*5
       const limit=Math.round(optSpeed(bend.speed,d.career)/5)*5
@@ -373,7 +378,7 @@ export class Hud {
       this.text('town',d.trial?'Test drive  ·  '+testAreas[d.trial.area].name:d.town)
       this.text('roadname',d.trial?Math.floor(Math.ceil(d.trial.time)/60)+':'+String(Math.ceil(d.trial.time)%60).padStart(2,'0')+'   /   '+(pad?'View    Next area':'K    Next area'):d.atAirfield?(d.atJumps?'Dirt jumps':distance(c,airfield.pad)<156?'Skidpad':'Runway 11 / 29'):d.snap.distance>d.snap.road.width*.5+4?'Off road':d.snap.road.name)
       this.text('cash',credits(d.career.data.cash)+' kr')
-      const e=d.atExhibition?d.exhibition:d.nearby
+      const e=d.atCrossring?d.crossring:d.atExhibition?d.exhibition:d.nearby
       const foe=e||rival===undefined?undefined:VEHICLES[rival]
       n.invitation.hidden=foe?false:!e||c.speed>19.5
       const key=(foe?'foe-'+rival:e?.id)+up
@@ -387,7 +392,7 @@ export class Hud {
         this.promptId=key
         const exhibition=e.special?.kind==='mako'
         const light=e.special?.kind==='eclipse'
-        const category=light?{name:'Exhibition',color:'#ff9579'}:exhibition?{name:'Race the Mako',color:'#87e3db'}:categories[e.kind]
+        const category=e.special?.kind==='crossring'?{name:'2 laps',color:'#ffb564'}:light?{name:'Exhibition',color:'#ff9579'}:exhibition?{name:'Race the Mako',color:'#87e3db'}:categories[e.kind]
         n.invitation.style.setProperty('--cat',category.color)
         n.invitation.innerHTML=`<i>${icon(light?'eclipse':exhibition?'aircraft':e.kind)}</i><div><small>${category.name} &nbsp; / &nbsp; ${optDistance(e.length,d.career)}</small><b>${e.name}</b></div>${kbd(up)}<em>${manual?'Race':'Enter'}</em>`
       }

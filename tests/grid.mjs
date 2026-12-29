@@ -72,8 +72,9 @@ try{
     await page.evaluate(async({id,view,tier,res,override})=>{
       const g=window.game,d=g.drive
       const {Driver}=await import('/src/race/ai.ts')
-      const e=id==='mako'?d.exhibition:d.starts.find(e=>e.id===id)
+      const e=id==='mako'?d.exhibition:id==='crossring'?d.crossring:d.starts.find(e=>e.id===id)
       if(!e)throw Error('Unknown event '+id)
+      if(id==='crossring')d.switchVehicle(d.career.data.current,'gravel')
       if(!e.special){
         d.career.data.visited.push(id)
         if(!d.travel(e))throw Error('Travel failed')
@@ -139,5 +140,6 @@ try{
     assert.ok(report.distance>0)
     if(id==='rundt')assert.equal(report.entrants,20)
     if(id==='mako')assert.equal(report.entrants,1)
+    if(id==='crossring')assert.equal(report.entrants,6)
   }
 }finally{clearInterval(poll);await browser.close()}

@@ -17,9 +17,10 @@ try{
   await page.goto(origin+'/menu-test.html')
   await page.evaluate(async()=>{
     await import('/src/ui/style.css')
-    const {settings,home,garage}=await import('/src/ui/panels.ts')
+    const {settings,home,garage,mapView,mapCard}=await import('/src/ui/panels.ts')
     const {PaintShop}=await import('/src/ui/paintShop.ts')
-    const {flightBrief}=await import('/src/ui/exhibition.ts')
+    const {crossringEvent}=await import('/src/race/crossring.ts')
+    const {exhibitionBrief}=await import('/src/ui/exhibition.ts')
     const {Career}=await import('/src/profile.ts')
     const {IslandClock}=await import('/src/race/sky.ts')
     const career=new Career(localStorage)
@@ -31,6 +32,14 @@ try{
     window.showPanel=name=>{
       const menu=document.getElementById('menu')
       const exhibition={id:'mako',length:3147,prize:5200,special:{kind:'mako'}}
+      if(name==='ring'){Object.assign(exhibition,crossringEvent());name='brief'}
+      if(name==='airfield'){
+        const race=crossringEvent()
+        const d={career,starts:[race],car:{...race.marker,spec:{drive:'RWD'}},places:[],events:[],guide:{}}
+        menu.innerHTML=mapView(d)
+        document.getElementById('map-event').innerHTML=mapCard(d,{practice:true,pin:{},selected:0})
+        document.body.dataset.screen='map';return
+      }
       if(name==='third'){Object.assign(exhibition,{id:'eclipse',length:4708,prize:7000,special:{kind:'eclipse'},description:'Chase two rivals over the ridge to Helligdommen. Brake early for the right turns above Vang and south of Allinge.'});name='brief'}
       if(name==='booth'||name==='locked'){
         const trips=[{id:'east',name:'Smokehouse Road'},{id:'villages',name:'Windmill to Church'},{id:'granite',name:'Granite Coast'},{id:'south',name:'Pines to Sand'},{id:'west',name:'The Last Ferry'}]
@@ -39,7 +48,7 @@ try{
         menu.innerHTML=booth.view();document.body.dataset.screen='garage';return
       }
       if(name==='tools'){menu.innerHTML=garage(career,0);document.body.dataset.screen='garage';return}
-      menu.innerHTML=name==='home'?home(career):name==='brief'?flightBrief({career,exhibition}):settings({career},'WebGPU','Ultra · 3840 × 2160',clock)
+      menu.innerHTML=name==='home'?home(career):name==='brief'?exhibitionBrief({career,exhibition}):settings({career},'WebGPU','Ultra · 3840 × 2160',clock)
       document.body.dataset.screen=name
     }
     showPanel('options')
@@ -47,7 +56,7 @@ try{
   })
   for(const [width,height] of [[3840,2160],[2560,1440],[1920,1080],[1366,768],[1280,720],[1052,592],[1024,612],[910,690],[844,390],[740,360],[680,1000],[600,900],[390,844],[360,740],[320,640],[3440,1440],[2560,1080]]){
     await page.setViewportSize({width,height})
-    for(const mode of ['options','home','brief','third','tools','booth','locked']){
+    for(const mode of ['options','home','brief','third','ring','airfield','tools','booth','locked']){
       const measure=await page.evaluate(async mode=>{
         showPanel(mode)
         await document.fonts.ready

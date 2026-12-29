@@ -15,7 +15,7 @@ import {RaceTape} from './race/replay'
 import {MakoFlight} from './race/makoFlight'
 import {MakoFrame} from './render/makoFrame'
 import {MakoFinish} from './render/makoFinish'
-import {flightBrief,flightResult} from './ui/exhibition'
+import {exhibitionBrief,flightResult} from './ui/exhibition'
 import {SkyReplay} from './race/skyReplay'
 import {Telecast} from './render/telecast'
 import {SkyDirector,type SkyPhoto} from './render/skyDirector'
@@ -260,6 +260,7 @@ export class Game {
     const challenge=$<HTMLButtonElement>('[data-action="challenges"]')
     challenge.setAttribute('aria-pressed',String(trying))
     challenge.querySelector('span')!.textContent=trying?'Races':'Challenges'
+    $('[data-action="practice"]').setAttribute('aria-pressed',String(this.atlas.practice))
     const pin=this.atlas.pin,link=$<HTMLButtonElement>('.pin-link')
     link.setAttribute('aria-pressed',String(pin.active))
     link.querySelector('span')!.textContent=pin.active?'Races':'Quick race'
@@ -326,7 +327,7 @@ export class Game {
           this.tune?workshop(c,this.shopping,this.tune,this.buying,this.fitting):
           panels.garage(c,this.shopping,this.buying,this.controls.gamepad)
         break
-      case 'brief':html=this.event.special?.kind==='mako'||this.event.special?.kind==='eclipse'?flightBrief(d,this.event):panels.brief(d,this.event);break
+      case 'brief':html=this.event.special?.kind==='mako'||this.event.special?.kind==='eclipse'||this.event.special?.kind==='crossring'?exhibitionBrief(d,this.event):panels.brief(d,this.event);break
       case 'map':html=panels.mapView(d);break
       case 'photo':html=panels.photo(this.clock,this.subjects.length?this.skyCam.title(this.subject):undefined);break
       case 'forecast':html=conditionsSheet(this.clock,this.clock.editing?this.event.name:d.session?.event.name??d.town);break
@@ -425,7 +426,9 @@ export class Game {
         this.tune=fitting?suggestedSetup(this.event,this.career):undefined
         this.buying=false
       }
-      if(screen==='map'&&(push||!this.atlas.pin.active)){
+      // Only initialise a fresh map visit. Back from a briefing or
+      // workshop must keep the selected race, airfield or custom route.
+      if(screen==='map'&&push){
         this.atlas.centre()
         const i=this.drive.starts.findIndex(e=>this.drive.guide?.target.id===e.id)
         this.atlas.select(i>=0?i:this.drive.starts.indexOf(this.drive.closest))
@@ -835,7 +838,7 @@ export class Game {
       }
     }
     if(sc==='results'&&this.follow(key))return
-    if(key==='gearUp')key='confirm'
+    if(key==='gearUp')key=sc==='map'&&this.atlas.practice?'circuit':'confirm'
     if(key==='fullscreen'){this.fullscreen();return}
     if(sc==='garage'&&this.booth&&key!=='mute'){this.enamel(key,pad);return}
     if(sc==='garage'&&!this.tune&&(key==='paint'||!pad&&key==='camera')){
@@ -871,7 +874,7 @@ export class Game {
       return
     }
     if(key==='trials'){
-      if(sc==='brief'&&(this.event.special?.kind==='pin'||this.event.special?.kind==='mako'||this.event.special?.kind==='eclipse'))return
+      if(sc==='brief'&&(this.event.special?.kind==='pin'||this.event.special?.kind==='mako'||this.event.special?.kind==='eclipse'||this.event.special?.kind==='crossring'))return
       if(sc==='trials')this.closePanel()
       else if(!d.trial&&!r&&(play||sc==='pause'||sc==='home'||sc==='season'||sc==='brief')){
         const target=sc==='brief'?this.event:d.closest
@@ -954,6 +957,14 @@ export class Game {
       const label=this.clock.step(1,sc==='brief'?this.event.id:undefined)
       if(play)d.message(label??'Event forecast','',1.2)
       if(sc==='options'||sc==='photo'||sc==='brief')this.paint()
+      return
+    }
+    if(!r&&!d.trial&&(
+      sc==='map'&&this.atlas.practice&&key==='circuit'||
+      play&&d.atCrossring&&(key==='race'||key==='confirm'))){
+      this.event=d.crossring
+      this.screenTo('brief')
+      this.audio.cue('click')
       return
     }
     if(!r&&!d.trial&&key==='eclipse'&&sc==='home'){

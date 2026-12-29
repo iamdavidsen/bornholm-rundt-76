@@ -9,35 +9,42 @@ import {timing} from './forecast'
 import {payout,podium} from './podium'
 import {setupName} from './workshop'
 
-export function flightBrief(d:Drive,e=d.exhibition){
-  const c=d.career,v=c.car,kit=c.tune(),show=e.special?.kind==='eclipse'
+export function exhibitionBrief(d:Drive,e=d.exhibition){
+  const c=d.career,v=c.car,kit=c.tune()
+  const dirt=e.special?.kind==='crossring',show=e.special?.kind==='eclipse'
+  const title=dirt?'Dirt <em>Circuit</em>':show?'Third <em>Light</em>':'Runway <em>29</em>'
   const plan=c.forecast(e.id),weather=skyAt(plan),level=c.options.difficulty
-  const record=c.data[show?'eclipse':'mako'][v.body],prize=c.prize(e)
-  const timingBar=show?
+  const record=c.data[dirt?'crossring':show?'eclipse':'mako'][v.body],prize=c.prize(e)
+  const timingBar=dirt?
+    `<div class="dirt-fork"><span>Red <b>High jump</b></span><span>Teal <b>Quick line</b></span></div>`:
+    show?
     `<div class="opponents">${entryList(e,v.id).slice(0,2).map(i=>{
       const rival=VEHICLES[i]
       return `<span>${roundel(rival)}${rival.driver}</span>`
     }).join('')}</div>`:
     `<div class="flight-clock">${icon('aircraft')}<span>Time to beat</span><strong>${stamp(makoPlan(v.body,kit,level,weather.damp,weather.rain).finish)}</strong></div>`
-  const hint=show?c.options.air===2?'The portal opens over Hasle. Beat both cars to the line for a medal in this car.':
+  const hint=dirt?kit==='gravel'?
+    'Gravel fitted. Keep straight over the crest and brake as the tyres touch down.':
+    'For better grip and softer landings, <button class="sky-choice" data-action="fitSetup">try the Gravel setup</button>. It’s free.':
+    show?c.options.air===2?'The portal opens over Hasle. Beat both cars to the line for a medal in this car.':
     'Race with your current sky settings or <button class="sky-choice" data-action="invasion">enable Invasion</button> for the full battle.':
     'The pilot sets a flight plan for your car and the weather. Once you launch, the time is fixed.'
-  return `<div class="veil"></div><section class="dialog exhibition${show?' third-light':''}">
+  return `<div class="veil"></div><section class="dialog exhibition${dirt?' dirt-circuit':show?' third-light':''}">
     <div class="mako-cover">
       ${back()}
       <div>
         <div class="kicker">${bars} Exhibition <i>/</i> ${show?'Hasle':'Rønne Airfield'}</div>
-        <h2>${show?'Third <em>Light</em>':'Runway <em>29</em>'}</h2>
-        <p>${show?e.description:'Launch beside the Mako. Turn right off the runway and race down Kystvejen to Boderne. The jet crosses your road twice before the finish.'}</p>
+        <h2>${title}</h2>
+        <p>${show||dirt?e.description:'Launch beside the Mako. Turn right off the runway and race down Kystvejen to Boderne. The jet crosses your road twice before the finish.'}</p>
         <div class="mako-data">
-          <div><small>Road</small><b>${optDistance(e.length,c)}</b></div>
+          <div><small>${dirt?'Gravel':'Road'}</small><b>${optDistance(e.length,c)}</b></div>
           <div><small>Car best</small><b>${record?stamp(record.best):'—'}</b></div>
           <div><small>Top win</small><b>${record?.medal?difficulty[record.medal-1].name:'—'}</b></div>
         </div>
       </div>
     </div>
     <div class="flight-data">
-      <div class="pane-title"><div class="kicker">${show?'Rivals':'Race the Mako'}</div>${bank(c)}</div>
+      <div class="pane-title"><div class="kicker">${dirt?'6 cars · 2 laps':show?'Rivals':'Race the Mako'}</div>${bank(c)}</div>
       <div>
         <div class="entry">${roundel(v,c)}<div><small>${setupName[kit]} setup</small><b>${v.model}</b></div>
           ${tool('fitSetup','wrench','Compare setups','T')}${tool('garage','garage','Garage','G')}</div>

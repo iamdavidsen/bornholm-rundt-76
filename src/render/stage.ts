@@ -21,6 +21,7 @@ import {createUplands} from './uplands'
 import {makeHarbours} from '../world/harbours'
 import {createHarbours} from './harbours'
 import {makeTowns} from '../world/towns'
+import {makeMarkets} from '../world/markets'
 import {makeHeritage} from '../world/heritage'
 import {createHeritage} from './heritage'
 import {createPlayground} from './playground'
@@ -75,6 +76,7 @@ export async function createStage(canvas:HTMLCanvasElement,island:Island,net:Net
   prepareAirfield(island,obstacles,flora)
   preparePlayground(island,net,obstacles,flora)
   const courtyards=makeHeritage(island,net,towns,obstacles,flora,geology)
+  makeMarkets(island,towns,obstacles)
   const [terrain,sky,architecture,grove,meadow,stone,roadside,harbours,uplands,north,farms,heritage]=await Promise.all([
     Landscape.create(island,net),atmosphere(scene,island,backend==='WebGPU'),loadArchitecture(towns.placements),
     makeGrove(flora,island),makeMeadow(island,obstacles,net),makeStone(geology),createRoadside(island,net,obstacles),createHarbours(ports),createUplands(summits),createNorth(headland),createFarmsteads(farmlands),createHeritage(scene,courtyards)

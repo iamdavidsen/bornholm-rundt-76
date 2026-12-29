@@ -110,7 +110,7 @@ export class Course {
     const race=drive.session,guide=drive.guide,car=drive.car
     if(race){
       if(race.missed||race.wrongWay>.35)return
-      this.guides.update(race.event.line,race.player.s,car.speed,car.spec)
+      this.guides.update(race.guidance,race.player.s,car.speed,car.spec)
     }else if(guide&&guide.line.length>1)this.guides.update(guide.line,guide.s,car.speed,car.spec,true)
   }
 }

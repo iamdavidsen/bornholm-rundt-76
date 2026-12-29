@@ -6,7 +6,7 @@
 
 A single-player, open-world driving game based on the original short film. Start at Svaneke Fyr in a rear-drive Sund Vind 6. Take a road to an event, race the other drivers on the same island, or head into the dunes, woods and fields.
 
-The island uses about a quarter of the real horizontal distances. Its **203 connected road sections cover 127.16 km**, including 32.55 km of gravel. There are **19 calendar races**, **two exhibitions** and **23 discoverable places**. The longest event puts 20 cars from ten two-driver teams on a 29.57 km lap. Teammates have their own skill, grid position, steering and pace.
+The island uses about a quarter of the real horizontal distances. Its **203 connected road sections cover 127.16 km**, including 32.55 km of gravel. There are **19 calendar races**, **three exhibitions** and **23 discoverable places**. The longest event puts 20 cars from ten two-driver teams on a 29.57 km lap. Teammates have their own skill, grid position, steering and pace.
 
 ## Play
 
@@ -15,10 +15,10 @@ Open the game in a hardware-accelerated browser. Allow time for the island and s
 For offline play, use the [local launch instructions](packaging/Read%20me.txt) in the game ZIP. The compiled edition needs a recent browser with WebGPU or WebGL 2 and a local HTTP server. The included launcher uses Python 3 and binds only to 127.0.0.1. All game assets are local.
 
 - Press **Enter**, then **E** at the flags and **Enter** again for First Light. Use **WASD** or the arrow keys, **Space** for the handbrake, **R** to recover and **Esc** to pause.
-- Press **M** for the map. Select an event to set a route, or click open terrain to place a waypoint. **L** shows the illustrated landmark cards. Each discovery earns 450 kr and unlocks fast travel. A first race finish adds 1,200 kr to your payout.
+- Press **M** for the map. Select an event to set a route, or click open terrain to place a waypoint. **L** shows the illustrated landmark cards. Each discovery earns 450 kr and unlocks fast travel. Finishing a calendar race for the first time adds 1,200 kr to your payout.
 - Press **L**, then **T** to browse five road trips through all 23 landmarks. **← / →** changes itinerary. Select a numbered pin to see the view and press **Enter** to start or resume. Follow the gold route between stops. **M** shows your progress. Use the pause button on the route card to leave the trip. The next stop stays bookmarked, including across races. You can drive completed trips again. Each discovery pays once.
 - Press **M**, then **X** for a Quick race. Click a road or use **← / →** to choose a town. Compare the quick route with a scenic detour when available. Choose 2, 6, 10 or 20 cars where the road has room. Set the forecast, race through the checkpoints and earn a distance-based payout. The finish becomes your new free-roam location. Custom courses leave time-trial records and championship standings alone.
-- After a calendar race or exhibition, press **E** or **RB** on the results screen to preview a rival’s invitation. Race the driver who finished just ahead, or defend a win against the runner-up. The Mako hands off to a road rival. **Enter** or **A** starts the duel in the same car and weather. **Esc** or **B** returns to the results and replay. The duel ends at the next event’s flags. Press **E** or **RB** there to open its briefing. The 35 routes favour starts you haven’t visited yet. Invitations pause during road trips, championships and time trials.
+- After a calendar race, Runway 29 or Third Light, press **E** or **RB** on the results screen to preview a rival’s invitation. Race the driver who finished just ahead, or defend a win against the runner-up. The Mako hands off to a road rival. **Enter** or **A** starts the duel in the same car and weather. **Esc** or **B** returns to the results and replay. The duel ends at the next event’s flags. Press **E** or **RB** there to open its briefing. The 35 routes favour starts you haven’t visited yet. Invitations pause during road trips, championships and time trials.
 - In free roam, catch a driver moving your way. Press **Enter** or **A** when their number appears to challenge that exact driver. Check the course and prize, then race for the next stretch of road. **Esc** returns you to the encounter. An event flag always takes priority.
 - In free roam, link a clean pass, a powered slide, a jump, a fast straight or a broken tree or rock. Every new kind adds 0.5 to the multiplier. Stay in control for five seconds after the last move or come to a safe stop to bank it. A heavy crash or deep water breaks the chain. Reach 500, 1,500 and 3,000 points to earn a total of 250, 700 and 1,400 kr respectively. Each tier pays once across the whole garage. **O → Skill chains** shows your best and lets you disable scoring.
 - Press **G** for the garage. Use **← →** for cars and **↑ ↓** for liveries. **X** starts a free two-minute test. **K** changes the test area, **R** resets and **Esc** returns. Your cash, records, route and position are preserved.
@@ -54,6 +54,14 @@ Press **B** on the title screen, choose the coral ring on the island map or pull
 You start third. L. Vang and E. Holm both have a shot at winning. If you enter one of their cars, K. Møller takes the vacant Sund spot or P. Birk brings a second Skarv. Beat both opponents to earn a medal. Each model keeps its best time and highest medal, with **1,200 kr** extra for its first win.
 
 Choose **Invasion** to see a portal over Hasle, an Anvil sweep across the ridge and two fighters converge at the finish. You can play the same race with **Flypast** or **Off**. Press **V** at the results and **X** for the aerial replay. Try rewinding before the ridge to see the flyover from another car camera.
+
+## Dirt Circuit
+
+Press **K** then **E** on the title screen or in free roam. You can also slow down by the flags at Rønne Airfield or press **Enter** at the dirt jumps. Press **T** then **Enter** in the briefing to fit the free Gravel setup. **J** changes the weather and the 16:45 start.
+
+Six cars race two 563 m laps on the banked gravel oval. Follow the red flags on the left for the higher jump or the teal flags for the quicker line. The outside lane rejoins just before a tight right. The same checkpoints cover both lanes. The racing line follows your choice. Cutting through the middle misses the timing beams.
+
+The first win in each model adds **1,200 kr**. Your best time and highest medal stay with that car. Jump records and skill chains resume in free roam.
 
 ## The air battle
 
@@ -110,6 +118,8 @@ Above 100 km/h the chase camera moves closer and lower as the field of view open
 Rain, surface moisture, mist, clouds, wind, sunlight and night lighting share one simulation clock. Tyres sample the current surface under each wheel. A race has its own clock and weather sequence. Leaving it restores your free-roam forecast. Photo mode provides a temporary preview. Audio is a spatially panned stereo mix with dynamic engine load, wind, tyres, suspension, traffic, weather, breakaway objects and a separate cockpit perspective.
 
 Drive down a narrow street in Rønne and out onto the quay to hear the exhaust reflections fall away. Nearby walls and buildings affect the strength and direction of the echo. The direct sound stays centred in the chase view. The mixer approximates these reflections with a shared stereo impulse.
+
+Look for the bronze snails in [Rønne’s Store Torv](https://roenne-byarkiv.weebly.com/springvandet-paring-store-torv.html) or the sea horn on the [hexagonal basin in Nexø](https://trap5.lex.dk/by/neksoe-bornholms-amt/). These squares are interpretations for race week. The port’s sea horn riffs on the original Triton sculpture. Strings of lamps come on at dusk over eight towns. The parked Sivs, Vingas and delivery trucks leave the racing line clear.
 
 The loading photograph is an in-engine frame at Svaneke. The coastline fills as the island loads. Leave the title untouched for 15 seconds to see four moving close-ups of your current car. **Camera motion** at zero or the operating system’s reduced-motion preference keeps this view still.
 
@@ -180,6 +190,8 @@ Run `node tests/streaming.mjs` to force terrain, verge, mirror and course object
 Run `node tests/clips.mjs` for replay export, video playback, audio, cancellation, display restoration, inputs and fallback. Set `LONG=1` to include the 30-second limit.
 
 Run `node tests/trips.mjs` for the atlas, all 23 clickable trip pins, road trip layout, GPS, bookmarks, rewards and replay.
+
+Run `node tests/crossring-game.mjs` through Vite for the airfield race. Add `HIGH=1 FILM=webgl` to take the high jump with the fallback renderer. The test visits both start points, compares setups, races two laps, rewinds, checks the finish payment and seeks the replay.
 
 Run `node tests/third-light.mjs` through Vite to drive the exhibition, rewind across a flyover and check the recorded battle, rewards, route and settings. Add `OFF=1 FILM=webgl` to start with flights disabled on WebGL. Use `EVENTS=eclipse SCHEDULE=1 COMPLETE=1 node tests/grid.mjs` to measure the full race at wall-clock speed.
 

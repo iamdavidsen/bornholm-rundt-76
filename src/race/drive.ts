@@ -13,6 +13,7 @@ import {Stopwatch,type GhostRun} from './ghost'
 import {Session} from './session'
 import {SkillChain} from './skillChain'
 import {makoEvent} from './mako'
+import {crossringEvent} from './crossring'
 import {Jumps} from './jumps'
 import {Practice} from './practice'
 import {sights,type Sight} from './sights'
@@ -50,6 +51,7 @@ export class Drive {
   readonly starts:RaceEvent[]
   readonly eclipse:RaceEvent
   readonly exhibition:RaceEvent
+  readonly crossring=crossringEvent()
   readonly places:Sight[]
   private itineraries?:Trip[]
   readonly jumps=new Jumps()
@@ -145,11 +147,15 @@ export class Drive {
     this.notice={label:trip.stops[index].name,detail:trip.name+status+(paid?'   +450 kr':''),time:newPaint?5:3.6,paintAward:newPaint?trip.id:undefined,
       visit:{trip:trip.id,index,paid}}
   }
+  get atCrossring(){
+    return !this.session&&!this.trial&&this.atJumps&&this.car.speed<11&&
+      (distance(this.car,this.crossring.marker)<30||distance(this.car,playgroundSpawn)<12)
+  }
   get atExhibition(){
     return !this.session&&!this.trial&&this.atAirfield&&this.car.speed<11&&distance(this.car,this.exhibition.marker)<48
   }
   spawn(event:RaceEvent,before=14){
-    if(event.special?.kind==='mako')return sample(event.line,3)
+    if(event.special?.kind==='mako'||event.special?.kind==='crossring')return sample(event.line,3)
     const p=event.marker,dx=Math.sin(p.heading),dz=-Math.cos(p.heading)
     const near=this.net.nearest(p.x-before*dx,p.z-before*dz)
     const heading=near.heading+(Math.cos(near.heading-p.heading)<0?Math.PI:0)

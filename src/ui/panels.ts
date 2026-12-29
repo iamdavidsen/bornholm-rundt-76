@@ -138,7 +138,7 @@ export function mapView(d:Drive){
     </div>
     <div class="map-plane">
       <canvas id="island-map" aria-label="Choose a race or mark a destination on Bornholm"></canvas>
-      <div class="map-modes">${button('pin','Quick race','sprint','X','practice-link pin-link')}${button('explore','Explore','sight','L','practice-link explore-link')}${button('challenges','Challenges','bolt','Z','practice-link challenge-link')}${button('practice','Practice','wheel','K','practice-link')}</div>
+      <div class="map-modes">${button('pin','Quick race','sprint','X','practice-link pin-link')}${button('explore','Explore','sight','L','practice-link explore-link')}${button('challenges','Challenges','bolt','Z','practice-link challenge-link')}${button('practice','Airfield','wheel','K','practice-link')}</div>
       <div class="map-tools">
         ${tool('zoomIn','plus','Zoom in')}${tool('zoomOut','minus','Zoom out')}
         ${tool('locate','target','Find my car')}${tool('fit','map','See full island')}
@@ -173,13 +173,13 @@ export function mapCard(d:Drive,a:Atlas){
     const speed=d.career.options.units==='km/h'?'70 km/h':'43 mph'
     const exercise=d.car.spec.drive==='RWD'?'For a donut, hold full throttle and steer hard from rest. For a drift, turn at '+speed+', tap the handbrake and stay on the gas.':
       'Turn left at the painted mark around '+speed+'. Tap the handbrake, then add power to pull through the slide.'
-    return `<div class="map-tabs">${tool('previous','left','Previous event')}<strong>Free practice</strong>${tool('next','right','Next event')}</div>
+    return `<div class="map-tabs">${tool('previous','left','Previous event')}<strong>Practice &amp; races</strong>${tool('next','right','Next event')}</div>
       <div class="event-copy" style="--cat:#89e8da"><div class="tag">${icon('wheel')}Car control<i>/</i>Rønne</div>
       <h3>${airfield.name}</h3>
       <p>${exercise}</p>
       <div class="specs">${stats(optDistance(airfield.right-airfield.left,d.career),'Runway')}${stats(best?jumpDistance(best,d.career):'—','Best jump')}${next?stats(jumpDistance(next.metres,d.career,0),'+'+credits(next.reward)+' kr at'):stats('3 / 3','Jump prizes')}</div>
       </div>
-      <div class="map-actions">${forward('skidpad','Drive the skidpad')}<div class="practice-pair">${button('runway','Runway','travel','','secondary','Runway · 400 m timed sprint')}${button('jumps','Dirt jumps','rally')}</div>${button('exhibit','Race the Mako','aircraft','','secondary mako-link')}${button('route','Route to entrance','guide','','subtle')}${clear}</div>`
+      <div class="map-actions">${forward('skidpad','Drive the skidpad')}<div class="practice-pair">${button('runway','Runway','travel','','secondary','Runway · 400 m timed sprint')}${button('jumps','Dirt jumps','rally')}</div><div class="practice-pair exhibition-pair">${button('exhibit','Race the Mako','aircraft','','secondary mako-link')}${button('circuit','Dirt Circuit','circuit','E','secondary circuit-link')}</div>${button('route','Route to entrance','guide','','subtle')}${clear}</div>`
   }
   if(a.travel)return a.travel.card(a.travel.trip.stops.indexOf(d.places[a.selectedSpot]))
   if(a.exploring){
@@ -261,7 +261,7 @@ export function finish(d:Drive,onward=''){
     onward,heading:q.place===1?'Victory':ordinal(q.place)+' place',
     note:`${lead}${q.personalBest?' &nbsp; / &nbsp; Personal best':''}`,
     results:`<div class="plate-row"><small>At the line</small><small>${r.entrants.length} drivers</small></div>${rows}`,
-    pay:q.bonus?payout(e.special?.kind==='eclipse'?'First win in this car':'First finish',q.bonus):'',
+    pay:q.bonus?payout(e.special?.kind==='eclipse'||e.special?.kind==='crossring'?'First win in this car':'First finish',q.bonus):'',
     actions:`${forward('finish','Free roam')}${button('watch','Watch replay','cameraView','V')}
       ${button('replay','Race again','reset','','bare')}${button('garage','Garage','garage','G','bare')}`
   })
@@ -279,7 +279,7 @@ export function controls(pad:boolean,manual=false){
     ${control(pad?'Y':'C','Change view')}
     ${control(pad?'R3':'Shift','Look back')}
     ${control(pad?'X':'R','Recover car')}
-    ${pad?'':control('K / L / Z','Practice / Explore / Challenges')}
+    ${pad?'':control('K / L / Z','Airfield / Explore / Challenges')}
     ${control(pad?'Menu':'Esc / P','Pause')}
     ${pad?control('Right stick','Look around'):control('T / F3','Telemetry / Graphics stats')+control('V','Photo mode')+control('I / J','Time preset / Weather')+control('H / N','Headlights / Mute')+control('F2','Radio · Next track')}
   </div>`
@@ -296,6 +296,7 @@ export function pause(d:Drive,pad:boolean,help=false){
     <p>Open the Garage and press ${pad?'Y':'T'} to tune a car for road, gravel or slides. Test a setup before you buy. Time trials use the factory setup.</p>
     <p>Press ${pad?'RB':'C'} in the Garage for paint. Each number keeps its own colour. Finish road trips, exhibitions and a championship to unlock all eight island colours.</p>
     <p>Choose Race the Mako at Rønne Airfield or press X on the title screen. Take the right turn past the hangars and beat the jet to Boderne. Your first win in each car earns an extra 1,200 kr.</p>
+    <p>${pad?'Choose Dirt Circuit at Rønne Airfield':'Press K then E for the Dirt Circuit'}. Fit Gravel for free. Chase the red flags on the left for a bigger jump or take the teal flags for speed. Both lanes count.</p>
     <p>Choose Third Light on the title screen or find its flags north of Hasle. Beat both rivals to Helligdommen. Choose Invasion under Air show to see the full sky battle.</p>
     <p>Press X on the island map for a Quick race. Pick a finish, choose a route and set the grid. Follow closely on straights for a slipstream, then pull out to pass.</p>
     <p>Press ${pad?'LB':'Backspace'} in a race to rewind. Pick your moment and press ${pad?'A':'Enter'} to drive again. Time trials run without rewind.</p>

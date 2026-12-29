@@ -48,8 +48,8 @@ Press C or controller RB in the garage to open the paint shop. Use the
 arrows to choose a colour. C or Y cycles Gloss, Satin and Metallic. Hold
 Shift or R3 to compare the original. X lets you test any colour. Enter
 or A applies it free to an owned racing number. R or LB and then confirm
-restores the original team colours. Every road trip and exhibition has a
-colour to earn. Finish any championship for Trophy Gold.
+restores the original team colours. Each road trip, Runway 29 and Third
+Light earn a colour on completion. Finish any championship for Trophy Gold.
 
 Press T or controller Y in the garage for the workshop. Use left and right
 to compare Factory, Tarmac, Gravel and Slide. X tests the selected setup.
@@ -87,6 +87,15 @@ tree or rock. Mix moves to build the multiplier. Stay in control for five
 seconds after your last move or stop safely. A heavy impact or water can
 break a chain. Bank 500, 1,500 and 3,000 points for up to 1,400 kr in total.
 Each tier pays once. O shows the best score and the Skill chains switch.
+
+DIRT CIRCUIT
+
+Press K then E on the title screen or in free roam, or press Enter at
+the dirt jumps. Press T then Enter in the briefing to fit Gravel for free.
+Six cars run two 563 m laps of the banked oval at Rønne Airfield. Follow
+the red flags on the left for the high jump or the teal flags for speed.
+Both lanes go through the checkpoints. Brake for the tight right after
+landing. The first win in each model pays an extra 1,200 kr.
 
 RUNWAY 29
 

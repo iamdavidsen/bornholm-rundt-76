@@ -502,6 +502,10 @@ export class RaceDay {
     this.obstacles=drive.obstacles
     const race=drive.session,car=review?.car??drive.car
     if(!race){
+      const dirt=drive.crossring
+      if(!drive.trial&&distSq(car,dirt.marker)<358**2){
+        this.show('crossring/entry',works=>works.poles({...dirt.marker,width:15},dirt,'entry'))
+      }
       const flight=drive.exhibition
       if(!drive.trial&&distSq(car,flight.marker)<358**2){
         // Stand outside the runway edges, clear of the 400 m practice sprint.

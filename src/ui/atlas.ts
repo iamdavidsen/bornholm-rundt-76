@@ -351,7 +351,7 @@ export class Atlas {
     c.scale(k,k);c.translate(-car.x,-car.z)
     const race=d.session,guide=d.guide
     if(race||guide){
-      const route=race?.event.line??guide!.line
+      const route=race?.guidance??guide!.line
       const s=race?.player.s??guide!.s
       if(route.length>1){
         const horizon=s+Math.max(700,this.radarRange*1.35)
@@ -406,7 +406,7 @@ export class Atlas {
       challengePin(c,site,0,0,selected?20:16,starsFor(site,d.career.data.challenges[site.id]??0),selected)
       c.restore()
     }
-    if(!race)for(const e of d.starts){
+    if(!race)for(const e of d.atAirfield&&!d.trial?[d.crossring,d.exhibition]:d.starts){
       const {x,z}=e.marker
       if(distance(car,e.marker)>r/k*1.26)continue
       circle(c,x,z,23/k,colours.dark)

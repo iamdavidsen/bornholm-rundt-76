@@ -32,7 +32,8 @@ test('a held clock and changing weather can run independently across midnight',(
   for(const [i,m] of moments.entries())assert.equal(nearestMoment(m.hour),i)
 })
 test('forecast blend channels stay finite and continuous on the island and in every event',()=>{
-  assert.equal(Object.keys(forecasts).length,21)
+  assert.equal(Object.keys(forecasts).length,22)
+  assert.deepEqual(eventPlan('crossring'),{hour:16.75,weather:'clear',course:'crossring',phase:0,cycle:48})
   assert.deepEqual(eventPlan('eclipse'),{hour:21.25,weather:'damp',course:'eclipse',phase:0,cycle:48})
   assert.equal(eventPlan('mako').weather,'damp')
   for(const p of [worldPlan(),...Object.keys(forecasts).map(eventPlan)]){

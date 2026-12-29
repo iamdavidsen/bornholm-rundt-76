@@ -11,6 +11,7 @@ import {angle,clamp,distance,random,shuffled} from '../math'
 import {VEHICLES} from '../render/vehicles'
 import {Career,difficulty,type Winnings} from '../profile'
 import {Driver} from './ai'
+import {highLine} from './crossring'
 import {prepareCrests} from './pace'
 import {currentRound,entrants as cupEntries,grid as cupGrid} from './championship'
 import type {Island} from '../world/terrain'
@@ -97,6 +98,7 @@ export class Session {
   /** One contest clock, fixed before the grid. The pilot never reads the car. */
   readonly mako?:MakoPlan
   readonly light?:LightPlan
+  readonly outside?:RaceEvent['line']
   readonly ids:number[]
   readonly entrants:Competitor[]
   readonly player:Competitor
@@ -120,6 +122,10 @@ export class Session {
     if(event.kind!=='cross')prepareCrests(event.line,island)
     const round=currentRound(career.data.season??{},event,career.data.current)
     if(event.special?.kind==='eclipse')this.light=lightPlan(event.line,island)
+    if(event.special?.kind==='crossring'){
+      this.outside=highLine(event)
+      prepareCrests(this.outside,island)
+    }
     if(event.special?.kind==='mako'){
       this.mako=makoPlan(career.car.body,career.tune(),career.options.difficulty,island.damp,island.rain)
     }
@@ -128,22 +134,40 @@ export class Session {
     // their skill even if winning the previous round put them at the back.
     const rival=round?cupEntries(round.cup,round.entry.driver)[0]:this.ids[0]
     const dif=difficulty[event.special?.kind==='cup'?event.special.difficulty:career.options.difficulty].value
+    // Holm fits the same Tarmac kit available in the garage when a faster
+    // GT class takes on The Long Way Home. The choice is fixed on the grid.
+    const quickDuel=event.id==='duel'&&!event.special&&dif>0&&
+      (['gt','wedge','arrow','estate'] as Body[]).includes(career.car.body)
     this.entrants=this.ids.map((id,i)=>{
       const s=3+(event.field-i-1)*3.94
       const offset=event.field===1?0:event.field===2?1.95:1.75
       const p=sample(event.line,s,(i%2===0?-1:1)*offset)
       const body=VEHICLES[id].body
+      const preparedRS=quickDuel&&id===1
       // The time-trial leaderboard always uses the factory chassis.
       const spec=id===career.data.current&&event.special?.kind!=='solo'?
-        setupSpec(body,career.data.setups?.[body]??'factory'):undefined
+        setupSpec(body,career.data.setups?.[body]??'factory'):preparedRS?setupSpec(body,'tarmac'):undefined
       const car=new Car(body,spec).reset(p.x,p.z,p.heading,island.ground)
-      const pace=id===career.data.current?undefined:new Driver(event.line,i,dif,island.ground,id,id===rival||event.special?.kind==='eclipse')
+      const guide=i===0&&this.outside?this.outside:event.line
+      const pace=id===career.data.current?undefined:new Driver(guide,i,dif,island.ground,id,id===rival||event.special?.kind==='eclipse',preparedRS)
       return {id,s,car,pace,next:0,finish:0,timeLost:0,resets:0,hiddenFor:0,gateTimes:[]}
     })
     this.player=this.entrants.find(e=>e.id===career.data.current)!
     this.cars=this.entrants.map(t=>t.car)
     if(!this.player)throw new Error('No player on the starting grid')
     this.player.car.controls.parked=true
+  }
+  /** Follow the lane the player chose. Either lane still scores on the
+   * same centreline, so a change of line cannot earn extra distance. */
+  get guidance(){
+    if(this.outside){
+      const {car,s}=this.player
+      // Only switch after committing to the second lane. The two
+      // guides are nearly coincident at the split and merge.
+      const offset=distance(car,sample(this.event.line,s))
+      if(offset>8&&distance(car,sample(this.outside,s))+1.4<offset)return this.outside
+    }
+    return this.event.line
   }
   get gate(){return this.event.gates[this.player.next]??this.event.gates[this.event.gates.length-1]}
   get remaining(){return Math.max(0,this.event.length-this.player.s)}

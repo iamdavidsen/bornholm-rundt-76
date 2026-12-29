@@ -171,7 +171,7 @@ export class Driver {
   private initial = true
 
   constructor(line: Route, gridIndex: number, difficulty = .55, ground?: Ground, identity = gridIndex,
-              private readonly rival = gridIndex === 0) {
+              private readonly rival = gridIndex === 0, private readonly preparedRS = false) {
     this.line = line
     this.gridIndex = gridIndex
     this.difficulty = sat(difficulty)
@@ -196,7 +196,7 @@ export class Driver {
     this.skill = rival ? .757 + .014 * touring + .202 * this.difficulty :
       .615 + .021 * touring + .42 * this.difficulty - .112 * this.difficulty ** 2 + variation * .020
     this.paceAssist = relaxed ** 1.65
-    this.launchDelay = .11 + .12 * relaxed + .085 * (1 + Math.cos(this.phase))
+    this.launchDelay = this.preparedRS ? .13 - .08 * this.difficulty : .11 + .12 * relaxed + .085 * (1 + Math.cos(this.phase))
   }
 
   /** Call after returning the car to a safe point on the road. */
@@ -499,7 +499,10 @@ export class Driver {
     const rear = car.spec.drive === 'RWD' ? Math.max(0, car.spec.front - .49) : 0
     const cap = .95 - rear * sat((56 - plan) / 20)
     // At walking speed every driver needs the same care at the apex.
-    const linePace = Math.min(cap, pace + this.cornerBias * technical * sat((plan - 7) / 13))
+    // A prepared RS on the uninterrupted coast road can brake at 8.3 m/s²
+    // and hold 10.44 m/s² at the Pro apex. No reference to player progress.
+    const linePace = this.preparedRS ? .89 + .19 * this.difficulty - .11 * rain :
+      Math.min(cap, pace + this.cornerBias * technical * sat((plan - 7) / 13))
     const sand = this.notes.surface[here.index] === 'sand' ? .93 : 1
     this.targetSpeed = Math.min(plan * linePace * sand, this.speedLimit)
     if (conditions && (conditions.mist || rain || conditions.night)) {

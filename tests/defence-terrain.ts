@@ -10,6 +10,7 @@ import {shapeBeaches} from '../src/world/beach'
 import {shapeShore} from '../src/world/shore'
 import {prepareAirfield} from '../src/world/airfield'
 import {preparePlayground} from '../src/world/playground'
+import {makeMarkets} from '../src/world/markets'
 import {makeHeritage} from '../src/world/heritage'
 import {Obstacles} from '../src/world/obstacles'
 import {surveyRoadside} from '../src/render/roadside'
@@ -26,7 +27,8 @@ shapeBeaches(island,net)
 shapeShore(island,net,obstacles,flora,geology)
 prepareAirfield(island,obstacles,flora)
 preparePlayground(island,net,obstacles,flora)
-makeHeritage(island,net,towns,obstacles,flora,geology)
+const courtyards=makeHeritage(island,net,towns,obstacles,flora,geology)
+makeMarkets(island,towns,obstacles)
 surveyRoadside(island,net,obstacles)
 obstacles.linkWild(island,flora,geology)
-export {net,island,events,obstacles}
+export {net,island,events,obstacles,towns,courtyards}

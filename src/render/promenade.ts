@@ -14,6 +14,9 @@ import {random,angle,clamp} from '../math'
 import {Parts,Scatter} from './scatter'
 import {footway,kerbstone} from './footway'
 import {forecourts} from './forecourts'
+import {stringLights} from './festoons'
+import {curbside} from './curbside'
+import {springs} from './springs'
 import {fixtureContacts} from './fixtureContact'
 
 /** Painted iron, oak and glass furniture on the town streets and at the quays. */
@@ -239,5 +242,8 @@ export function promenade(island:Island,net:Network,towns:Towns,solid:Obstacles,
     }
   }
   forecourts(scene,matte,island,towns,solid,occupied,drive,contact)
-  return {group:scene.group,lanterns,update(camera:T.Camera,t:number,scale:number){flag.t.value=windPhase.value;scene.update(camera,scale)}}
+  stringLights(scene)
+  curbside(scene,island,contact)
+  const water=springs(scene,island,contact)
+  return {group:scene.group,lanterns,update(camera:T.Camera,t:number,scale:number){water.value=t;flag.t.value=windPhase.value;scene.update(camera,scale)}}
 }

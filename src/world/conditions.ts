@@ -52,6 +52,7 @@ const schedule=(start:number,...changes:Change[]):Scenario=>({start,day:24,chang
 export const forecasts:Record<string,Scenario>={
   fyr:schedule(5.75,[0,'clear']),
   mako:schedule(6+20/60,[0,'damp']),
+  crossring:{...schedule(16.75,[0,'clear']),day:48},
   eclipse:{...schedule(21.25,[0,'damp']),day:48},
   harbour:schedule(19.45,[0,'damp']),
   kirke:schedule(9.25,[0,'cloud'],[55,'clear',46]),
