@@ -39,7 +39,8 @@ and Enter to set off. The GPS advances at each stop. Open M to pause the
 trip or view a stop. You can return to it later, even after a race.
 Each of the 23 discoveries pays once, including on repeat trips.
 
-G opens the garage. Use left and right for models, up and down for colours.
+G opens the garage. Gold price tags mark cars within your budget.
+Use left and right for models, up and down for colours.
 Try any car free for two minutes with X. K changes test areas and Esc returns.
 A test drive leaves your balance, route, position and records untouched.
 Confirm a purchase twice. Owning a car unlocks every team colour for that car.
@@ -151,6 +152,12 @@ Pull up behind a driver on the same road. When you see their number, press
 Enter or A for a head-to-head sprint. The race follows your direction of
 travel. A nearby event flag takes priority. Esc declines the invitation.
 
+In all 19 calendar races the game remembers the highest difficulty you
+beat. The trophy is separate from your fastest time. Old wins keep their
+gold check. On a calendar result press T to change car, opponents, setup
+or weather at the same start. R restarts with your current choices.
+Enter continues in free roam at the finish.
+
 After a race, look for a rival’s number on the results screen. Press E or
 RB to preview a head-to-head sprint. Enter or A starts the duel in the same
 car and weather. Esc or B goes back to your results. At the end of the duel
@@ -178,6 +185,7 @@ Time trials run without rewind.
 CHAMPIONSHIPS, TIME TRIALS AND REPLAYS
 
 Y opens the four championships. Both drivers earn team points.
+The next unfinished round appears on the title screen.
 U opens time trials. Compete against your best time in this model, your
 fastest car on the course or a friend's .br76 ghost. Each model shares times
 across team colours. Export either best to keep a copy outside your browser.

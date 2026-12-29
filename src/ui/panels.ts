@@ -1,3 +1,4 @@
+import {championships,currentCup} from '../race/championship'
 import {skillPrizes} from '../race/skillPrizes'
 import {sharedSplit} from '../race/invitation'
 import {signed} from '../race/ghost'
@@ -29,7 +30,9 @@ const stats=(value:string,label:string)=>`<div><small>${label}</small><b>${value
 const prize=(career:Career,event:RaceEvent)=>career.prize(event).total
 const forward=(name:string,text:string,extra='Enter')=>button(name,text,'arrow',extra,'primary')
 export function home(career:Career){
-  const c=career.car
+  const c=career.car,book=career.data.season,cup=championships[currentCup(book)]
+  const entry=cup&&book[cup.id]?.entry
+  const title=entry?cup.name+' · Round '+(entry.rounds.length+1)+'/'+cup.events.length:'Championships'
   return `
   <div class="shade main-shade"></div>
   <div class="home-actions">${button('radio',career.options.radio?broadcast[career.options.radio].name:'Radio','record','F2','tool radio-button','Radio · Next track (F2)')}${tool('mute',career.options.muted?'mute':'sound','Audio on or off','N')}${tool('settings','settings','Settings','O')}${tool('fullscreen','full','Full screen','F')}</div>
@@ -38,7 +41,7 @@ export function home(career:Career){
     <h1>Bornholm<br>Rundt <em>’76</em></h1>
     <div class="home-items">
       ${forward('play',career.data.mileage>300?'Continue driving':'Start driving')}
-      ${button('season','Championships','cup','Y','cup-link')}
+      ${button('season',title,'cup','Y',entry?'cup-link resume-cup':'cup-link',entry?'Championships · Resume '+title:'')}
       ${button('exhibit','Race the Mako','aircraft','X','cup-link mako-link')}
       ${button('eclipse','Third Light','eclipse','B','cup-link eclipse-link')}
       <div class="shortcuts">
@@ -66,8 +69,9 @@ export function garage(career:Career,id:number,confirm=false,pad=false){
   const models=showroom.map((body,i)=>{
     const v=VEHICLES.find(a=>a.body===body)!
     const owned=career.data.owned.includes(body)
+    const afford=!owned&&catalog[body].price<=career.data.cash
     return `<button data-action="model-${body}" aria-pressed="${body===model}" class="model ${body===model?'chosen':''}" style="--body:${paintChip(body===model?car:body===career.car.body?career.car:v,career)}"><b>${v.model}</b><span>${String(i+1).padStart(2,'0')}</span>
-      <small>${owned?icon('check')+'Owned':money(catalog[body].price)}</small></button>`
+      <small${afford?' class="affordable" title="Within budget"':''}>${owned?icon('check')+'Owned':(afford?icon('pricetag'):'')+money(catalog[body].price)}</small></button>`
   }).join('')
   const colours=VEHICLES.filter(c=>c.body===model).map(v=>{
     const colour=paintChip(v,career)
@@ -122,7 +126,7 @@ export function eventDetails(d:Drive,e:RaceEvent,full=false){
     </div>
     ${full?'':`<div class="event-sky">${icon(weatherMark(career.forecast(e.id)))}${skySummary(career.forecast(e.id),true)}</div>`}
     ${record?`<div class="record">${icon('watch')} Car best &nbsp; ${stamp(record.best)}${record.medal?`<b>${difficulty[record.medal-1].name}</b>${icon('cup')}`:''}</div>`:''}
-    ${result?`<div class="record">${icon('watch')} Best &nbsp; ${stamp(result.time)}<b>${ordinal(result.place)}</b></div>`:''}
+    ${result?`<div class="record">${icon('watch')} Best &nbsp; ${stamp(result.time)}<b>${result.winTier?difficulty[result.winTier-1].name:ordinal(result.place)}</b>${result.winTier?icon('cup'):''}</div>`:''}
     <div class="purse"><span>${icon('cup')} Win payout</span> <b>${money(prize(career,e))}</b></div>
     ${full&&!result&&!e.special?'<small class="bonus">Includes your 1,200 kr first finish bonus</small>':''}
     </div>`
@@ -218,10 +222,10 @@ export function mapCard(d:Drive,a:Atlas){
       ${clear}
     </div>`
 }
-export function rivals(career:Career,locked=false){
+export function rivals(career:Career,locked=false,tier?:number){
   const i=career.options.difficulty
   return `<div class="difficulty">
-    <div class="kicker">Opponents</div><div class="switches">${difficulty.map(({name},j)=>`<button data-action="difficulty-${j}" ${locked?'disabled':''} class="${j===i?'on':''}">${name}</button>`).join('')}</div>
+    <div class="kicker">Opponents</div><div class="switches">${difficulty.map(({name},j)=>`<button data-action="difficulty-${j}" ${locked?'disabled':''} class="${j===i?'on':''}"${tier===j+1?' data-trophy title="Best win · '+name+'" aria-label="'+name+' · Highest winning difficulty"':''}>${tier===j+1?icon('cup'):''}${name}</button>`).join('')}</div>
     <p>${locked?'Choose your opponents before starting a race.':difficulty[i].tip}</p></div>`
 }
 export function liningUp(d:Drive,e:RaceEvent){
@@ -245,7 +249,7 @@ export function brief(d:Drive,e:RaceEvent){
           <div class="entry">${roundel(duel)}<div><small>${duel.driver}</small><b>${duel.model}</b></div></div>
         </div>`:`<div class="entry">${roundel(v,d.career)}<div><small>${v.team} · ${setupName[d.career.tune()]}</small><b>${v.model}</b></div>${tool('garage','garage','Garage','G')}</div>
         ${button('fitSetup',compare===d.career.tune()?'Compare setups':'Try the Gravel setup','wrench','T','setup-link')}`}
-        ${rivals(d.career)}
+        ${rivals(d.career,false,e.special?undefined:d.career.data.records[e.id]?.winTier)}
         ${timing(d.career.forecast(e.id),'Start conditions')}
         <div class="grid-entry">${forward('start','Start race')}${e.special?.kind==='pin'?'':button('trials','Time trials','watch','U','bare')}</div>
       </div>
@@ -263,15 +267,15 @@ export function finish(d:Drive,onward=''){
   const guest=e.special?.kind==='pin'?e.special.benchmark:undefined
   const gap=guest?sharedSplit(guest,r.player.gateTimes):null
   const quick=e.special?.kind==='pin'&&e.rival===undefined
-  const lead=gap!==null?gap===0?'Target matched':signed(gap,3)+' s vs target':
+  const lead=q.newTier?difficulty[q.newTier-1].name+' trophy':gap!==null?gap===0?'Target matched':signed(gap,3)+' s vs target':
     grid===1?'Started on pole':'Started '+ordinal(grid)
   return podium(d,{
-    onward,heading:q.place===1?'Victory':ordinal(q.place)+' place',
+    onward,label:e.special?undefined:e.name+' · '+difficulty[d.career.options.difficulty].name,heading:q.place===1?'Victory':ordinal(q.place)+' place',
     note:`${lead}${q.personalBest?' &nbsp; / &nbsp; Personal best':''}`,
     results:`<div class="plate-row"><small>At the line</small><small>${r.entrants.length} drivers</small></div>${rows}`,
     pay:q.bonus?payout(e.special?.kind==='eclipse'||e.special?.kind==='crossring'?'First win in this car':'First finish',q.bonus):'',
     actions:`${forward('finish','Free roam')}${button('watch','Watch replay','cameraView','V')}
-      ${button('replay','Race again','reset','','bare')}${quick?button('shareTime','Share time','link','C','bare','Copy a race link with my checkpoint times (C)'):''}${button('garage','Garage','garage','G','bare')}`
+      ${button('replay','Race again','reset',e.special?'':'R','bare')}${quick?button('shareTime','Share time','link','C','bare','Copy a race link with my checkpoint times (C)'):!e.special?button('raceSetup','Race setup','wrench','T','bare','Return to the start to change opponents, car or forecast'):''}${button('garage','Garage','garage','G','bare')}`
   })
 }
 export function controls(pad:boolean,manual=false){
@@ -299,6 +303,7 @@ export function pause(d:Drive,pad:boolean,help=false){
     ${help?`<div class="help"><p>Drive to a pair of event flags and press <strong>${pad?'A':d.career.options.manual?'Enter':'E'}</strong> to line up. Catch another driver in free roam and press the same button to challenge them. Follow the arrows through each checkpoint. Brake when the arrows turn red.</p>
     <p>Brake before a bend. Turn in, then add power to slide the rear of a rear-drive car. Ease off or steer into the slide to catch it. Choose Assisted in Settings for help with braking.</p>
     <p>Look for a rival’s number on the results screen. Press ${pad?'RB':'E'} to preview a duel to the next start. Press ${pad?'A':'Enter'} to race or ${pad?'B':'Esc'} to go back.</p>
+    <p>Win a calendar event to earn a trophy. Your best winning difficulty and fastest time are separate. On the result, choose Race setup to try another car, forecast or difficulty. Race again keeps your setup.</p>
     <p>Race a ghost in Time Trials ${pad?'from Championships':'with U'}. Finish races to earn kroner for new cars. Open Championships ${pad?'from Pause':'with Y'} to compete for driver and team titles. Points are 10, 7, 5, 3, 2 and 1.</p>
     <p>Open Explore ${pad?'on the map':'with L'} to find ${d.places.length} landmarks. Each discovery earns 450 kr. Choose Road trips to drive a series of scenic stops. The game saves each stop as you go. Visit race starts and landmarks to unlock fast travel.</p>
     <p>Open the Garage and press ${pad?'Y':'T'} to tune a car for road, gravel or slides. Test a setup before you buy. Time trials use the factory setup.</p>

@@ -28,6 +28,8 @@
 .model small{display:flex;gap:.32rem;align-items:center;margin-bottom:0}
 .model.chosen{color:var(--deep);background:var(--paper)}
 .model.chosen small{color:#19343b}
+.model .affordable{color:var(--gold)}
+.model .affordable svg{height:.94rem;width:.94rem;stroke-width:2px}
 .model-line .tool{background:transparent}
 .model-line .tool svg{width:2rem;height:2rem}
 .barspec{display:grid;grid-template-columns:repeat(2,1fr);gap:.59rem 1.2rem;margin:1.5rem 0 .5rem}
@@ -172,6 +174,9 @@ button.explore-link[aria-pressed=true] svg{color:inherit}
 .switches button{height:2.75rem;background:#172d39;color:#e9e9dc;border:1px solid var(--line);font-size:.86rem}
 .switches button:hover{border-color:var(--paper)}
 .switches button.on{background:var(--paper);color:#0a1b29;border-color:transparent}
+.switches button[data-trophy]{gap:.42rem}
+.switches button[data-trophy] svg{width:1.04rem;height:1.04rem;color:var(--gold)}
+.switches button.on[data-trophy] svg{color:#905200}
 .difficulty p{min-height:2.6em;font-size:.79rem;color:var(--muted)}
 
 .setting{border-top:1px solid var(--line);min-height:3.47rem;padding:.52rem 0;gap:.5rem}
@@ -192,7 +197,10 @@ button.explore-link[aria-pressed=true] svg{color:inherit}
 .options-cols h3 svg{color:var(--gold);width:1.35rem;height:1.35rem}
 .options-cols .difficulty{padding-top:.98rem;border-top:1px solid var(--line)}
 .options-cols .difficulty .kicker{color:var(--muted);font-size:.71rem}
-.options-cols .difficulty p{min-height:0;font-size:.73rem}
+.options-cols .switches button[data-trophy]{gap:.42rem}
+.switches button[data-trophy] svg{width:1.04rem;height:1.04rem;color:var(--gold)}
+.switches button.on[data-trophy] svg{color:#905200}
+.difficulty p{min-height:0;font-size:.73rem}
 .options-cols .switches{margin:.65rem 0 .45rem}
 .options-cols .switches button{height:2.34rem;font-size:.79rem}
 .options-cols .forecast-link{margin:0 0 .46rem}

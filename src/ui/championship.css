@@ -63,6 +63,7 @@
 .league-teams span{padding-left:1.35rem}
 .league-teams .mine{color:var(--accent)}
 .home-items .cup-link{justify-content:flex-start;display:flex;min-height:2.72rem;width:100%;text-transform:uppercase;letter-spacing:.04em;font-size:.86rem;font-weight:800;color:#ffefcf;gap:.82rem;background:linear-gradient(100deg,#12303cd4,#09202aa3);margin-top:.71rem;padding:0 1.8rem;border-left:3px solid var(--gold);transform:skewX(-11deg)}
+.home-items .cup-link.resume-cup{font-size:.77rem;letter-spacing:.025em;gap:.45rem}
 .home-items .cup-link>*{transform:skewX(11deg)}
 .home-items .cup-link svg{color:var(--gold)}
 .home-items .cup-link kbd{margin-left:auto}

@@ -513,7 +513,13 @@ export class Driver {
       const {mist, night} = conditions
       const haze = .008 * mist ** 1.5 + .0021 * rain
       const dark = (.0022 - .00085 * this.difficulty) * night ** 3
-      const sight = 1 / (1 / 600 + Math.sqrt(haze * haze + dark * dark))
+      // In daylight a Pro can read the painted edge farther through spray.
+      // Return to normal sight distance while there is still ample room to
+      // brake before a bend. Traffic and the wet grip plan remain binding.
+      const readAhead = this.difficulty === 1 && rain && plan > 52 &&
+          this.notes.surface[here.index] === 'asphalt' ?
+        .29 * rain * sat((plan - 52) / 12) * sat(1 - 2 * night) * sat((.8 - mist) * 4) : 0
+      const sight = (1 + readAhead) / (1 / 600 + Math.sqrt(haze * haze + dark * dark))
       const decel = 6.7 * weatherGrip('asphalt', damp, rain)
       const safe = Math.sqrt(2 * decel * sight + (.5 * decel) ** 2) - .5 * decel
       this.targetSpeed = Math.min(this.targetSpeed, safe * (.8 + .2 * pace))

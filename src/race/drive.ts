@@ -409,10 +409,10 @@ export class Drive {
     this.playerChanged++
     return true
   }
-  end(){
+  end(backToStart=false){
     if(!this.session)return
     const event=this.session.event
-    const p=this.session.result?sample(event.line,event.length-2,1.9):this.spawn(event)
+    const p=this.session.result&&!backToStart?sample(event.line,event.length-2,1.9):this.spawn(event)
     this.session=null
     if(this.watch&&this.career.tune()!=='factory'){
       // Time trials are homologated. Refit the player's free-roam car on exit.

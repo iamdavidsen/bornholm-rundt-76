@@ -41,6 +41,7 @@ const shapes={
   guide:'<path d="m12 2 9 19-9-5-9 5z"/>',
   eye:'<path d="M2 12c5-10 15-10 20 0-5 10-15 10-20 0"/><circle cx="12" cy="12" r="3"/>',
   zoom:'<path d="m16 16 6 6M7 10h6m-3-3v6"/><circle cx="10" cy="10" r="7.5"/>',
+  pricetag:'<path d="M2.8 3h8.4L22 13.8l-8.2 8.1-11-10.8z"/><circle cx="7.5" cy="7.8" r="1.45"/>',
   plus:'<path d="M5 12h14M12 5v14"/>',
   minus:'<path d="M5 12h14"/>',
   target:'<path d="M12 1v6m0 10v6m11-11h-6M1 12h6"/><circle cx="12" cy="12" r="8"/>',

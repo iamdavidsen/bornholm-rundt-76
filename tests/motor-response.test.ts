@@ -157,3 +157,39 @@ test('switching seats keeps shift and lift sparks in sync and brings the selecto
     assert.deepEqual(cabin.lift,outside.lift)
   }
 })
+
+test('a brief pedal correction leaves some loaded exhaust, a full lift reaches overrun',()=>{
+  for(const body of Object.keys(motors) as Body[])for(const [fps,rate] of [[30,1],[60,1],[120,1],[60,.5],[60,2]]){
+    const {hold,loops}=listen(body,fps,rate)
+    const coast=()=>loops.get(motors[body][7][0])?.gain.value??0
+    hold(.3,1)
+    assert.equal(coast(),0)
+    hold(.2,0)
+    const short = coast()
+    assert.ok(body==='gt' ? short>.49 && short<.56 : short>.63 && short<.73,body)
+    hold(.3,0)
+    assert.ok(Math.abs(coast()-.89)<1e-6,body)
+    hold(1/fps,1)
+    assert.equal(coast(),0)
+    hold(.1,0,true)
+    assert.ok(coast()>.34 && coast()<short-.04,body)
+  }
+})
+
+test('shifting, braking, leaving the ground and respawning immediately clear the exhaust load',()=>{
+  for(const change of [
+    (c:Car)=>{ c.shiftTime=.16; c.gear++ }, (c:Car)=>{ c.brake=1 },
+    (c:Car)=>{ c.handbrake=1 }, (c:Car)=>{ c.grounded=false },
+    (c:Car)=>{ c.x+=80 }, (c:Car)=>{ c.gear=-1 }, (c:Car)=>{ c.speed=5 }
+  ]){
+    const {car,hold,loops}=listen('gt')
+    hold(.4,1)
+    change(car)
+    hold(1/60,0)
+    assert.ok(Math.abs(loops.get('gt7')!.gain.value-.89)<1e-6)
+  }
+  const {hold,loops}=listen('gt',60,1,48000,'trackside')
+  hold(.4,1)
+  hold(.1,0)
+  assert.ok(Math.abs(loops.get('gt7')!.gain.value-.89)<1e-6)
+})

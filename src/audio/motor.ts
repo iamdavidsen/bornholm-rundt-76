@@ -119,6 +119,7 @@ export class Motor {
   private prevImpact: number
   private revMatch = 0
   private downshift = false
+  private exhaustLoad = 0
   private lastKnock = -1
   private nextPass = 0
   private previous: number
@@ -274,6 +275,7 @@ export class Motor {
       this.revMatch = 0
       this.downshift = false
       this.attack = 0
+      this.exhaustLoad = 0
     }
     this.previous = at
     this.oldX = car.x
@@ -350,11 +352,25 @@ export class Motor {
     const demand=this.downshift?blipDemand(car):0
     const blip=this.revMatch=Math.max(demand,this.revMatch*Math.exp(-elapsedRace/.047))
     const load = Math.max(.57*blip, throttle * (1-.87*dip))
-    const body = (.42 + .58 * Math.sqrt(n)) * (.448 + .552 * load**.58)
+    // Keep a little exhaust pressure between brief pedal corrections.
+    // From full load it drains in .43 s, sooner from partial throttle.
+    // Intake, ignition and gear noise follow the actual pedal.
+    let pipeLoad = load
+    if (this.shaft) {
+      if (!car.grounded || car.gear <= 0 || car.shiftTime > 0 || car.brake > .04 || car.handbrake > .04) {
+        this.exhaustLoad = 0
+      } else {
+        this.exhaustLoad = Math.max(load, this.exhaustLoad - 2.35 * elapsedRace)
+        // The GT loses more of its intake rasp on a brief lift.
+        const retain = (car.body === 'gt' ? .64 : .36) * ease((n-.32)/.34) * ease((car.speed-9)/12)
+        pipeLoad += retain * (this.exhaustLoad - load)
+      }
+    }
+    const body = (.42 + .58 * Math.sqrt(n)) * (.448 + .552 * pipeLoad**.58)
     const idle = .102 * ease((2100-car.rpm)/1050)
     // Keep a little more engine braking above the road rush when the
     // butterflies close. No additional sample readers are required.
-    const drag = (this.hero?exhaust[car.body][2]:.089)*ease((n-.26)/.44)*(1-load)**2
+    const drag = (this.hero?exhaust[car.body][2]:.089)*ease((n-.26)/.44)*(1-pipeLoad)**2
     const voice = (.967 * body + idle + drag + .072 * car.brake + .074*this.attack + .032*blip)
       * (1-.39*dip*(1-blip)) * (1-.29*cut) * (car.grounded ? 1 : .86)
     let levelTrim=1
@@ -375,7 +391,7 @@ export class Motor {
       const opening = cabin ? Math.max(this.attack, .7 * blip) : 0
       move(this.bulkhead.gain, cabin ? -loss * (1 - .73 * opening) : 0, at, opening > .1 ? .017 : .048)
     }
-    const freq = 1940 + 1050*n + load * (4610 + 5490*n)
+    const freq = 1940 + 1050*n + pipeLoad * (4610 + 5490*n)
     move(this.throat.frequency, Math.min(this.bus.context.sampleRate*.46,freq*timbre[car.body][3]), at, .027)
     if(this.intake) {
       const [centre,open,bite]=intake[car.body]
@@ -385,7 +401,7 @@ export class Motor {
       move(this.intake.gain,lift,at,this.attack>.2?.008:.039)
     }
     this.resonance(at,rpm*doppler,voice,load,cabin,doppler,dip)
-    const coast = this.hero ? .89 * ease((rpm-1520)/1160) * (1-load)**1.25 : 0
+    const coast = this.hero ? .89 * ease((rpm-1520)/1160) * (1-pipeLoad)**1.25 : 0
     // At high revs the GT's intake masks its six-cylinder firing note.
     // Bring back the third take under load, after its normal crossfade.
     // The cockpit already favours the lower orders, so it needs less.

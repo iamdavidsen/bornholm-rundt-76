@@ -6,7 +6,7 @@ import {readTrips,type TripBook} from './race/trips'
 import type {Body} from './drive/spec'
 import {skillReward} from './race/skillPrizes'
 import {setups,type Setup} from './drive/setups'
-import type {Event as RaceEvent} from './race/events'
+import {program,type Event as RaceEvent} from './race/events'
 import {VEHICLES} from './render/vehicles'
 import {clamp,sat} from './math'
 import {type SkyPlan,worldPlan,moments,readPlan,forecasts,eventPlan} from './world/conditions'
@@ -60,7 +60,12 @@ export const cameraNames=['Chase','Low chase','Bonnet','Cockpit']
 export interface Preferences {
   volume:number; muted:boolean; rumble:number; notes:number; radio:number; music:number; quality:number; resolution:number; light:number; wet:boolean; difficulty:number; view:number; racingLine:boolean; spotter:boolean; skills:boolean; handling:number; steering:number; manual:boolean; units:'km/h'|'mph'; motion:number; bloom:number; air:0|1|2
 }
-export interface RecordEntry {place:number;time:number;runs:number;earned:number;car:number}
+const calendarIds=new Set(program.map(e=>e.id))
+export interface RecordEntry {
+  place:number;time:number;runs:number;earned:number;car:number
+  /** Highest win, 1 Touring through 3 Pro. Older victories have no recorded tier. */
+  winTier?:number
+}
 export interface Location {x:number;z:number;heading:number}
 export interface Progress {
   cash:number
@@ -94,6 +99,7 @@ export interface Winnings {
   place:number;time:number;personalBest:boolean;firstRun:boolean
   bonus:number;base:number;total:number;balance:number;best:number
   paintAward?:string
+  newTier?:number
 }
 export function fresh():Progress{
   return {cash:3500,owned:['gt'],setups:{},paint:{},current:0,mileage:0,topSpeed:0,total:0,
@@ -149,6 +155,9 @@ export function restore(raw:string):Progress{
   for(const [k,v] of Object.entries(data.records||{}) as [string,RecordEntry][]){
     if(!/^[a-z0-9]{1,24}$/.test(k)||!v||num(v.time)<=0||num(v.place)<1)continue
     s.records[k]={place:v.place,time:v.time,runs:Math.max(1,num(v.runs)),earned:num(v.earned),car:num(v.car)}
+    const tier=v.winTier
+    if(v.place===1&&tier!==undefined&&Number.isInteger(tier)&&tier>=1&&tier<=difficulty.length&&calendarIds.has(k))
+      s.records[k].winTier=tier
   }
   const opts=data.options??{}
   s.options={
@@ -324,11 +333,14 @@ export class Career {
     }
     const prev=this.data.records[event.id],personalBest=!prev||time<prev.time
     const best=personalBest?time:prev.time
+    // The fastest run may have been a loss, in a different car, or on an easier tier.
+    const winTier=place===1&&calendarIds.has(event.id)?Math.max(prev?.winTier??0,this.options.difficulty+1):prev?.winTier
     this.data.records[event.id]={place:Math.min(prev?.place??place,place),time:best,runs:(prev?.runs??0)+1,
-      earned:(prev?.earned??0)+total,car:personalBest?this.data.current:prev.car}
+      earned:(prev?.earned??0)+total,car:personalBest?this.data.current:prev.car,...(winTier?{winTier}:{})}
     this.data.total+=total
     this.data.cash+=total
     this.save()
-    return {place,time,firstRun:!prev,personalBest,best,base,bonus,total,balance:this.data.cash}
+    return {place,time,firstRun:!prev,personalBest,best,base,bonus,total,balance:this.data.cash,
+      ...(winTier&&winTier!==prev?.winTier?{newTier:winTier}:{})}
   }
 }

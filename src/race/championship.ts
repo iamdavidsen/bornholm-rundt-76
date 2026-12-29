@@ -47,6 +47,13 @@ export interface CupRecord {
 export type SeasonBook=Partial<Record<string,CupRecord>>
 const fresh=():CupRecord=>({finishes:0,best:0,title:0,teams:0})
 export const finished=(cup:Championship,entry:EntrySheet)=>entry.rounds.length===cup.events.length
+/** The same next round appears on the home screen and opens with Y. */
+export function currentCup(book:SeasonBook){
+  return championships.findIndex(cup=>{
+    const entry=book[cup.id]?.entry
+    return entry&&!finished(cup,entry)
+  })
+}
 export function register(book:SeasonBook,cup:Championship,driver:number,difficulty:number){
   const sheet=book[cup.id]??=fresh()
   return sheet.entry={driver,difficulty,rounds:[]}

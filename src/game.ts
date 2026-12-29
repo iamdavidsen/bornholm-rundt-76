@@ -43,7 +43,7 @@ import type {Body} from './drive/spec'
 import {Controls,type Action} from './input'
 import {Career,catalog,showroom,difficulty,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames,padFeedback,noteLevels} from './profile'
 import {roadShutter} from './render/film'
-import {championships,register,finished,roundEvent} from './race/championship'
+import {championships,currentCup,register,finished,roundEvent} from './race/championship'
 import {cupHub,cupResult} from './ui/championship'
 import {Trials} from './ui/trials'
 import {soloEvent} from './race/ghost'
@@ -511,10 +511,7 @@ export class Game {
   }
   private openSeason(index=-1){
     const c=this.career
-    if(index<0)index=championships.findIndex(cup=>{
-      const run=c.data.season[cup.id]?.entry
-      return run&&!finished(cup,run)
-    })
+    if(index<0)index=currentCup(c.data.season)
     if(index>=0)this.cupIndex=index
     this.cupScores=this.cupRestart=false
     this.screenTo('season')
@@ -573,11 +570,11 @@ export class Game {
     this.inProgress=false
     this.play()
   }
-  private endRace(){
+  private endRace(backToStart=false){
     this.onward=undefined
     this.inspecting=false
     this.island.setConditions(this.clock.finish())
-    this.drive.end()
+    this.drive.end(backToStart)
     this.recording=undefined
     this.ghost.clear()
     this.effects.clear()
@@ -909,6 +906,19 @@ export class Game {
       }
     }
     if(sc==='results'&&this.follow(key))return
+    if(sc==='results'&&r?.result&&!r.event.special){
+      if(key==='reset'&&!pad)key='replay'
+      else if(key==='raceSetup'||key==='telemetry'){
+        // Keep the payout and the player's trip. Rejoin this start with
+        // the car parked so Garage and the forecast behave as usual.
+        this.event=r.event
+        this.endRace(true)
+        this.traffic()
+        this.audio.cue('click')
+        this.screenTo('brief',true)
+        return
+      }
+    }
     if(key==='gearUp')key=sc==='map'&&this.atlas.practice?'circuit':'confirm'
     if(key==='fullscreen'){this.fullscreen();return}
     if(sc==='garage'&&this.booth&&key!=='mute'){this.enamel(key,pad);return}

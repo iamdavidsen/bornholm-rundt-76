@@ -57,7 +57,7 @@ export function readCareer(text:string,drive:Pick<Drive,'events'|'places'>):Prog
     const e=events.get(id),rec=p.records[id]
     if(!e||!rec||!Number.isInteger(rec.place)||rec.place>e.field||!Number.isInteger(rec.car)||
         !VEHICLES[rec.car]||!Number.isSafeInteger(rec.runs)||!valid(rec.earned,1e13)||
-        !valid(rec.time,1e8))throw new Error('Invalid race result')
+        !valid(rec.time,1e8)||rec.winTier!==raw.records[id]?.winTier)throw new Error('Invalid race result')
   }
   return p
 }
