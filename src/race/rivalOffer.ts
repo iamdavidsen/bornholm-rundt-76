@@ -65,6 +65,9 @@ const continuations:Record<string,Leg[]>={
   rundt:[['mill','Head inland from Listed, then turn left for the windmill.']],
   eclipse:[['harbour','Stay close along the cliffs. Brake early for the right into Gudhjem.'],
     ['kirke','Turn right above Gudhjem and climb to the round church.']],
+  split:[['mill','Carry speed out of Svaneke and brake for the late right into Årsdale.'],
+    ['kirke','Turn right in Svaneke and race inland to the round church.'],
+    ['harbour','Race back through Listed. Watch for the left above Gudhjem.','return']],
   mako:[['tide','Follow Kystvejen east and make your move on the long sweep.'],
     ['strand','Brake before the left off Kystvejen. The last stretch is gravel.']]
 }
@@ -76,7 +79,7 @@ export function rivalOffer(d:Drive):RivalOffer|undefined{
   const s=d.session
   if(!s?.result||d.trial||d.career.data.activeTrip)return
   const {event,player}=s,show=event.special?.kind
-  if(show&&show!=='eclipse'&&show!=='mako')return
+  if(show&&show!=='eclipse'&&show!=='mako'&&show!=='split')return
   // Challenge the driver who beat us, or our nearest pursuer after a win.
   // A jet has no road entry. Holm or Vang picks up the race at Boderne.
   const order=s.standings,place=order.indexOf(player)

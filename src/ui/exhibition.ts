@@ -1,21 +1,34 @@
+import type {Event as RaceEvent} from '../race/events'
 import type {Drive} from '../race/drive'
 import {makoPlan,makoSplits} from '../race/makoFlight'
 import {entryList} from '../race/session'
 import {VEHICLES} from '../render/vehicles'
 import {difficulty,showroom} from '../profile'
 import {skyAt} from '../world/conditions'
-import {back,bank,bars,button,paceSwitch,icon,money,optDistance,roundel,stamp,tool} from './elements'
+import {back,bank,bars,button,paceSwitch,icon,money,optDistance,optSpeed,roundel,stamp,tool} from './elements'
 import {timing} from './forecast'
 import {payout,podium} from './podium'
 import {setupName} from './workshop'
 
+export function isExhibition(e:RaceEvent){
+  const show=e.special?.kind
+  return show==='mako'||show==='eclipse'||show==='crossring'||show==='split'
+}
+
 export function exhibitionBrief(d:Drive,e=d.exhibition){
   const c=d.career,v=c.car,kit=c.tune()
   const dirt=e.special?.kind==='crossring',show=e.special?.kind==='eclipse'
-  const title=dirt?'Dirt <em>Circuit</em>':show?'Third <em>Light</em>':'Runway <em>29</em>'
+  const split=e.special?.kind==='split'?e.special.plan:null
+  const title=split?'Split <em>Second</em>':dirt?'Dirt <em>Circuit</em>':show?'Third <em>Light</em>':'Runway <em>29</em>'
   const plan=c.forecast(e.id),weather=skyAt(plan),level=c.options.difficulty
-  const record=c.data[dirt?'crossring':show?'eclipse':'mako'][v.body],prize=c.prize(e)
-  const timingBar=dirt?
+  const roads=c.data.split[v.body]
+  const record=split?roads:c.data[dirt?'crossring':show?'eclipse':'mako'][v.body],prize=c.prize(e)
+  const timingBar=split?
+    `<div class="dirt-fork seconds">
+      <span>↰  Gravel<b>${optDistance(split.gravel.length,c)}</b><small>${roads?.gravel?stamp(roads.gravel):'Brake early'}</small></span>
+      <span>↑  Tarmac<b>${optDistance(split.tarmac.length,c)}</b><small>${roads?.tarmac?stamp(roads.tarmac):'Carry speed'}</small></span>
+    </div>`:
+    dirt?
     `<div class="dirt-fork"><span>Red <b>High jump</b></span><span>Teal <b>Quick line</b></span></div>`:
     show?
     `<div class="opponents">${entryList(e,v.id).slice(0,2).map(i=>{
@@ -23,21 +36,23 @@ export function exhibitionBrief(d:Drive,e=d.exhibition){
       return `<span>${roundel(rival)}${rival.driver}</span>`
     }).join('')}</div>`:
     `<div class="flight-clock">${icon('aircraft')}<span>Time to beat</span><strong>${stamp(makoPlan(v.body,kit,level,weather.damp,weather.rain).finish)}</strong></div>`
-  const hint=dirt?kit==='gravel'?
+  const hint=split?
+    `For the shortcut, stay left and brake to ${optSpeed(35/3.6,c)} ${c.options.units}. Stay right to pass the cars slowing for gravel.`:
+    dirt?kit==='gravel'?
     'Gravel fitted. Keep straight over the crest and brake as the tyres touch down.':
     'For better grip and softer landings, <button class="sky-choice" data-action="fitSetup">try the Gravel setup</button>. It’s free.':
     show?c.options.air===2?'The portal opens over Hasle. Beat both cars to the line for a medal in this car.':
     'Race with your current sky settings or <button class="sky-choice" data-action="invasion">enable Invasion</button> for the full battle.':
     'The pilot sets a flight plan for your car and the weather. Once you launch, the time is fixed.'
-  return `<div class="veil"></div><section class="dialog exhibition${dirt?' dirt-circuit':show?' third-light':''}">
+  return `<div class="veil"></div><section class="dialog exhibition${split?' split-second':dirt?' dirt-circuit':show?' third-light':''}">
     <div class="mako-cover">
-      ${back()}
+      <div class="exhibition-nav">${back()}${button('shareVenue','Copy link','link','C','back','Copy a link to this exhibition (C)')}</div>
       <div>
-        <div class="kicker">${bars} Exhibition <i>/</i> ${show?'Hasle':'Rønne Airfield'}</div>
+        <div class="kicker">${bars} Exhibition <i>/</i> ${split?e.place:show?'Hasle':'Rønne Airfield'}</div>
         <h2>${title}</h2>
-        <p>${dirt?'Race five rivals over two laps. Both jumps count. Brake early for the tight right after landing.':show?e.description:'Launch beside the Mako. Turn right off the runway and race down Kystvejen to Boderne. The jet crosses your road twice before the finish.'}</p>
+        <p>${split?'Start on gravel. At the fork, cut left onto Brændesgårdvej or stay on tarmac. Watch for rivals rejoining at Ibsker before the sprint to Svaneke.':dirt?'Race five rivals over two laps. Both jumps count. Brake early for the tight right after landing.':show?e.description:'Launch beside the Mako. Turn right off the runway and race down Kystvejen to Boderne. The jet crosses your road twice before the finish.'}</p>
         <div class="mako-data">
-          <div><small>${dirt?'Gravel':'Road'}</small><b>${optDistance(e.length,c)}</b></div>
+          <div><small>${split?'Fork in':dirt?'Gravel':'Road'}</small><b>${optDistance(split?.fork??e.length,c)}</b></div>
           <div><small>Car best</small><b>${record?stamp(record.best):'—'}</b></div>
           <div><small>Top win</small><b>${record?.medal?difficulty[record.medal-1].name:'—'}</b></div>
         </div>
@@ -86,6 +101,6 @@ export function flightResult(d:Drive,flyby=false,onward=''){
     </div>`,
     pay:q.bonus?payout('First win in this car',q.bonus):'',
     actions:`${button('finish','Free roam','arrow','Enter','primary')}${button('watch','Watch replay','cameraView','V')}
-      ${button('replay','Race again','reset','','bare')}${button('garage','Garage','garage','G','bare')}`
+      ${button('replay','Race again','reset','R','bare')}${button('raceSetup','Race setup','wrench','T','bare')}${button('garage','Garage','garage','G','bare')}`
   })+(flyby?`<div class="mako-caption kicker">${icon('aircraft')} Mako <i>/</i> Finish replay</div>`:'')
 }

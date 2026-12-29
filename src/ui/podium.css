@@ -94,3 +94,11 @@
  .plate-actions button:not(.bare){height:2.83rem;min-height:2.55rem}
  .plate-prize>div:first-child:not(:last-child){margin-bottom:.19rem}
 }
+.result-row span:has(.road-mark){display:flex;align-items:center;gap:.24em;justify-content:space-between}
+.road-mark{font-style:normal;color:#ffc35a;font-weight:800;font-size:min(.56rem,1.98cqw);text-transform:uppercase;
+ line-height:1.6;border:1px solid currentColor;padding:0 .31rem;min-width:5.7em;text-align:center;letter-spacing:.039em;margin-right:.32rem}
+.road-mark.gravel{color:#65e8dc}
+.you .road-mark{background:#102634;border-color:#102634}
+@container (width < 22rem){
+ .road-mark{font-size:2cqw;min-width:0;padding:0 .2rem;margin-right:0}
+}

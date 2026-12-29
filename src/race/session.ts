@@ -12,6 +12,7 @@ import {VEHICLES} from '../render/vehicles'
 import {Career,difficulty,type Winnings} from '../profile'
 import {Driver} from './ai'
 import {highLine} from './crossring'
+import {splitGrid,splitPace,splitSide,splitSpacing,station,type SplitChoice,type SplitPlan} from './split'
 import {prepareCrests} from './pace'
 import {currentRound,entrants as cupEntries,grid as cupGrid} from './championship'
 import type {Island} from '../world/terrain'
@@ -28,6 +29,7 @@ export interface Competitor{
   hiddenFor:number
   pace?:Driver
   gateTimes:number[]
+  way?:SplitChoice
 }
 export type Signal='count'|'go'|'gate'|'finish'|'return'
 const stopped:DriveInput={steer:0,throttle:0,brake:0,handbrake:1}
@@ -48,6 +50,7 @@ export function entryList(event:RaceEvent,player:number){
   // Vang and Holm are both front runners. When the driver chooses one
   // of their actual cars, put another entrant on that chassis in the grid.
   if(event.special?.kind==='eclipse')return player===0?[1,4,0]:player===1?[0,6,1]:[0,1,player]
+  if(event.special?.kind==='split')return splitGrid(player)
   if(event.field===1)return [player]
   const paired=event.field===20
   const headliner=event.rival??1
@@ -97,6 +100,8 @@ export function entryList(event:RaceEvent,player:number){
 export class Session {
   /** One contest clock, fixed before the grid. The pilot never reads the car. */
   readonly mako?:MakoPlan
+  readonly split?:SplitPlan
+  private corrected?:boolean
   readonly light?:LightPlan
   readonly outside?:RaceEvent['line']
   readonly ids:number[]
@@ -126,6 +131,11 @@ export class Session {
       this.outside=highLine(event)
       prepareCrests(this.outside,island)
     }
+    if(event.special?.kind==='split'){
+      this.split=event.special.plan
+      this.corrected=false
+      prepareCrests(this.split.gravel.line,island)
+    }
     if(event.special?.kind==='mako'){
       this.mako=makoPlan(career.car.body,career.tune(),career.options.difficulty,island.damp,island.rain)
     }
@@ -139,7 +149,7 @@ export class Session {
     const quickDuel=event.id==='duel'&&!event.special&&dif>0&&
       (['gt','wedge','arrow','estate'] as Body[]).includes(career.car.body)
     this.entrants=this.ids.map((id,i)=>{
-      const s=3+(event.field-i-1)*3.94
+      const s=3+(event.field-i-1)*(this.split?splitSpacing:3.94)
       const offset=event.field===1?0:event.field===2?1.95:1.75
       const p=sample(event.line,s,(i%2===0?-1:1)*offset)
       const body=VEHICLES[id].body
@@ -148,14 +158,55 @@ export class Session {
       const spec=id===career.data.current&&event.special?.kind!=='solo'?
         setupSpec(body,career.data.setups?.[body]??'factory'):preparedRS?setupSpec(body,'tarmac'):undefined
       const car=new Car(body,spec).reset(p.x,p.z,p.heading,island.ground)
-      const guide=i===0&&this.outside?this.outside:event.line
-      const pace=id===career.data.current?undefined:new Driver(guide,i,dif,island.ground,id,id===rival||event.special?.kind==='eclipse',preparedRS)
-      return {id,s,car,pace,next:0,finish:0,timeLost:0,resets:0,hiddenFor:0,gateTimes:[]}
+      const way:SplitChoice|undefined=this.split?(id===career.data.current?'open':i%2?'tarmac':'gravel'):undefined
+      const guide=way==='gravel'?this.split!.gravel.line:i===0&&this.outside?this.outside:event.line
+      const front=id===rival||event.special?.kind==='eclipse'||!!this.split&&i===1
+      const factor=way?splitPace(way,career.options.difficulty,island.ground.conditions?.mist??0):1
+      const pace=id===career.data.current?undefined:new Driver(guide,i,dif,island.ground,id,front,preparedRS,factor)
+      const row:Competitor={id,s,car,pace,next:0,finish:0,timeLost:0,resets:0,hiddenFor:0,gateTimes:[]}
+      if(way)row.way=way
+      return row
     })
     this.player=this.entrants.find(e=>e.id===career.data.current)!
     this.cars=this.entrants.map(t=>t.car)
     if(!this.player)throw new Error('No player on the starting grid')
     this.player.car.controls.parked=true
+  }
+  routeFor(entry=this.player):Pick<RaceEvent,'line'|'length'|'gates'>{
+    return this.split?(entry.way==='gravel'?this.split.gravel:this.split.tarmac):this.event
+  }
+  fraction(entry=this.player){
+    return (this.split?station(this.split,entry.s,entry.way):entry.s)/this.event.length
+  }
+  /** Allow one late correction after a slide, only inside the fork and
+   * before either timing beam. Reversing back to the approach reopens
+   * the choice. Crossing the first gate binds the rest of the route. */
+  private chooseRoad(plan:SplitPlan){
+    const row=this.player,{s,car}=row
+    if(row.next!==plan.first)return
+    if(s<plan.fork-5){row.way='open';this.corrected=false;return}
+    const limit=Math.min(plan.tarmac.gates[row.next].s,plan.gravel.gates[row.next].s)-3
+    const chosen=row.way!=='open'
+    if(chosen&&(this.corrected||s>=limit))return
+    const range=limit-plan.fork+8
+    const a=project(plan.tarmac.line,car.x,car.z,plan.fork,range)
+    const b=project(plan.gravel.line,car.x,car.z,plan.fork,range)
+    const pick=a.distance<=b.distance?a:b
+    const way=pick===a?'tarmac':'gravel'
+    if(way===row.way||pick.s<plan.fork+8)return
+    // On the sharp left, distance along the straight can almost stop
+    // advancing. Follow a car already aligned with the gravel promptly,
+    // but leave space for one that slides wide before turning in.
+    if(pick.s<plan.fork+15&&(chosen||way!=='gravel'||pick.distance>4||
+        Math.cos(car.heading-pick.heading)<.8||car.controls.reverse))return
+    const margin=Math.abs(a.distance-b.distance)
+    if(chosen){
+      if(pick.s>=limit||margin<7||pick.distance>plan[way].line[pick.index].width*.5||
+          car.controls.reverse||Math.cos(car.heading-pick.heading)<.4)return
+      this.corrected=true
+    }else if(pick.s<plan.fork+23&&margin<1.5)return
+    row.way=way
+    row.s=pick.s
   }
   /** Follow the lane the player chose. Either lane still scores on the
    * same centreline, so a change of line cannot earn extra distance. */
@@ -167,22 +218,25 @@ export class Session {
       const offset=distance(car,sample(this.event.line,s))
       if(offset>8&&distance(car,sample(this.outside,s))+1.4<offset)return this.outside
     }
-    return this.event.line
+    return this.routeFor().line
   }
-  get gate(){return this.event.gates[this.player.next]??this.event.gates[this.event.gates.length-1]}
+  get gate(){
+    const {gates}=this.routeFor()
+    return gates[this.player.next]??gates[gates.length-1]
+  }
   /** One timing beam covers both jumps. Keep the HUD over the chosen
    * gravel ramp as the lanes separate and come back together. */
   get gateMarker(){
     const gate=this.gate
     return this.outside&&gate.width>24?sample(this.guidance,gate.s):gate
   }
-  get remaining(){return Math.max(0,this.event.length-this.player.s)}
+  get remaining(){return Math.max(0,this.routeFor().length-this.player.s)}
   get lap(){return Math.min(this.event.laps??1,1+Math.floor(this.player.s/this.event.lapLength))}
   get standings(){
     return this.entrants.slice().sort((a,b)=>{
       if(a.finish&&b.finish)return a.finish-b.finish
       if(a.finish||b.finish)return a.finish?-1:1
-      return b.next-a.next||b.s-a.s
+      return b.next-a.next||(this.split?station(this.split,b.s,b.way)-station(this.split,a.s,a.way):b.s-a.s)
     })
   }
   get position(){
@@ -203,28 +257,33 @@ export class Session {
       return t?this.player.gateTimes[n]-t:null
     }
     let best=Infinity
-    for(const entry of this.entrants)if(entry!==this.player&&entry.gateTimes[n]>0)best=Math.min(best,entry.gateTimes[n])
+    // Different roads use distinct timing beams. Compare only opponents
+    // who crossed this one until the common clock at the merge.
+    const paired=this.split&&n>=this.split.first&&n<this.split.shared
+    for(const entry of this.entrants)if(entry!==this.player&&entry.gateTimes[n]>0&&(!paired||entry.way===this.player.way))
+      best=Math.min(best,entry.gateTimes[n])
     return best<Infinity?this.player.gateTimes[n]-best:null
   }
   /** Never drop a car past a missed gate or into an oncoming train of rivals. */
   recover(entry=this.player){
     if(this.grid||this.result||entry.finish)return
-    const cap=this.event.gates[entry.next]?.s??this.event.length
-    const prev=this.event.gates[entry.next-1]?.s??0
+    const {line,gates,length}=this.routeFor(entry)
+    const cap=gates[entry.next]?.s??length
+    const prev=gates[entry.next-1]?.s??0
     const here=clamp(entry.s-3,prev+2,cap-29)
     let target=here,best=-Infinity
     for(let i=0;i<14;i++){
       const s=Math.max(.5,here-4.1*i)
-      const p=sample(this.event.line,s)
-      const ahead=sample(this.event.line,s+16)
-      const behind=sample(this.event.line,s-9)
+      const p=sample(line,s)
+      const ahead=sample(line,s+16)
+      const behind=sample(line,s-9)
       const kink=Math.abs(angle(ahead.heading-p.heading))+Math.abs(angle(p.heading-behind.heading))
       const clear=this.entrants.every(other=>other===entry||other.finish||distance(other.car,p)>11)
       const score=(clear?65:0)-Math.min(kink,2)*16-i
       if(score>best){best=score;target=s}
       if(clear&&kink<.23)break
     }
-    const p=sample(this.event.line,target)
+    const p=sample(line,target)
     entry.s=target
     entry.car.reset(p.x,p.z,p.heading,this.island.ground,entry.pace?7:0)
     entry.car.controls.parked=entry===this.player
@@ -259,7 +318,7 @@ export class Session {
   // while still inside the normal checkpoint allowance. Look for an
   // actual barrier beside the car and continuing along its route.
   private trapped(near:Projection){
-    const c=this.player.car,{kind,line}=this.event,road=line[near.index]
+    const c=this.player.car,{kind}=this.event,{line}=this.routeFor(),road=line[near.index]
     if(kind==='cross'||kind==='rally'||road.surface!=='asphalt'||road.offRoad||
         !c.grounded||c.surface==='asphalt'||c.controls.reverse||c.speed>14&&!this.offCourse)return false
     const verge=Math.abs(near.offset)-road.width*.5
@@ -279,7 +338,7 @@ export class Session {
   }
   private locate(entry:Competitor,dt:number,previousNormal:number,previousSide:number){
     const c=entry.car
-    const {line,gates}=this.event
+    const {line,gates,length}=this.routeFor(entry)
     const gate=gates[entry.next]
     const before=entry.s
     const near=project(line,c.x,c.z,before,48)
@@ -307,7 +366,7 @@ export class Session {
       entry.timeLost=0
       if(gate.finish){
         entry.finish=split
-        entry.s=this.event.length
+        entry.s=length
         // The renderer handles the run-out. Stop exposing a frozen
         // transponder to the drivers that still need to cross.
         this.cars.splice(this.cars.indexOf(c),1)
@@ -353,6 +412,7 @@ export class Session {
       return
     }
     const player=this.player,list=this.entrants
+    if(this.split)this.chooseRoad(this.split)
     // Everyone observes the same instant. At 200 km/h integrating one
     // car before its neighbour would move it almost half a metre ahead.
     for(let i=0;i<list.length;i++){
@@ -362,12 +422,14 @@ export class Session {
         entry.hiddenFor=Math.max(0,entry.hiddenFor-dt)
         if(!entry.hiddenFor&&!this.canRejoin(entry))entry.hiddenFor=.12
       }
-      const gate=this.event.gates[entry.next]
+      const gate=this.routeFor(entry).gates[entry.next]
       const dx=entry.car.x-gate.x,dz=entry.car.z-gate.z
       const sn=Math.sin(gate.heading),cs=Math.cos(gate.heading)
       this.beforeGate[i]=dx*sn-dz*cs
       this.beforeSide[i]=dx*cs+dz*sn
-      this.commands[i]=entry===player?input:entry.pace?.update(entry.car,entry.s,this.cars,player.s,dt)??stopped
+      const reference=this.split?station(this.split,player.s,player.way,entry.way):player.s
+      const side=this.split?splitSide(this.split,entry.way,entry.s):0
+      this.commands[i]=entry===player?input:entry.pace?.update(entry.car,entry.s,this.cars,reference,dt,side)??stopped
     }
     updateTow(list,dt)
     for(let i=0;i<list.length;i++){
@@ -391,7 +453,7 @@ export class Session {
     if(this.player.finish){
       this.signals.push('finish')
       const order=this.event.special?.kind==='cup'?this.standings.map(row=>row.id):undefined
-      this.result=this.career.record(this.event,this.position,this.player.finish,order)
+      this.result=this.career.record(this.event,this.position,this.player.finish,order,this.player.way)
     }
   }
 }

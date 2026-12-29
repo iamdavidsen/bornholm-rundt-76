@@ -4,6 +4,7 @@ import {angle,clamp,distance,ease,mix,type XYZ} from '../math'
 import type {RaceTape,ReplayFrame} from '../race/replay'
 import type {Event as RaceEvent} from '../race/events'
 import {sample} from '../race/line'
+import {splitSpacing} from '../race/split'
 import type {Listener} from '../race/airspace'
 import type {Obstacles} from '../world/obstacles'
 import type {Island} from '../world/terrain'
@@ -36,14 +37,32 @@ export class Telecast {
     this.finishGate=event.gates.at(-1)!
     // Timing equipment deliberately has no physical collisions. It does
     // have real width in a telephoto view, particularly on the finish frame.
-    const grid=sample(event.line,3+(event.field-1)*3.94+(event.field<4?12.42:6.96))
-    for(const g of [grid,...event.gates]){
+    const split=event.special?.kind==='split'?event.special.plan:undefined
+    const grid=sample(event.line,3+(event.field-1)*(split?splitSpacing:3.94)+(event.field<4?12.42:6.96))
+    const branch=split?split.gravel.gates.slice(split.first,split.shared):[]
+    if(split){
+      // Account for the overhead structure, its posts and the two pairs
+      // of verge boards when placing trackside cameras.
+      for(const [delta,x,width,top] of [[-200,6,.45,7.3],[-120.4,7.25,1.97,3.9],[16,6.49,1.2,3.5]]){
+        const p=sample(event.line,split.fork+delta)
+        for(const sign of [-1,1]){
+          const a=p.x+x*sign*cos(p.heading),b=p.z+x*sign*sin(p.heading)
+          const y=ground.height(a,b)
+          this.posts.push({x:a,y,z:b,top:y+top,r:width})
+        }
+        if(delta===-200)for(let i=-5;i<=5;i++){
+          const y=ground.height(p.x,p.z)
+          this.posts.push({x:p.x+i*cos(p.heading),y:y+(Math.abs(i)<=1?4:4.8),z:p.z+i*sin(p.heading),top:y+7.3,r:.69})
+        }
+      }
+    }
+    for(const g of [grid,...event.gates,...branch]){
       const arch=g===grid||Math.abs(g.s/event.lapLength-Math.round(g.s/event.lapLength))<.00001
       const arm=g.width*.5+(g.offRoad?arch?1.2:2.54:arch?.81:.785)
       for(const sign of [-1,1]){
         const x=g.x+arm*sign*cos(g.heading),z=g.z+arm*sign*sin(g.heading)
         const y=ground.height(x,z)
-        this.posts.push({x,y,z,top:y+(arch?8.3:g.offRoad?6.48:5.25),r:arch?1.09:.86})
+        this.posts.push({x,y,z,top:y+(arch?8.3:g.offRoad?6.48:split?6.05:5.25),r:arch?1.09:.86})
       }
     }
   }

@@ -1,5 +1,6 @@
 import {Game} from './game'
 import {Cruise} from './race/cruise'
+import {readExhibition} from './race/exhibitions'
 import {readRace} from './race/invitation'
 import {prepareAir} from './render/airshow'
 import {Island} from './world/terrain'
@@ -28,7 +29,7 @@ function failed(error:unknown){
   const compat=el('compat') as HTMLAnchorElement
   // A change of renderer should reopen the same race invitation. Retrying
   // a URL with an unchanged fragment also needs a full document reload.
-  const hash=readRace(location.hash)?location.hash:''
+  const hash=readExhibition(location.hash)||readRace(location.hash)?location.hash:''
   const retry=el('retry') as HTMLAnchorElement
   retry.href=(webgl?'?webgl':'./')+hash
   retry.onclick=e=>{
@@ -78,6 +79,7 @@ async function boot(){
       'Use Photo mode to follow the aircraft above you.',
       'Test any car for free at Rønne Airfield.',
       'Press K then E for two laps of the Dirt Circuit.',
+      'Try Split Second. Pick the gravel shortcut or tarmac as you drive.',
       'Finish Granite Coast to unlock Hammer Granite in the paint shop.',
       'Explore all 23 landmarks on five road trips. Open the map and choose Explore.',
       'Mix slides, passes and jumps to build a skill chain.',

@@ -1,3 +1,5 @@
+import type {Event as RaceEvent} from '../race/events'
+import {exhibitionURL} from '../race/exhibitions'
 import type {PinPlanner} from '../race/pinCourse'
 import type {Drive} from '../race/drive'
 import type {SkyPlan} from '../world/conditions'
@@ -22,13 +24,14 @@ export function linkNotice(message:string,success=false){
   setTimeout(()=>node.remove(),success?2850:5700)
 }
 
-function manual(url:string,run?:SharedRun){
+function manual(url:string,run?:SharedRun,venue=false){
   const box=document.createElement('dialog')
   box.className='race-link-box'
   box.setAttribute('aria-label','Race link')
-  box.innerHTML=`<div class="tag">${icon('link')} Quick race</div>
-    <h3>${run?'Beat '+stamp(run.gates.at(-1)!):'Share this route'}</h3>
-    <p>Copy this link to share the course, field and forecast${run?' with your checkpoint times':''}. Your friend chooses a car.</p>
+  box.innerHTML=`<div class="tag">${icon('link')} ${venue?'Exhibition':'Quick race'}</div>
+    <h3>${venue?'Share this event':run?'Beat '+stamp(run.gates.at(-1)!):'Share this route'}</h3>
+    <p>${venue?'Copy this link to open the briefing. Your friend chooses a car, difficulty and weather.':
+      'Copy this link to share the course, field and forecast'+(run?' with your checkpoint times':'')+'. Your friend chooses a car.'}</p>
     <input type="text" aria-label="Race link" readonly spellcheck="false">
     <form method="dialog"><button class="primary">Done</button></form>`
   const input=box.querySelector('input')!
@@ -38,6 +41,18 @@ function manual(url:string,run?:SharedRun){
   document.body.append(box)
   box.showModal()
   input.focus();input.select()
+}
+
+export async function copyExhibition(d:Drive,event:RaceEvent){
+  const hash=exhibitionURL(d,event)
+  if(!hash||d.session||d.trial)return
+  const url=raceURL(hash),source=document.querySelector('[data-action="shareVenue"]')
+  try{
+    await navigator.clipboard.writeText(url)
+    linkNotice(event.name+' link copied',true)
+  }catch{
+    if(source?.isConnected&&!document.querySelector('.race-link-box'))manual(url,undefined,true)
+  }
 }
 
 export async function copyRace(p:PinPlanner,d:Drive,start?:SkyPlan){

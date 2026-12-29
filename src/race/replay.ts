@@ -49,7 +49,10 @@ function write(a:Float32Array,i:number,row:Competitor){
   a[i++]=row.resets
   a[i++]=row.next
   a[i++]=contact(c)
-  a[i++]=Number(c.transmission.manual)
+  // The spare bits retain the actual fork choice on this frame, including
+  // "open" when scrubbing back past a decision or replaying a retake.
+  const branch=row.way==='gravel'?6:row.way==='tarmac'?4:row.way==='open'?2:0
+  a[i++]=branch|Number(c.transmission.manual)
   for(const key of stepped)a[i++]=c[key]
   a[i++]=c.heading
   a[i++]=c.transmission.boost
@@ -69,6 +72,7 @@ class Track {
   readonly splits:number[]=[]
   resets=0
   next=0
+  way?:Competitor['way']
   finish=0
   constructor(row:Competitor){
     this.pose={id:row.id,car:new Car(row.car.body,row.car.spec),s:0,next:0,finish:0,timeLost:0,resets:0,hiddenFor:0,gateTimes:[]}
@@ -76,6 +80,7 @@ class Track {
   capture(row:Competitor){
     this.resets=row.resets
     this.next=row.next
+    this.way=row.way
     this.finish=row.finish
     while(this.splits.length<row.gateTimes.length)this.splits.push(row.gateTimes[this.splits.length])
   }
@@ -99,7 +104,9 @@ class Track {
     const ground=keyframe[k++]
     c.surface=surface[ground&7]
     c.grounded=ground<8
-    c.transmission.manual=!!keyframe[k++]
+    const flags=keyframe[k++]
+    c.transmission.manual=!!(flags&1)
+    if(flags>=2)row.way=flags>=6?'gravel':flags>=4?'tarmac':'open'
     for(const key of stepped)c[key]=keyframe[k++]
     i+=headingColumn;j+=headingColumn
     c.heading=a[i]+angle(b[j]-a[i])*u
@@ -182,7 +189,7 @@ export class RaceTape {
       let changed=false
       for(let n=0;n<this.tracks.length;n++){
         const row=s.entrants[n],track=this.tracks[n]
-        if(row.resets!==track.resets||row.next!==track.next||row.finish!==track.finish){
+        if(row.resets!==track.resets||row.next!==track.next||row.finish!==track.finish||row.way!==track.way){
           changed=true
           break
         }
@@ -276,7 +283,8 @@ export class RaceTape {
     for(const row of f.entrants){
       if(row===p){before=false;continue}
       const diff=row.finish&&p.finish?row.finish-p.finish:
-        row.finish?-1:p.finish?1:p.next-row.next||p.s-row.s
+        row.finish?-1:p.finish?1:p.next-row.next||
+        (this.session.split?this.session.fraction(p)-this.session.fraction(row):p.s-row.s)
       if(diff<0||(!diff&&before))f.place++
     }
     return f

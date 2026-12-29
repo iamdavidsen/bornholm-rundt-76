@@ -28,6 +28,16 @@ function canWarm() {
     !device.userAgentData?.mobile && !device.maxTouchPoints && !matchMedia('(pointer:coarse)').matches
 }
 
+// Session has already advanced next on a valid timing-beam crossing.
+// A provisional turn, a missed gate or a recovery never plays this cue.
+function gateMark(race: Listening['race']) {
+  if (!race?.split) return
+  const { next, way } = race.player
+  if (way !== 'gravel' && way !== 'tarmac') return
+  if (next === race.split.first + 1) return way
+  if (next === race.split.shared + 1) return 'shared'
+}
+
 /**
  * Create once. preload() needs no gesture. Call resume() synchronously inside
  * a click, keydown or touch handler. The engine is silent until the first update.
@@ -221,10 +231,11 @@ export class GameAudio {
     else this.stopFinish()
   }
 
-  cue(type: Cue) {
+  cue(type: Cue, race?: Listening['race']) {
     if (type === 'return') this.clear()
     if (this.closed || this.muted || !this.volume || !this.stage) return
-    playCue(this.stage.ui, this.mix?.banks, type, this.stage.ui.context.currentTime)
+    const mark = type === 'gate' ? gateMark(race) : undefined
+    playCue(this.stage.ui, this.mix?.banks, type, this.stage.ui.context.currentTime, mark)
   }
 
   update(player: Car, others: readonly Car[] = [], options: Listening = {}) {

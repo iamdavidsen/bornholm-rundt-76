@@ -39,7 +39,7 @@ export function readCareer(text:string,drive:Pick<Drive,'events'|'places'>):Prog
   if(raw.chainBest!==undefined&&raw.chainBest!==p.chainBest)throw new Error('Invalid skill record')
   if(raw.challenges!==undefined&&(!raw.challenges||typeof raw.challenges!=='object'||Array.isArray(raw.challenges)||
     Object.keys(raw.challenges).some(id=>!Object.hasOwn(p.challenges,id)||p.challenges[id]!==raw.challenges[id])))throw new Error('Invalid challenge record')
-  for(const key of ['mako','eclipse','crossring'] as const){
+  for(const key of ['mako','eclipse','crossring','split'] as const){
     const book=raw[key]
     if(book===undefined)continue
     if(!book||typeof book!=='object'||Array.isArray(book))throw new Error('Invalid exhibition results')
@@ -47,12 +47,18 @@ export function readCareer(text:string,drive:Pick<Drive,'events'|'places'>):Prog
       const saved=p[key][id as typeof p.owned[number]]
       if(!Object.hasOwn(p[key],id)||!saved||saved.best!==book[id]?.best||saved.medal!==book[id]?.medal)
         throw new Error('Invalid exhibition result')
+      if(key==='split'){
+        const times=p.split[id as typeof p.owned[number]]
+        if(times?.gravel!==book[id].gravel||times?.tarmac!==book[id].tarmac||
+            Object.keys(book[id]).length!==Object.keys(times!).length)
+          throw new Error('Invalid Split Second times')
+      }
     }
   }
   const events=new Map(drive.events.map(e=>[e.id,e]))
   if(raw.position!==null&&(!p.position||Math.abs(p.position.heading)>1e8))throw new Error('Invalid location')
   if(raw.spots.some((id:unknown)=>!drive.places.some(l=>l.id===id))||
-     raw.visited.some((id:string)=>id!==thirdLight.id&&!events.has(id)))throw new Error('Unknown location')
+     raw.visited.some((id:string)=>id!==thirdLight.id&&id!=='split'&&!events.has(id)))throw new Error('Unknown location')
   for(const id of Object.keys(raw.records)){
     const e=events.get(id),rec=p.records[id]
     if(!e||!rec||!Number.isInteger(rec.place)||rec.place>e.field||!Number.isInteger(rec.car)||

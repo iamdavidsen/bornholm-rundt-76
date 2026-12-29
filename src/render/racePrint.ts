@@ -79,7 +79,11 @@ export function racePrint(){
     ['BIRK','#ef541d',ink],['NØRBY',ink,cream],['BAK & Co','#167b7e','#faefa8']
   ]
   makers.forEach(([word,paper,dye],i)=>{
-    press('ad'+i,1412,8+i*148,622,132,(_p,w,h)=>{
+    // Fit the fork on the same sheet. A 76 cm grid advert still gets
+    // over 130 vertical texels per metre at the reduced row pitch.
+    press('ad'+i,1412,8+i*116,622,104,(_p,w,height)=>{
+      const h=132
+      p.scale(1,height/h)
       rect(0,0,w,h,paper)
       if(i%3===0){
         for(const y of [26,54,82])rake(78-(y-26)*.405,y,74,19,dye)
@@ -94,6 +98,56 @@ export function racePrint(){
       }
     })
   })
+  // The split is signed in black on reflective turquoise and amber.
+  // Cut the square arrows for the apex out of the same approach boards.
+  const loose='#65e8dc',paved='#ffc35a'
+  for(const [i,way] of ['gravel','tarmac'].entries()){
+    const tint=i?paved:loose,x=1412+i*318
+    press(way,x,1052,304,66,(_p,w,h)=>{
+      rect(0,0,w,h,tint)
+      rect(0,0,52,h,ink)
+      type('76',25,49,41,43,cream)
+      type(way.toUpperCase(),149,49,164,45,ink)
+      for(const x of [251,272]){
+        rake(x,12,14,22,ink,-.67)
+        rake(x,33,14,22,ink,.67)
+      }
+    })
+    const sign=i?192:0
+    press(way+'Road',x,1130,304,116,(_p,w,h)=>{
+      rect(0,0,w,h,tint)
+      rect(sign,0,112,h,ink)
+      const centre=i?95:207
+      type(way.toUpperCase(),centre,58,162,58,ink)
+      rect(centre-84,66,168,3,ink)
+      type(i?'FAST ROAD':'35 KM/H',centre,103,i?147:133,39,ink)
+      const arrow=i?[[56,11],[99,60],[70,60],[70,99],[42,99],[42,60],[13,60]]:
+        [[8,46],[55,10],[55,32],[94,32],[94,99],[66,99],[66,59],[55,59],[55,82]]
+      p.fillStyle=tint;p.beginPath()
+      for(const [u,v] of arrow)p.lineTo(sign+u,v)
+      p.closePath();p.fill()
+    })
+    signs[way+'Arrow']=[(x+sign+3)/c.width,1-1243/c.height,(x+sign+109)/c.width,1-1133/c.height]
+  }
+  press('split',1412,1258,220,66,(_p,w,h)=>{
+    rect(0,0,w,h,paved)
+    p.scale(w/300,1)
+    rake(0,0,245,h,loose)
+    type('SPLIT',66,50,95,46,ink)
+    type('SECOND',201,50,143,46,ink)
+    check(280,0,22,h,2,6)
+  })
+  press('merge',1644,1258,174,66,(_p,w,h)=>{
+    rect(0,0,w,h,paved)
+    rake(0,0,w,h,loose)
+    type('MERGE',85,52,144,51,ink)
+  })
+  for(const [i,d] of ['200','120'].entries()){
+    press('fork'+d,1830+i*108,1258,96,66,(_p,w,h)=>{
+      rect(0,0,w,h,ink)
+      type(d+' m',47,50,82,46,cream)
+    })
+  }
   // Vertical panels are printed horizontally and quarter-turned on the rig.
   const markers=[['control','#d9fc45'],['crossControl',categories.cross.color],
     ...Object.entries(categories).map(([id,q])=>[id,q.color]),['timing',cream],['post',sun]]
@@ -170,8 +224,10 @@ export function racePrint(){
   brush.putImageData(grain,0,0)
   p.fillStyle=p.createPattern(tile,'repeat')!
   p.fillRect(0,0,c.width,c.height)
-  rect(1810,1344,219,166,'#ffffff')
-  signs.white=[.934,.076,.943,.086]
+  // Solid parts and light lenses sample a reserved dot. Keep it clear
+  // of the Third Light entry, even on the smallest screw heads.
+  rect(1994,1508,40,24,'#ffffff')
+  signs.white=[2014/c.width,1-1520/c.height,2014/c.width,1-1520/c.height]
   const map=new T.CanvasTexture(c)
   map.name='Bornholm Rundt • event screen prints'
   map.anisotropy=8;map.colorSpace=T.SRGBColorSpace

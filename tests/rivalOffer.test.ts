@@ -10,6 +10,7 @@ import {Session} from '../src/race/session'
 import {IslandClock} from '../src/race/sky'
 import {FIXED_DT} from '../src/drive/physics'
 import {net,island,obstacles} from './defence-terrain'
+import {readExhibition,exhibitionURL} from '../src/race/exhibitions'
 import {rivalOffer,finishLink} from '../src/race/rivalOffer'
 
 function fresh(id=0){
@@ -30,6 +31,22 @@ function classification(d:Drive,e:Race,place=1){
   s.result={time:s.elapsed,place,base:0,bonus:0,total:0,balance:d.career.data.cash,firstRun:true,personalBest:true,best:s.elapsed}
   return s
 }
+
+test('links only lead to standalone briefings and leave the career intact',()=>{
+  const d=fresh()
+  const original=JSON.stringify(d.career.data)
+  for(const event of [d.split,d.crossring,d.eclipse,d.exhibition]){
+    const link=exhibitionURL(d,event)!
+    assert.ok(link.startsWith('#event='))
+    const key=readExhibition(link)!
+    assert.equal(d[key],event)
+    assert.equal(readExhibition(link+'-'),undefined)
+  }
+  for(const event of d.events)assert.equal(exhibitionURL(d,event),undefined)
+  for(const k of ['#event=fyr','#event=','constructor','toString','#event=__proto__'])assert.equal(readExhibition(k),undefined)
+  assert.equal(d.session,null)
+  assert.equal(JSON.stringify(d.career.data),original)
+})
 
 test('rematch uses the nearest driver in front, or the runner-up after a win, including car id zero',()=>{
   const d=fresh(),e=d.events[0]
@@ -177,6 +194,28 @@ test('a full First Light continuation discovers a new start through driving and 
   island.setConditions(clock.finish())
   d.end()
   assert.equal(d.nearby,q.destination)
+})
+
+test('Split Second offers the nearest rival and delivers both drivers to a new start',()=>{
+  const {split}=fresh()
+  for(const [i,target] of ['mill','kirke','harbour'].entries()){
+    const d=fresh(),clock=new IslandClock(d.career)
+    d.career.data.visited.push(...['mill','kirke'].slice(0,i))
+    const result=classification(d,split,3)
+    const q=rivalOffer(d)!
+    assert.equal(q.destination.id,target)
+    assert.equal(q.rival.id,result.standings[1].id)
+    const plan=d.career.forecast(split.id)
+    d.end()
+    d.career.pinForecast={id:q.event.id,plan}
+    const duel=compete(d,q.event,clock)
+    assert.equal(duel.ids[0],q.rival.id)
+    assert.equal(duel.resets,0)
+    assert.equal(duel.player.gateTimes.length,q.event.gates.length)
+    assert.deepEqual(finishLink(d),{destination:q.destination})
+    d.end()
+    assert.equal(d.nearby,q.destination)
+  }
 })
 
 test('the Third Light invitation can continue its wet night without changing the free drive clock',()=>{

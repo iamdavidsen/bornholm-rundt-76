@@ -4,6 +4,7 @@ import {attribute,mix,positionGeometry,sin,texture,uv,vec3} from 'three/tsl'
 import type {Drive} from '../race/drive'
 import type {Car} from '../drive/physics'
 import type {Event as Race} from '../race/events'
+import {splitSpacing,type SplitPlan,type SplitChoice,type SplitWay} from '../race/split'
 import type {Island} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
 import {sample,type RoutePoint} from '../race/line'
@@ -13,7 +14,7 @@ import {racePrint} from './racePrint'
 import {gust,windPhase} from './wind'
 import {twilight} from './lighting'
 
-export type Review={car:Car,next:number,elapsed?:number}
+export type Review={car:Car,next:number,elapsed?:number,player?:{way?:SplitChoice}}
 /** The time control extends onto the verge. In a finish still, omit the
  * non-solid gantry if the car straddles a tower. Keep the actual pose,
  * official finish stripe, race timing and replay untouched. */
@@ -27,6 +28,9 @@ type Point=[number,number,number]
 type Bridge='start'|'lap'|'finish'
 const navy=0x142737,rubber=0x202323,iron=0x576065,brass=0xb08a4d,steel=0xa9aea9
 const ivory=0xeee7d4,white=0xffffff,red=0xcd331c,gold=0xf49b1d
+const branch={gravel:0x65e8dc,tarmac:0xffc35a}
+const arms:SplitWay[]=['gravel','tarmac']
+const gridSpacing=(event:Race)=>event.special?.kind==='split'?splitSpacing:3.94
 const signs=[-1,1]
 const colour=new T.Color(),up=new T.Vector3(0,1,0),right=new T.Vector3(1,0,0)
 const u=new T.Vector3(),v=new T.Vector3(),w=new T.Vector3()
@@ -121,9 +125,10 @@ class Batch {
   disc(x:number,y:number,z:number,radius:number,tint:number,light=.05){
     colour.setHex(tint)
     const origin=this.xyz.length/3
+    const [u,v]=this.stock.sheet.signs.white
     for(let i=0;i<16;i++){
       const angle=TAU*i/16
-      this.vertex(x+Math.cos(angle)*radius,y+Math.sin(angle)*radius,z,.935,.08,light)
+      this.vertex(x+Math.cos(angle)*radius,y+Math.sin(angle)*radius,z,u,v,light)
       if(i>1)this.index.push(origin,origin+i-1,origin+i)
     }
   }
@@ -253,25 +258,105 @@ class Works {
     this.cloth.flag(x,y,z,length,x*.67+y*.57)
   }
   /** Preserve the open view of the harbour until a driver enters the race. */
-  poles(p:RoutePoint,race:Race,style:'entry'|'control'){
+  poles(p:RoutePoint,race:Race,style:'entry'|'control'|'lanes'|'merge'|SplitWay){
     this.locate(p)
     const b=this.body,entry=style==='entry',cross=!!p.offRoad
     const mako=entry&&race.special?.kind==='mako',light=entry&&race.special?.kind==='eclipse'
+    const split=entry&&race.special?.kind==='split'
+    const badge=split?'split':light?'eclipse':mako?'mako':race.kind
+    const ordinary=entry?badge:cross?'crossControl':'control'
+    const cap=light?0xff8167:mako?0x87e3db:entry?0xffb232:cross?0xf56daa:0xdeff5c
     const radius=p.width*.5+(cross?2.54:.785)
     for(const side of signs){
+      const lane=side<0?'gravel':'tarmac'
+      const arm=style==='lanes'||style==='merge'?lane:style==='gravel'||style==='tarmac'?style:undefined
+      const print=style==='merge'?'merge':arm??ordinary
       const x=side*radius,y=b.ground(x)
-      const h=mako?6.32:cross?5.12:entry?4.07:3.85,w=mako?1.27:cross?.946:entry?.909:.753
+      const tint=arm?branch[arm]:split?branch[lane]:cap
+      const h=mako?6.32:cross?5.12:arm?4.73:entry?4.07:3.85
+      const w=mako?1.27:cross?.946:arm?1.031:entry?.909:.753
       const base=y+(cross?1.13:.909)
       this.transponder(x,y,side)
       b.box(x,y+h*.5+.55,0,.109,h+1,.108,steel)
-      this.board(x,base+.5*h,w,h,light?'eclipse':mako?'mako':entry?race.kind:cross?'crossControl':'control')
+      this.board(x,base+.5*h,w,h,print)
       b.box(x,base+h+.146,0,w+.124,.23,.265,navy)
-      b.box(x,base+h+.137,.151,w*.88,.123,.062,light?0xff8167:mako?0x87e3db:entry?0xffb232:cross?0xf56daa:0xdeff5c,1.56)
-      b.box(x,base+h+.137,-.151,w*.88,.123,.062,ivory,1.36)
+      b.box(x,base+h+.137,.151,w*.88,.123,.062,tint,1.56)
+      b.box(x,base+h+.137,-.151,w*.88,.123,.062,arm?tint:ivory,1.36)
       b.box(x,base+h+.29,0,w+.166,.052,.364,steel)
       if(entry){
         b.box(x,y+.851,0,.759,.104,.492,iron)
         this.pennant(x,base+h+.536,0,1.446)
+      }
+    }
+    return this.release()
+  }
+  /** One-way plates. Leave the zinc runners exposed at the back so the
+   * driver never sees a reflected arrow after passing the sign. */
+  private plate(x:number,y:number,width:number,height:number,stamp:string){
+    const b=this.body
+    b.box(x,y,0,width+.053,height+.056,.136,iron)
+    b.panel(x,y,.081,width,height,stamp,.965)
+    for(const d of signs){
+      b.box(x,y+d*height*.503,0,width+.078,.046,.183,steel)
+      b.box(x,y+d*height*.295,-.095,width-.131,.071,.075,steel)
+      b.box(x+d*width*.5,y,0,.033,height+.064,.181,navy)
+    }
+  }
+  /** A hairpin precedes the straight overlooking Brændesgård. Place the
+   * first sign after the turn, where both lanes are in the windscreen.
+   * All three installations share the timing hardware's metal draw. */
+  junction(plan:SplitPlan){
+    const {fork,tarmac:{line}}=plan
+    const b=this.body,p=sample(line,fork-200)
+    this.locate(p)
+    const span=p.width*.5+.817
+    const base=Math.max(b.ground(0),b.ground(-span),b.ground(span))
+    const bottom=base+5.05,top=bottom+2.123
+    for(const d of signs){
+      const x=d*span,y=b.ground(x)
+      b.box(x,y+.088,0,.761,.328,.87,rubber)
+      b.box(x,y+.257,0,.725,.061,.814,steel)
+      for(const s of signs)b.box(x,(y+top)*.5,s*.257,.121,top-y,.108,steel)
+      for(let j=0;j<7;j++){
+        const a=y+(top-y)*j/7,h=y+(top-y)*(j+1)/7
+        const z=j%2?.255:-.255
+        b.rod([x,a,z],[x,h,-z],.052,iron)
+        b.box(x,h,0,.146,.069,.618,iron)
+      }
+      const tint=d<0?branch.gravel:branch.tarmac
+      b.box(x,y+1.397,.326,.137,2.1,.053,tint,.8)
+      b.rod([x,bottom-.683,-.251],[x-d*1.529,bottom,-.251],.095,iron)
+      b.box(0,d<0?bottom:top,-.245,2*span,.137,.201,steel)
+      for(const inset of [.19,.81])b.box(inset*x,(top+bottom)*.5,-.172,.092,top-bottom,.096,iron)
+      this.plate(d*(span-.035)*.5,(top+bottom)*.5,span-.261,top-bottom,d<0?'gravelRoad':'tarmacRoad')
+    }
+    for(const d of signs)b.box(d*.636,bottom-.382,-.172,.063,.831,.101,iron)
+    this.plate(0,bottom-.487,1.825,.877,'fork200')
+    // The advance pair and the square turn markers stand fully on the
+    // verge. The left square sits on the island between the branches.
+    for(const advance of [true,false]){
+      const q=sample(line,fork+(advance?-120.4:16))
+      this.locate(q)
+      const w=advance?3.77:2.252,h=advance?1.596:2.252
+      for(const d of signs){
+        const way=d<0?'gravel':'tarmac'
+        const x=d*(q.width*.5+.563+w*.5),reach=.278*w
+        const y=Math.max(b.ground(x-reach),b.ground(x+reach))+(advance?2.97:2.316)
+        for(const s of signs){
+          const foot=x+s*reach,t=b.ground(foot)
+          b.box(foot,t+.095,0,.476,.246,.578,rubber)
+          b.box(foot,t+.239,0,.33,.079,.369,steel)
+          b.box(foot,(y+t)*.5+h*.155,-.161,.089,y-t+h*.36,.087,steel)
+          b.box(foot,t+.645,-.161,.14,.53,.106,navy)
+          b.box(foot,t+.645,-.1,.104,.455,.025,branch[way],.88)
+          b.box(foot,y-.295*h,-.217,.108,.122,.089,brass)
+        }
+        this.plate(x,y,w,h,way+(advance?'Road':'Arrow'))
+        if(advance){
+          const label=y-h*.5-.504
+          b.box(x,label,-.155,2*reach+.112,.113,.126,iron)
+          this.plate(x,label,1.747,.864,'fork120')
+        }
       }
     }
     return this.release()
@@ -428,7 +513,7 @@ class Works {
     this.arch(p,style);this.line(p,style)
     if(style==='start'){
       for(let i=0;i<race.field;i++){
-        const s=3+(race.field-i-1)*3.94
+        const s=3+(race.field-i-1)*gridSpacing(race)
         const offset=(i%2===0?-1:1)*(race.field===1?0:race.field===2?1.95:1.75)
         this.paint.at(sample(race.line,s,offset))
         this.stripe(0,-2.548,2.514,.111,ivory)
@@ -459,9 +544,9 @@ class Works {
     }
     return this.release()
   }
-  braking(race:Race,bend:Bend){
+  braking(road:Pick<Race,'line'>,bend:Bend){
     for(const d of [100,50]){
-      const p=sample(race.line,bend.s-d)
+      const p=sample(road.line,bend.s-d)
       if(p.offRoad)continue
       this.locate(p)
       const b=this.body,side=-Math.sign(bend.direction)
@@ -476,6 +561,16 @@ class Works {
   }
 }
 
+function warnings(road:Pick<Race,'line'|'length'|'gates'>,start:number,plan?:SplitPlan){
+  const profile=pacePlan(road.line)
+  // The fast arm has a shallow but very slow corner along Neksøvej.
+  // Never announce an unchosen turn over the two-way fork boards.
+  return 'bends' in profile?profile.bends.filter((b,i,list)=>
+    b.s>start+131&&b.s<road.length-45&&(!i||b.s-list[i-1].s>103)&&
+    (plan?b.angle>.72&&b.speed<21&&Math.abs(b.s-plan.fork)>20:b.angle>1.04&&b.speed<20)&&
+    !road.gates.some(g=>Math.abs(g.s-b.s+100)<11||Math.abs(g.s-b.s+50)<11)):[]
+}
+
 /** Keep each station in its own world position while it is visible,
  * including the previous control in the rear view. A pooled flag jumping
  * from the last gate to the next produces a long temporal reprojection. */
@@ -486,6 +581,7 @@ export class RaceDay {
   private frame=0
   private lastRace?:Race
   private bends:Bend[]=[]
+  private gravelBends:Bend[]=[]
   private obstacles!:Obstacles
   constructor(private island:Island){this.group.name='Rundt • temporary course'}
   private show(key:string,create:(works:Works)=>Site,elapsed=0){
@@ -517,7 +613,8 @@ export class RaceDay {
     }else{
       const event=race.event,next=review?.next??race.player.next,t=review?.elapsed??race.elapsed
       const {id,gates,line,field}=event
-      const start=3+(field-1)*3.94+(field<4?12.42:6.96)
+      const start=3+(field-1)*gridSpacing(event)+(field<4?12.42:6.96)
+      const split=race.split??(event.special?.kind==='split'?event.special.plan:undefined)
       const active=next===0||(next===1&&t<24)
       if(active&&distSq(car,event.marker)<(start+254)**2){
         this.show(id+'/launch/'+field,works=>{
@@ -527,7 +624,21 @@ export class RaceDay {
           return works.portal(event,arch,'start')
         },t)
       }
+      if(split){
+        const {first,shared}=split
+        if(distSq(car,gates[first-1])<448**2)this.show(id+'/fork',works=>works.junction(split))
+        // Two real controls share each race index. Stream by physical
+        // distance so neither set vanishes on a choice or a replay cut.
+        for(const arm of arms)for(let j=first;j<shared;j++){
+          const point=split[arm].gates[j]
+          if(distSq(car,point)>(j<next?237:398)**2)continue
+          this.show(id+'/control/'+j+'/'+arm,works=>works.poles(point,event,arm))
+        }
+      }
+      // The grid, common legs and finish use one physical reference.
+      // In particular, keep the finish adverts on the last 50 m of road.
       for(let j=Math.max(0,next-1);j<Math.min(gates.length,next+2);j++){
+        if(split&&j>=split.first&&j<split.shared)continue
         const point=gates[j]
         if(distSq(car,point)>(j<next?237:398)**2)continue
         const lap=Math.abs(point.s-point.lap*event.lapLength)<.001
@@ -536,20 +647,24 @@ export class RaceDay {
             const edge=!!(photo&&point.finish&&stripeOnly(point,car))
             this.show(id+'/line/'+j+(edge?'/edge':''),works=>works.portal(event,point,point.finish?'finish':'lap',edge))
           }
-        }else this.show(id+'/control/'+j,works=>works.poles(point,event,'control'))
+        }else{
+          const style=split&&j===split.first-1?'lanes':split&&j===split.shared?'merge':'control'
+          this.show(id+'/control/'+j,works=>works.poles(point,event,style))
+        }
       }
       if(event!==this.lastRace){
         this.lastRace=event
-        const profile=pacePlan(event.line)
-        this.bends='bends' in profile?profile.bends.filter((b,i,list)=>
-          b.s>start+131&&b.s<event.length-45&&b.angle>1.04&&b.speed<20&&
-          (!i||b.s-list[i-1].s>103)&&!gates.some(g=>Math.abs(g.s-b.s+100)<11||Math.abs(g.s-b.s+50)<11)):[]
+        this.bends=warnings(event,start,split)
+        this.gravelBends=split?warnings(split.gravel,start,split):[]
       }
-      const from=gates[next-1]?.s??0,to=gates[next]?.s??event.length
-      for(const bend of this.bends){
+      const gravel=split&&next>=split.first&&next<split.shared&&(review?review.player?.way:race.player.way)==='gravel'
+      const road=gravel?split.gravel:event
+      const from=road.gates[next-1]?.s??0,to=road.gates[next]?.s??road.length
+      for(const bend of gravel?this.gravelBends:this.bends){
         if(bend.s<from-69||bend.s>to+185)continue
-        if(distSq(car,sample(line,bend.s))>426**2)continue
-        this.show(id+'/warning/'+bend.s,works=>works.braking(event,bend))
+        if(distSq(car,sample(road.line,bend.s))>426**2)continue
+        const arm=gravel&&bend.s>split.fork?'gravel/':''
+        this.show(id+'/warning/'+arm+bend.s,works=>works.braking(road,bend))
       }
     }
     for(const [key,cell] of this.sites){

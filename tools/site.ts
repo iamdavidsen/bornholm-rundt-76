@@ -3,8 +3,7 @@ import {readdirSync,readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {gzipSync,gunzipSync} from 'node:zlib'
 import {packFields} from './fieldPack.ts'
-import {treeStreams} from '../src/fieldData.ts'
-import {STRIDE} from '../src/world/terrain.ts'
+import {treeStreams,STRIDE} from '../src/fieldData.ts'
 
 /** Static hosts can't be relied upon to negotiate gzip on binary models.
  * Leave original GLBs intact for artists and dev builds. Compress the exact

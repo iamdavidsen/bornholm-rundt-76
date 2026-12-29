@@ -20,7 +20,7 @@ RUNTIME = ("index.html", "credits.html", "licenses/Three.txt", "licenses/Meshopt
            "flight/squadron.bin.gz", "flight/liveries.webp", "flight/plumes.webp",
            "defence/patrol.bin.gz", "defence/felt.webp", "flotilla/hulls.bin.gz", "flotilla/deck.webp",
            "cars/rolling.webp", "cars/soiling.webp", "world/hedgerow.webp", "world/swell.webp",
-           "season/svaneke.webp", "season/runway.webp", "season/eclipse.webp", "season/crossring.webp",
+           "season/svaneke.webp", "season/runway.webp", "season/eclipse.webp", "season/crossring.webp", "season/split.webp",
            "season/coast.webp", "season/stone.webp", "season/wild.webp", "season/gp.webp")
 COMPRESSED = {".flac", ".webp", ".png", ".jpg", ".jpeg", ".gz", ".woff", ".webm", ".ogg", ".pdf", ".glb"}
 CODE = {".md", ".py", ".ts", ".c", ".mjs", ".css", ".sh", ".html", ".json", ".bat", ".command", ".txt", ".bin"}

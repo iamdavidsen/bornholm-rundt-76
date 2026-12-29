@@ -99,9 +99,27 @@ seconds after your last move or stop safely. A heavy impact or water can
 break a chain. Bank 500, 1,500 and 3,000 points for up to 1,400 kr in total.
 Each tier pays once. O shows the best score and the Skill chains switch.
 
+EXHIBITIONS
+
+Press X, B, C or Q on the title screen. Press C in any of the four
+briefings to copy a link to the public game. The link opens that event
+and lets the other driver choose their own car, weather and difficulty.
+
+SPLIT SECOND
+
+Press Q on the title screen or find the flags in Paradisbakkerne. You
+start fifth of six. Race from gravel onto Møllevej and pick a road as
+you drive. Follow turquoise and brake early for the left onto gravel,
+or stick to the fast lane on the right and follow gold onto tarmac.
+Either gate counts at the fork. Watch for the other cars rejoining
+at Ibsker on the way to Svaneke. Rewind to try the other road.
+
+Each model keeps a separate best time for gravel and tarmac. The first
+win in that model earns an extra 1,200 kr across both routes.
+
 DIRT CIRCUIT
 
-Press K then E on the title screen or in free roam, or press Enter at
+Press C on the title screen, K then E in free roam, or Enter at
 the dirt jumps. Press T then Enter in the briefing to fit Gravel for free.
 Six cars run two 563 m laps of the banked oval at Rønne Airfield. Follow
 the red flags on the left for the high jump or the teal flags for speed.
@@ -154,8 +172,8 @@ travel. A nearby event flag takes priority. Esc declines the invitation.
 
 In all 19 calendar races the game remembers the highest difficulty you
 beat. The trophy is separate from your fastest time. Old wins keep their
-gold check. On a calendar result press T to change car, opponents, setup
-or weather at the same start. R restarts with your current choices.
+gold check. After a calendar race or exhibition, press T to change car,
+opponents, setup or weather. R restarts with your current choices.
 Enter continues in free roam at the finish.
 
 After a race, look for a rival’s number on the results screen. Press E or

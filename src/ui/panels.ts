@@ -2,6 +2,7 @@ import {championships,currentCup} from '../race/championship'
 import {skillPrizes} from '../race/skillPrizes'
 import {sharedSplit} from '../race/invitation'
 import {signed} from '../race/ghost'
+import {isExhibition} from './exhibition'
 import {payout,podium} from './podium'
 import {setupName,suggestedSetup} from './workshop'
 import {broadcast} from '../audio/radio'
@@ -42,8 +43,12 @@ export function home(career:Career){
     <div class="home-items">
       ${forward('play',career.data.mileage>300?'Continue driving':'Start driving')}
       ${button('season',title,'cup','Y',entry?'cup-link resume-cup':'cup-link',entry?'Championships · Resume '+title:'')}
-      ${button('exhibit','Race the Mako','aircraft','X','cup-link mako-link')}
-      ${button('eclipse','Third Light','eclipse','B','cup-link eclipse-link')}
+      <div class="shows">
+        ${button('exhibit','Runway 29','aircraft','X','cup-link mako-link','Race the Mako at Runway 29')}
+        ${button('eclipse','Third Light','eclipse','B','cup-link eclipse-link')}
+        ${button('circuit','Dirt Circuit','rally','C','cup-link circuit-link')}
+        ${button('split','Split Second','split','Q','cup-link split-link')}
+      </div>
       <div class="shortcuts">
         ${button('map','Island map','map','M','bare')}
         ${button('garage','Garage','garage','G','bare')}
@@ -103,26 +108,27 @@ export function garage(career:Career,id:number,confirm=false,pad=false){
 }
 const progress=(d:Drive)=>{
   const c=d.career.data
-  const won=Object.values(c.records).filter(a=>a.place===1).length+Number(Object.values(c.eclipse).some(v=>v.medal>0))
+  const won=Object.values(c.records).filter(a=>a.place===1).length+[c.eclipse,c.split].filter(book=>Object.values(book).some(v=>v.medal>0)).length
   return `<div class="career-row">${stats(won+' / '+d.starts.length,'Wins')}${stats(c.visited.length+' / '+d.starts.length,'Starts found')}${stats(c.spots.length+' / '+d.places.length,'Landmarks')}</div>`
 }
 export function eventDetails(d:Drive,e:RaceEvent,full=false){
   const show=e.special?.kind==='eclipse'
-  const a=show?{name:'Exhibition',color:'#ff9275'}:categories[e.kind]
+  const split=e.special?.kind==='split'?e.special.plan:null
+  const a=split?{name:'Exhibition',color:'#65e8dc'}:show?{name:'Exhibition',color:'#ff9275'}:categories[e.kind]
   const career=d.career
-  const record=show?career.data.eclipse[career.car.body]:undefined
-  const result=show?undefined:career.data.records[e.id]
+  const record=split?career.data.split[career.car.body]:show?career.data.eclipse[career.car.body]:undefined
+  const result=split||show?undefined:career.data.records[e.id]
   const guest=e.special?.kind==='pin'?e.special.benchmark:undefined
   const surface=e.special?.kind==='pin'?surfaceName(e.length,e.special.gravel):e.kind==='cross'?(e.terrain==='sand'?'Sand':'Fields'):
     e.kind==='rally'?'Gravel':e.kind==='tour'?'Mixed':'Road'
   return `<div class="event-copy" style="--cat:${a.color}">
-    <div class="tag">${icon(show?'eclipse':e.kind)}${e.special?.kind==='pin'?e.rival!==undefined?'Head to head':'Quick race':a.name}<i>/</i>${e.place}</div>
+    <div class="tag">${icon(split?'split':show?'eclipse':e.kind)}${e.special?.kind==='pin'?e.rival!==undefined?'Head to head':'Quick race':a.name}<i>/</i>${e.place}</div>
     <h3>${e.name}</h3>
-    <p>${guest?'Beat '+stamp(guest.gates.at(-1)!)+' set in the '+VEHICLES[guest.driver].model+' · '+setupName[guest.setup]+' · '+difficulty[guest.difficulty].name+'. Each checkpoint compares your times.':e.description}</p>
+    <p>${guest?'Beat '+stamp(guest.gates.at(-1)!)+' set in the '+VEHICLES[guest.driver].model+' · '+setupName[guest.setup]+' · '+difficulty[guest.difficulty].name+'. Each checkpoint compares your times.':split?'Take the gravel shortcut or the fast road to Ibsker. Both finish in Svaneke.':e.description}</p>
     <div class="specs">
-      ${stats(optDistance(e.length,career),'Distance')}
+      ${stats(optDistance(e.length,career),split?'Tarmac':'Distance')}
       ${stats(String(e.field),'Cars')}
-      ${e.laps&&e.laps>1?stats(String(e.laps),'Laps'):stats(surface,'Surface')}
+      ${split?stats(optDistance(split.gravel.length,career),'Gravel'):e.laps&&e.laps>1?stats(String(e.laps),'Laps'):stats(surface,'Surface')}
     </div>
     ${full?'':`<div class="event-sky">${icon(weatherMark(career.forecast(e.id)))}${skySummary(career.forecast(e.id),true)}</div>`}
     ${record?`<div class="record">${icon('watch')} Car best &nbsp; ${stamp(record.best)}${record.medal?`<b>${difficulty[record.medal-1].name}</b>${icon('cup')}`:''}</div>`:''}
@@ -134,7 +140,7 @@ export function eventDetails(d:Drive,e:RaceEvent,full=false){
 export function legend(exploring:boolean,challenging=false){
   if(challenging)return `<span style="color:#ffca44">${icon('bolt')}Speed trap</span><span style="color:#66ebe0">${icon('route')}Drift zone</span>`
   if(exploring)return `<span>${icon('sight')}Landmark</span><span style="color:#ffca44">${icon('sight')}Discovered</span>`
-  return Object.entries(categories).map(([k,a])=>`<span style="color:${a.color}">${icon(k as SymbolName)} ${a.short}</span>`).join('')+`<span style="color:#ff9579">${icon('eclipse')} Exhibition</span>`
+  return Object.entries(categories).map(([k,a])=>`<span style="color:${a.color}">${icon(k as SymbolName)} ${a.short}</span>`).join('')+`<span style="color:#ff9579">${icon('eclipse')}<i style="color:#65e8dc">${icon('split')}</i> Exhibition</span>`
 }
 export function mapView(d:Drive){
   return `<div class="map-layout">
@@ -260,22 +266,25 @@ export function finish(d:Drive,onward=''){
   const r=d.session!,q=r.result!,e=r.event
   const rows=r.standings.map((row,i)=>{
     const v=VEHICLES[row.id],you=row===r.player
-    const time=row.finish?stamp(row.finish):optDistance(e.length-row.s,d.career)+' left'
-    return `<div class="result-row ${you?'you':''}"><b>${i+1}</b>${roundel(v,you?d.career:undefined)}<span>${you?'You':v.driver}</span><small>${v.model}</small><time>${time}</time></div>`
+    const time=row.finish?stamp(row.finish):optDistance(Math.max(0,r.routeFor(row).length-row.s),d.career)+' left'
+    const via=row.way&&row.way!=='open'?`<i class="road-mark ${row.way}">${row.way}</i>`:''
+    return `<div class="result-row ${you?'you':''}"><b>${i+1}</b>${roundel(v,you?d.career:undefined)}<span>${you?'You':v.driver}${via}</span><small>${v.model}</small><time>${time}</time></div>`
   }).join('')
   const grid=r.entrants.indexOf(r.player)+1
   const guest=e.special?.kind==='pin'?e.special.benchmark:undefined
   const gap=guest?sharedSplit(guest,r.player.gateTimes):null
   const quick=e.special?.kind==='pin'&&e.rival===undefined
-  const lead=q.newTier?difficulty[q.newTier-1].name+' trophy':gap!==null?gap===0?'Target matched':signed(gap,3)+' s vs target':
+  const setup=!e.special||isExhibition(e)
+  const route=r.split?(r.player.way==='gravel'?'Gravel':'Tarmac'):''
+  const lead=route&&q.routeBest?(q.personalBest?'Car best':q.newRouteBest?'New '+route.toLowerCase()+' best':route+' best  '+stamp(q.routeBest)):q.newTier?difficulty[q.newTier-1].name+' trophy':gap!==null?gap===0?'Target matched':signed(gap,3)+' s vs target':
     grid===1?'Started on pole':'Started '+ordinal(grid)
   return podium(d,{
-    onward,label:e.special?undefined:e.name+' · '+difficulty[d.career.options.difficulty].name,heading:q.place===1?'Victory':ordinal(q.place)+' place',
-    note:`${lead}${q.personalBest?' &nbsp; / &nbsp; Personal best':''}`,
+    onward,label:route?e.name+' · '+route:e.special?undefined:e.name+' · '+difficulty[d.career.options.difficulty].name,heading:q.place===1?'Victory':ordinal(q.place)+' place',
+    note:`${lead}${q.personalBest&&!route?' &nbsp; / &nbsp; Personal best':''}`,
     results:`<div class="plate-row"><small>At the line</small><small>${r.entrants.length} drivers</small></div>${rows}`,
-    pay:q.bonus?payout(e.special?.kind==='eclipse'||e.special?.kind==='crossring'?'First win in this car':'First finish',q.bonus):'',
+    pay:q.bonus?payout(isExhibition(e)?'First win in this car':'First finish',q.bonus):'',
     actions:`${forward('finish','Free roam')}${button('watch','Watch replay','cameraView','V')}
-      ${button('replay','Race again','reset',e.special?'':'R','bare')}${quick?button('shareTime','Share time','link','C','bare','Copy a race link with my checkpoint times (C)'):!e.special?button('raceSetup','Race setup','wrench','T','bare','Return to the start to change opponents, car or forecast'):''}${button('garage','Garage','garage','G','bare')}`
+      ${button('replay','Race again','reset',setup?'R':'','bare')}${quick?button('shareTime','Share time','link','C','bare','Copy a race link with my checkpoint times (C)'):setup?button('raceSetup','Race setup','wrench','T','bare','Return to the start to change opponents, car or forecast'):''}${button('garage','Garage','garage','G','bare')}`
   })
 }
 export function controls(pad:boolean,manual=false){
@@ -310,6 +319,7 @@ export function pause(d:Drive,pad:boolean,help=false){
     <p>Press ${pad?'RB':'C'} in the Garage for paint. Each number keeps its own colour. Finish road trips, exhibitions and a championship to unlock all eight island colours.</p>
     <p>Choose Race the Mako at Rønne Airfield or press X on the title screen. Take the right turn past the hangars and beat the jet to Boderne. Your first win in each car earns an extra 1,200 kr.</p>
     <p>${pad?'Choose Dirt Circuit at Rønne Airfield':'Press K then E for the Dirt Circuit'}. Fit Gravel for free. Chase the red flags on the left for a bigger jump or take the teal flags for speed. Both lanes count.</p>
+    <p>Choose Split Second on the title screen. Brake early and follow turquoise for the gravel shortcut or stay right on the gold line for tarmac. Watch for the other cars at Ibsker. Copy link in any exhibition briefing lets a friend open the same race.</p>
     <p>Use Pace notes on a race briefing or press F4 in the race to hear the next sharp bend. Adjust the voice in Settings. Cross-country and custom races use visual directions only.</p>
     <p>Choose Third Light on the title screen or find its flags north of Hasle. Beat both rivals to Helligdommen. Choose Invasion under Air show to see the full sky battle.</p>
     <p>Press X on the island map for a Quick race. Pick a finish or press ${pad?'Y':'V'} to keep it as a stop. Press ${pad?'RB':'R'} to race back to the start, ${pad?'LB':'Backspace'} to undo a stop. Choose a route and grid. Use Copy link to invite a friend. After the race, Share time includes your checkpoint times.</p>

@@ -1,10 +1,10 @@
 import {binary,compressedSite} from '../assets'
-import {restoreFields} from '../fieldData'
+import {restoreFields,WIDTH,DEPTH,PITCH,STRIDE} from '../fieldData'
 import type {Ground, Surface} from '../drive/spec'
 import {clamp,sat} from '../math'
 import type {SkyFrame} from './conditions'
 
-export const WIDTH=8192, DEPTH=9216, PITCH=2, STRIDE=WIDTH/PITCH+1
+export {WIDTH,DEPTH,PITCH,STRIDE}
 const CELLS=STRIDE*(DEPTH/PITCH+1)
 export const LAND=['water','grass','grain','forest','sand','rock','town','pasture','quarry','wheat'] as const
 const traction:Surface[]=['sand','grass','grass','grass','sand','rock','asphalt','grass','gravel','grass']

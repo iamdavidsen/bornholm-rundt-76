@@ -168,3 +168,21 @@
 #jump-bonus:empty{display:none}
 @media(max-aspect-ratio:109/100){#jump{top:18%}}
 @media(max-height:500px){#jump{top:20%;transform:translateX(-50%) scale(.82)}}
+.nav.choice{padding:0;gap:0;line-height:1.05;background:#051a29ed;box-shadow:0 .23em .75em #0003}
+.nav.choice div{display:flex;align-items:center;gap:.45em;padding:.54em .82em;border-top:3px solid currentColor}
+.nav.choice span{display:grid;gap:.17em}
+.nav.choice .loose{color:#65e8dc}
+.nav.choice .paved{color:#ffc35a}
+.nav.choice .slow{background:#b12a13;color:#fff4d8}
+.nav.choice strong{min-width:5.4em;font-size:1.1em;text-align:center;color:#fff9e3}
+.nav.choice svg{color:inherit;width:1.86em;height:1.86em}
+.nav.choice .paved svg{transform:rotate(-90deg)}
+.nav.choice small{color:inherit;font-size:.81em}
+.nav.choice b{color:#fff3d8;white-space:nowrap;min-width:5.3em}
+@media(min-aspect-ratio:11/10) and (max-width:1070px){
+ .nav.choice{font-size:min(.81rem,1.38vw)}
+ .nav.choice strong{min-width:5em}
+}
+@media(max-aspect-ratio:109/100){
+ .nav.choice:not([hidden])~#checkpoint{top:19%}
+}

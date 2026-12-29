@@ -119,7 +119,7 @@ export class AirShow{
     if(!recorded){
       a.cues.length=0
       const {session,guide,snap}=this.drive
-      const lead=mode!==2?car:session?flightLead(car,session.event.line,session.player.s):
+      const lead=mode!==2?car:session?flightLead(car,session.guidance,session.player.s):
         guide?flightLead(car,guide.line,guide.s):
         snap.distance<snap.road.width?flightLead(car,snap.road.line,snap.s,Math.cos(car.heading-snap.heading)<0):car
       a.advance(dt,lead,mode,session?.light,session?Math.min(session.player.s,session.gate?.s??session.event.length):0)

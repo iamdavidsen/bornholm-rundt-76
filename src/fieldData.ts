@@ -1,3 +1,5 @@
+export const WIDTH=8192, DEPTH=9216, PITCH=2, STRIDE=WIDTH/PITCH+1
+
 /** Compression layout used only by the static build. Splitting the
  * height planes in strips allows an in-place decode with about 512 KiB of
  * scratch space and identical 5 mm heights at every suspension sample. */

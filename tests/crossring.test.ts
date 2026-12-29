@@ -72,7 +72,7 @@ test('the approach and jump start offer the race only in a slow free-roam car',(
   assert.ok(distance(d.car,track.marker)<3.05)
   assert.ok(!obstacles.at(d.car.x,d.car.z,2.4))
   assert.equal(d.events.length,19)
-  assert.equal(d.starts.length,20)
+  assert.equal(d.starts.length,21)
   assert.ok(d.tryVehicle(1))
   assert.ok(!d.atCrossring)
   d.returnVehicle()

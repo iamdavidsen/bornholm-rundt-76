@@ -13,6 +13,7 @@ import {Stopwatch,type GhostRun} from './ghost'
 import {Session} from './session'
 import {SkillChain} from './skillChain'
 import {makoEvent} from './mako'
+import {splitEvent} from './split'
 import {crossringEvent} from './crossring'
 import {Jumps} from './jumps'
 import {Practice} from './practice'
@@ -47,10 +48,11 @@ export interface Guidance {
 }
 export class Drive {
   readonly events:RaceEvent[]
-  /** Selectable road starts include the exhibition. The championship
+  /** Selectable road starts include the exhibitions. The championship
    * and time trial calendar remains the same on an existing save. */
   readonly starts:RaceEvent[]
   readonly eclipse:RaceEvent
+  readonly split:RaceEvent
   readonly exhibition:RaceEvent
   readonly crossring=crossringEvent()
   readonly places:Sight[]
@@ -84,7 +86,8 @@ export class Drive {
   constructor(readonly island:Island,readonly net:Network,readonly obstacles:Obstacles,readonly career:Career){
     this.events=makeEvents(net)
     this.eclipse={...makeEvents(net,[thirdLight])[0],special:{kind:'eclipse'}}
-    this.starts=[...this.events,this.eclipse]
+    this.split=splitEvent(net)
+    this.starts=[...this.events,this.eclipse,this.split]
     this.exhibition=makoEvent(net)
     this.challenges=new Challenges(net)
     this.places=sights(net)

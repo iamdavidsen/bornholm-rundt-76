@@ -1,5 +1,6 @@
 import {RaceDay,type Review} from './raceDay'
 import * as T from 'three/webgpu'
+import {splitSide,type SplitPlan,type SplitWay} from '../race/split'
 import type {Drive} from '../race/drive'
 import {sample,type RouteSample} from '../race/line'
 import type {Island} from '../world/terrain'
@@ -44,7 +45,7 @@ class RacingLine {
     this.mesh.frustumCulled=false;this.mesh.renderOrder=4
     this.mesh.name='Brake guide'
   }
-  update(line:RouteSample[],s:number,speed:number,tyres:CarSpec,guide=false){
+  update(line:RouteSample[],s:number,speed:number,tyres:CarSpec,guide=false,fork?:SplitPlan,way?:SplitWay){
     const plan=pacePlan(line,this.ground.damp,this.ground.rain,tyres)
     const wet=ease((this.ground.damp-.15)/.7)
     let n=0
@@ -53,20 +54,24 @@ class RacingLine {
       const i=Math.floor(s/PACE_STEP)+k
       const at=i*PACE_STEP
       if(at<=s+.4||at>end-1)continue
-      const p=sample(line,at),d=at-s
+      const approach=fork?ease((at-fork.fork+197)/60):0
+      if(way==='gravel'&&!approach)continue
+      const lane=fork?splitSide(fork,way,at):0
+      const p=sample(line,at,lane*1.12),d=at-s
       // Counter foreshortening without changing the guide's metre marks.
       const relief=ease((d-9)/54)
-      const width=(guide?.46:p.offRoad?.83:.64)*(1+relief*.034)
+      const width=(guide?.46:p.offRoad?.83:.64-.15*Math.abs(lane))*(1+relief*.034)
       let lift=.046
       if(p.offRoad&&this.ground.surface(p.x,p.z)==='grass'){
         const cover=this.ground.land(p.x,p.z)
         lift=(cover==='wheat'||cover==='grain')?1.02:.52
       }
       const a=Math.sin(p.heading),b=Math.cos(p.heading)
-      const opacity=(guide?.8+.18*wet:.91+.08*wet)*ease((d-.4)/5)*(1-ease((d-94)/108))
+      const opacity=(way==='gravel'?approach:1)*(guide?.8+.18*wet:.91+.08*wet)*ease((d-.4)/5)*(1-ease((d-94)/108))
       if(opacity<.003)continue
       const caution=speed/brakeLimit(plan,at,speed)
       const tint=this.tint.copy(guide?this.free:this.fast)
+      if(way==='tarmac')tint.lerp(this.free,approach)
       if(guide)tint.lerp(this.brake,sat((caution-BRAKE_RATIO)/.14))
       else{
         tint.lerp(this.slow,sat((caution-.88)/.14)).lerp(this.brake,sat((caution-BRAKE_RATIO)/.08))
@@ -93,9 +98,10 @@ class RacingLine {
 }
 export class Course {
   private guides:RacingLine
+  private shortcut?:RacingLine
   private raceDay:RaceDay
   group=new T.Group()
-  constructor(scene:T.Scene,island:Island){
+  constructor(scene:T.Scene,private island:Island){
     this.guides=new RacingLine(island)
     this.raceDay=new RaceDay(island)
     this.group.add(this.raceDay.group,this.guides.mesh)
@@ -106,11 +112,22 @@ export class Course {
     if(!visible)return
     this.raceDay.update(drive,review,finishPhoto)
     this.guides.mesh.visible=false
+    if(this.shortcut)this.shortcut.mesh.visible=false
     if(review||!drive.career.options.racingLine)return
     const race=drive.session,guide=drive.guide,car=drive.car
     if(race){
       if(race.missed||race.wrongWay>.35)return
-      this.guides.update(race.guidance,race.player.s,car.speed,car.spec)
+      // Follow both physical lanes through the fork. The gravel lane
+      // has its own grip-dependent braking distance before its turn.
+      const fork=race.split,{s,way}=race.player
+      if(fork&&s>fork.fork-360&&s<fork.fork+24){
+        if(!this.shortcut){
+          this.shortcut=new RacingLine(this.island)
+          this.group.add(this.shortcut.mesh)
+        }
+        if(way!=='gravel')this.guides.update(fork.tarmac.line,s,car.speed,car.spec,false,fork,'tarmac')
+        if(way!=='tarmac')this.shortcut.update(fork.gravel.line,s,car.speed,car.spec,false,fork,'gravel')
+      }else this.guides.update(race.guidance,s,car.speed,car.spec)
     }else if(guide&&guide.line.length>1)this.guides.update(guide.line,guide.s,car.speed,car.spec,true)
   }
 }

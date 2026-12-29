@@ -109,6 +109,10 @@ export class Navigator{
     const wheel=c.wheels[0],road=pacePlan(line,wheel.damp,wheel.rain,c.spec)
     const banks=event.special?.kind==='crossring'
     const turns=banks?pacePlan(event.line,wheel.damp,wheel.rain,c.spec):road
+    const signs=banks?event.line:line
+    // Both exits are legal. Never call a mandatory turn beyond an open
+    // choice, even as the second half of a linked call.
+    const until=race.split&&player.way==='open'?race.split.fork-8:Infinity
     const canTurn='legs' in event&&event.legs.length>1
     // Allow a short acceleration out of a bend. A gear change or a small
     // airborne landing spike must not imply several seconds of full thrust.
@@ -125,12 +129,12 @@ export class Navigator{
     for(let i=0;i<5;i++){
       const named=turns.next(at,v,range)
       const b=kink&&kink.s>=at&&(!named||kink.s<named.s)?kink:named
-      if(!b||b.s>s+range)return
+      if(!b||b.s>s+range||b.s>=until)return
       if(cue&&cue.angle<.395&&cue.s<b.s-65&&cue.s>=at)return
       at=b.s+6
       // Too late to finish speaking before turn-in.
       if(b.s-s<Math.max(19,1.8*v))return
-      const name=phrase(event.line,b,canTurn)
+      const name=phrase(signs,b,canTurn)
       if(!necessary(b,name,approach)){before=b;continue}
       if(ready(road,b,s,v,v,.62))return
       // The advisory may find a short crest on the same broad curve as
@@ -138,8 +142,8 @@ export class Navigator{
       let next=turns.next(at,v,190)
       if(b===kink&&next&&next.direction===b.direction&&next.s-b.s<65)
         next=turns.next(next.s+6,v,190)
-      const pair=next&&linked(b,next,approach)&&
-        necessary(next,phrase(event.line,next,canTurn),Math.min(approach,b.speed+8))?next:undefined
+      const pair=next&&next.s<until&&linked(b,next,approach)&&
+        necessary(next,phrase(signs,next,canTurn),Math.min(approach,b.speed+8))?next:undefined
       if(!ready(road,b,s,v,approach)&&!(pair&&ready(road,pair,s,v,approach)))return
       let first=b,second=pair
       // Never contradict a nearer direction still in front of the car.
@@ -151,9 +155,9 @@ export class Navigator{
         second=b
       }
       if(near&&near.direction!==first.direction&&near.s>s&&near.s<first.s)return
-      const call:PaceCall={elapsed,phrase:phrase(event.line,first,canTurn),at:first.s}
+      const call:PaceCall={elapsed,phrase:phrase(signs,first,canTurn),at:first.s}
       if(second){
-        call.next=phrase(event.line,second,canTurn)
+        call.next=phrase(signs,second,canTurn)
         call.secondAt=second.s
       }
       this.through=second?.s??first.s

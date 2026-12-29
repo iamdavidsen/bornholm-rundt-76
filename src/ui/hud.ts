@@ -20,7 +20,7 @@ import {airfield} from '../world/airfield'
 import {playgroundSpawn} from '../world/playground'
 import {Dynamics} from './dynamics'
 import {pacePlan} from '../race/pace'
-import {BrakeGuide} from '../race/brakeGuide'
+import {BRAKE_RATIO,brakeLimit,BrakeGuide} from '../race/brakeGuide'
 import {sat,clamp,formatTime,credits,distance,TAU} from '../math'
 import {$,el,setText,kbd,bars,roundel,icon,jumpDistance,optDistance,optSpeed,tool} from './elements'
 
@@ -231,7 +231,11 @@ export class Hud {
     const roll=r?.mako&&r.player.next<2&&!r.missed&&r.wrongWay<.2&&r.offCourse<.3
     if(r?.mako)this.text('lap',roll&&!r.grid&&!r.go?
       'Gate '+(r.player.next+1)+' · '+optDistance(distance(d.car,r.gate),d.career):r.event.name)
-    const point=r?.grid||r?.go||roll?undefined:r?.gateMarker??event?.marker
+    // Do not float a single checkpoint over the default route while
+    // both timing beams are valid. The driver decides on the road.
+    const choice=r?.split&&r.player.way==='open'&&!r.missed&&r.wrongWay<.35&&r.offCourse<.4&&(
+      r.player.next===r.split.first||r.player.next===r.split.first-1&&r.player.s>=r.split.fork-248)
+    const point=r?.grid||r?.go||roll||choice?undefined:r?.gateMarker??event?.marker
     a.hidden=!point
     if(!point)return
     const x=point.x,z=point.z
@@ -261,7 +265,7 @@ export class Hud {
     a.style.top=top.toFixed(2)+'%'
     a.style.opacity=String(Math.min(sat((gap-fade)/16),1-sat((Math.abs(v.x)-.81)/.16)))
     const label=event?event.name:r?.gate.finish?'Finish':'Checkpoint'
-    const c=event?categories[event.kind].color:r?.gate.finish?'#fff3d4':'#e2fe5f'
+    const c=event===d.split?'#65e8dc':event?categories[event.kind].color:r?.gate.finish?'#fff3d4':'#e2fe5f'
     const html=`<span style="color:${c}">${label}</span>${optDistance(gap,d.career)}<i style="border-top-color:${c}"></i>`
     if(a.dataset.html!==html){a.innerHTML=html;a.dataset.html=html}
   }
@@ -278,6 +282,22 @@ export class Hud {
     const nearby=intro?project(line,d.car.x,d.car.z,100,202):null
     if(nearby&&(nearby.s>198||nearby.distance>8||Math.cos(nearby.heading-d.car.heading)<.64))return
     const s=r?.player.s??g?.s??nearby!.s
+    if(r?.split&&r.player.way==='open'&&!r.missed&&r.wrongWay<.35&&s>=r.split.fork-190){
+      const road=r.split.gravel.line,dist=r.split.fork-s
+      const plan=pacePlan(road,d.island.damp,d.island.rain,d.car.spec)
+      const bend=plan.next(r.split.fork-36,d.car.speed,76)
+      const limit=Math.round(optSpeed(bend?.speed??35/3.6,d.career)/5)*5
+      const guided=d.career.options.racingLine
+      const brake=guided&&dist>0&&d.car.speed>brakeLimit(plan,s,d.car.speed)*BRAKE_RATIO
+      const left=guided?limit+' '+d.career.options.units:'Shortcut'
+      const html=`<div class="loose${brake?' slow':''}">${icon('bendLeft')}<span><small>${brake?'Brake':'Gravel'}</small><b>${left}</b></span></div>
+        <strong>${dist<5?'Now':optDistance(5*Math.round(dist/5),d.career)}</strong>
+        <div class="paved">${icon('arrow')}<span><small>Tarmac</small><b>Straight</b></span></div>`
+      if(nav.dataset.html!==html){nav.innerHTML=html;nav.dataset.html=html}
+      nav.className='nav choice'
+      nav.hidden=false
+      return
+    }
     if(g&&g.remaining<14)return
     if((r||intro)&&d.career.options.racingLine){
       if(r&&(r.wrongWay>.35||r.missed))return
@@ -384,12 +404,17 @@ export class Hud {
         n['pace-delta'].className=diff===null?'':diff<=0?'quicker':'slower'
       }else this.text('place',String(r.position))
       if(this.rewind.disabled!==(r.elapsed<.75))this.rewind.disabled=r.elapsed<.75
-      const pct=sat(r.player.s/r.event.length)
+      const pct=sat(r.fraction())
       n.travelled.style.transform='scaleX('+pct+')'
       const laps=r.event.laps??1
       this.text('progress',laps>1?'Lap '+r.lap+' / '+laps:Math.floor(pct*100)+'%')
       this.text('race-time',formatTime(Math.max(0,r.elapsed)))
-      this.text('splits',optDistance(r.remaining,d.career))
+      const way=r.player.way
+      if(r.split&&way){
+        this.text('lap',way==='open'?'Road choice':way==='gravel'?'Gravel':'Tarmac')
+        this.text('splits',way==='open'?
+          optDistance(Math.max(0,5*Math.round((r.split.fork-r.player.s)/5)),d.career):optDistance(r.remaining,d.career))
+      }else this.text('splits',optDistance(r.remaining,d.career))
       const count=r.grid?String(Math.min(3,Math.ceil(-r.elapsed))):r.go?'GO!':''
       if(count!==n.countdown.textContent){
         this.text('countdown',count)
@@ -401,7 +426,18 @@ export class Hud {
       const delta=benchmark?sharedSplit(benchmark,r.player.gateTimes):d.watch?d.watch.split(r):r.checkpointDelta
       const split=delta!==null?'   '+(benchmark?'Target   ':r.mako?'Mako   ':'')+signed(delta,benchmark?3:2)+' s':!d.watch&&!r.mako&&r.position===1?'   Leading':''
       const alert=r.missed?(r.gate.finish?'Missed finish':'Missed checkpoint'):r.wrongWay>.68?'Wrong way':r.offCourse>.76?'Off course':''
-      this.text('checkpoint',!alert&&r.gateFlash>0?'✓   '+r.player.next+' / '+r.event.gates.length+split:'')
+      let call=''
+      if(r.split&&way&&way!=='open'){
+        const {merge}=r.split[way]
+        const to=merge-r.player.s,side=way==='gravel'?'right':'left'
+        if(to<154&&to>8){
+          const traffic=d.career.options.spotter&&r.entrants.some(a=>a.way&&a.way!=='open'&&a.way!==way&&
+            !a.finish&&!a.hiddenFor&&Math.abs(r.split![a.way].merge-a.s-to)<65&&a.s<r.split![a.way].merge+8)
+          call=traffic?'Cars joining from '+side:'Ibsker  ·  Merge'
+        }else if(r.player.next===r.split.first+1&&r.gateFlash>0)
+          call=way==='gravel'?'Gravel shortcut':'Tarmac'
+      }
+      this.text('checkpoint',alert?'':call||(r.gateFlash>0?'✓   '+r.player.next+' / '+r.event.gates.length+split:''))
       this.text('alert',alert)
       const instruction=r.grid?(pad?'Hold RT to launch':this.controls.touch?'Hold gas to launch':'Hold W to launch')
         :r.missed?(d.watch||r.elapsed<.75?'Auto reset':pad?'LB to rewind    /    Auto reset':this.controls.touch?'Rewind    /    Auto reset':'Backspace to rewind    /    Auto reset')
@@ -427,9 +463,10 @@ export class Hud {
         this.promptId=key
         const exhibition=e.special?.kind==='mako'
         const light=e.special?.kind==='eclipse'
-        const category=e.special?.kind==='crossring'?{name:'2 laps',color:'#ffb564'}:light?{name:'Exhibition',color:'#ff9579'}:exhibition?{name:'Race the Mako',color:'#87e3db'}:categories[e.kind]
+        const roads=e.special?.kind==='split'?e.special.plan:null
+        const category=roads?{name:'Exhibition',color:'#65e8dc'}:e.special?.kind==='crossring'?{name:'2 laps',color:'#ffb564'}:light?{name:'Exhibition',color:'#ff9579'}:exhibition?{name:'Race the Mako',color:'#87e3db'}:categories[e.kind]
         n.invitation.style.setProperty('--cat',category.color)
-        n.invitation.innerHTML=`<i>${icon(light?'eclipse':exhibition?'aircraft':e.kind)}</i><div><small>${category.name} &nbsp; / &nbsp; ${optDistance(e.length,d.career)}</small><b>${e.name}</b></div>${kbd(up)}<em>${manual?'Race':'Enter'}</em>`
+        n.invitation.innerHTML=`<i>${icon(roads?'split':light?'eclipse':exhibition?'aircraft':e.kind)}</i><div><small>${category.name} &nbsp; / &nbsp; ${roads?optDistance(roads.gravel.length,d.career)+' or ':''}${optDistance(e.length,d.career)}</small><b>${e.name}</b></div>${kbd(up)}<em>${manual?'Race':'Enter'}</em>`
       }
       // After a confident launch keep the road clear for passes and
       // awards. Braking at the first corner should not bring hints back.

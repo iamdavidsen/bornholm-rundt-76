@@ -171,7 +171,7 @@ export class Driver {
   private initial = true
 
   constructor(line: Route, gridIndex: number, difficulty = .55, ground?: Ground, identity = gridIndex,
-              private readonly rival = gridIndex === 0, private readonly preparedRS = false) {
+              private readonly rival = gridIndex === 0, private readonly preparedRS = false, paceFactor = 1) {
     this.line = line
     this.gridIndex = gridIndex
     this.difficulty = sat(difficulty)
@@ -193,8 +193,8 @@ export class Driver {
     // Keep one skilled rival even on Touring, with a gentler midfield.
     const variation = Math.cos(2.1 * this.phase)
     const touring = relaxed ** 3
-    this.skill = rival ? .757 + .014 * touring + .202 * this.difficulty :
-      .615 + .021 * touring + .42 * this.difficulty - .112 * this.difficulty ** 2 + variation * .020
+    this.skill = paceFactor * (rival ? .757 + .014 * touring + .202 * this.difficulty :
+      .615 + .021 * touring + .42 * this.difficulty - .112 * this.difficulty ** 2 + variation * .020)
     this.paceAssist = relaxed ** 1.65
     this.launchDelay = this.preparedRS ? .13 - .08 * this.difficulty : .11 + .12 * relaxed + .085 * (1 + Math.cos(this.phase))
   }
@@ -217,7 +217,7 @@ export class Driver {
 
   /** Refresh nearby traffic at 12 Hz in road coordinates, including cars just behind. */
   private observe(car: Car, s: number, cars: readonly Car[], side: number, ideal: number, room: number,
-                  edge: number, junction?: Junction) {
+                  edge: number, junction?: Junction, branch = 0) {
     let count = 0
     let target: Traffic | undefined
     const toCorner = junction ? junction.s - s : Infinity
@@ -315,6 +315,10 @@ export class Driver {
     for (let i = -5; i <= 6; i++) {
       const candidate = i === 6 ? clamp(ideal, -room, room) : i * room * .2
       let cost = .54 * (candidate - ideal) ** 2 + .34 * (candidate - this.lane) ** 2
+      // Avoid overtaking back across the exit lane in a fork or merge.
+      // A parked car can still be passed on either side.
+      if (branch && !target?.parked)
+        cost += 56 * Math.abs(branch) * sat((2.25 - Math.sign(branch) * candidate) * .5)
       for (let j = 0; j < count; j++) {
         const t = this.traffic[j]
         if (!t.pressure) continue
@@ -350,6 +354,13 @@ export class Driver {
       if (t.gap <= 0) {
         if (t.gap > -10 && overlap < .65) this.clearBehind = false
         continue
+      }
+      // A late left turn can start with a swing right. Reserve braking
+      // distance for that closing speed even while the next lane is free.
+      if (branch > .65 && !t.parked && t.side < 1 && t.side > -2.45) {
+        const passingSpeed = Math.max(3, t.speed) + 12
+        this.speedLimit = Math.min(this.speedLimit,
+          Math.sqrt(passingSpeed ** 2 + 11 * Math.max(0, t.gap - t.length - 4)))
       }
       // Form a queue for the very tight junctions. A second lane on approach
       // does not imply room for two independent turning arcs at the apex.
@@ -390,7 +401,7 @@ export class Driver {
     }
   }
 
-  update(car: Car, progress: number, cars: readonly Car[], playerProgress: number, dt = FIXED_DT): DriveInput {
+  update(car: Car, progress: number, cars: readonly Car[], playerProgress: number, dt = FIXED_DT, branch = 0): DriveInput {
     const cmd = this.controls
     const here = sample(this.line, progress)
     const dx = car.x - here.x, dz = car.z - here.z
@@ -455,9 +466,12 @@ export class Driver {
       const approach = sat((55 - (junction.s - s)) / 19) * sat((junction.s + 8 - s) / 15)
       ideal += (entry - ideal) * approach
     }
+    // At legal forks, choose a lane for the exit before braking. Traffic
+    // avoidance can still override it, including a stationary obstruction.
+    if (branch) ideal = ideal * (1 - Math.abs(branch)) + branch * 2.75
     this.avoidIn -= dt
     if (this.avoidIn <= 0) {
-      this.observe(car, s, cars, side, ideal, room, edge, junction)
+      this.observe(car, s, cars, side, ideal, room, edge, junction, branch)
       this.avoidIn += 1 / 12
     }
     const slew = 2.88 + .5 * this.attack + 18 * this.evade

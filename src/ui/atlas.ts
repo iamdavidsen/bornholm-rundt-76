@@ -22,6 +22,7 @@ const field=['#194553','#768359','#a39b68','#375647','#dab782','#7f7368','#ad857
 // In the same order as LAND in world/terrain, water through winter wheat.
 // Terrain stays subdued enough for a road, checkpoint or car to read at a glance.
 const relief=[0x1b5367,0x4d634b,0x746e43,0x233f36,0x9b835f,0x545754,0x4b5255,0x61714b,0x735e4d,0x867748]
+const arms={gravel:'#65e8dc',tarmac:'#ffc35a'}
 const colours={
   paper:'#fff6de',ink:'#0b2330',amber:'#ffc641',water:'#143844',track:'#7defee',dark:'#0a222d'
 }
@@ -38,9 +39,11 @@ function stroke(c:Pen,p:Path2D,color:string,w:number){
 function circle(c:Pen,x:number,y:number,r:number,fill:string){
   c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=fill;c.fill()
 }
-export function flagMark(c:Pen,kind:Category|'eclipse'){
+export function flagMark(c:Pen,kind:Category|'eclipse'|'split'){
   c.lineWidth=2;c.fillStyle=c.strokeStyle=colours.ink;c.lineJoin=c.lineCap='round'
-  if(kind==='eclipse'){
+  if(kind==='split'){
+    c.stroke(new Path2D('M0 9V7C0 1 -3 -3 -9 -3M-5 -7 -9 -3 -5 1M4 9V-8M0 -4 4 -8 8 -4'))
+  }else if(kind==='eclipse'){
     circle(c,0,0,5.25,colours.ink)
     c.stroke(new Path2D('M8 -2A8 8 0 1 1 4 -7 M6 -9v4 M4 -7h4'))
   }else if(kind==='rally'){
@@ -92,9 +95,18 @@ class Model {
   roads:{p:Path2D,r:Road}[]=[]
   coast:Path2D
   eventPaths:Path2D[]
+  // Only the road between the two junctions is different. Cache its
+  // centreline once for the map and for the rotating instrument.
+  branches={tarmac:new Path2D(),gravel:new Path2D()}
   constructor(readonly drive:Drive){
     this.roads=drive.net.roads.map(r=>({p:path(r.line),r}))
     this.coast=path(drive.net.coast);this.coast.closePath()
+    const show=drive.split.special
+    if(show?.kind==='split')for(const way of ['gravel','tarmac'] as const){
+      const road=show.plan[way]
+      const a=lineIndex(road.line,show.plan.fork+.01),b=lineIndex(road.line,road.merge+.01)
+      this.branches[way]=path(road.line.slice(a,b+1))
+    }
     this.eventPaths=drive.starts.map(e=>path(e.line.slice(0,1+lineIndex(e.line,e.lapLength))))
   }
   bake(){
@@ -356,13 +368,23 @@ export class Atlas {
       if(route.length>1){
         const horizon=s+Math.max(700,this.radarRange*1.35)
         const start=lineIndex(route,s-5),end=lineIndex(route,horizon)+2
-        const tail=guide&&guide.roadEnd<route[route.length-1].s
+        const tail=!race&&guide&&guide.roadEnd<route[route.length-1].s
         const road=tail?lineIndex(route,guide.roadEnd)+1:end
         c.lineCap=c.lineJoin='round'
+        const split=race?.split,way=race?.player.way
+        const current=way==='gravel'?'gravel':'tarmac'
+        if(split&&s<split[current].merge+20&&horizon>split.fork){
+          // Keep the joining road in view as its cars come around the
+          // bend. The thinner line is the route we chose against.
+          const other=current==='gravel'?'tarmac':'gravel'
+          const p=this.model.branches[other]
+          stroke(c,p,'#18262d',(way==='open'?15:10)/k)
+          stroke(c,p,arms[other],(way==='open'?9:5)/k)
+        }
         if(start+1<road){
           const p=path(route.slice(start,Math.min(end,road)))
           stroke(c,p,'#18262d',15/k)
-          stroke(c,p,race?colours.track:colours.amber,9/k)
+          stroke(c,p,split&&s<split[current].merge?arms[current]:race?colours.track:colours.amber,9/k)
         }
         // After the public road ends, show the bearing over open terrain
         // as a dashed line. It follows the driver if they detour round a wood.
@@ -376,8 +398,16 @@ export class Atlas {
         }
       }
       if(race){
-        const g=race.gateMarker
-        circle(c,g.x,g.z,10/k,colours.dark);circle(c,g.x,g.z,6/k,'#d9fc4e')
+        const split=race.split
+        if(split&&race.player.way==='open'&&race.player.next===split.first){
+          for(const way of ['gravel','tarmac'] as const){
+            const g=split[way].gates[split.first]
+            circle(c,g.x,g.z,11/k,colours.dark);circle(c,g.x,g.z,7/k,arms[way])
+          }
+        }else{
+          const g=race.gateMarker
+          circle(c,g.x,g.z,10/k,colours.dark);circle(c,g.x,g.z,6/k,'#d9fc4e')
+        }
       }
     }
     for(const other of runners){
@@ -410,8 +440,8 @@ export class Atlas {
       const {x,z}=e.marker
       if(distance(car,e.marker)>r/k*1.26)continue
       circle(c,x,z,23/k,colours.dark)
-      circle(c,x,z,18/k,e===d.eclipse?'#ff9579':categories[e.kind].color)
-      c.save();c.translate(x,z);c.rotate(car.heading);c.scale(1.48/k,1.48/k);flagMark(c,e===d.eclipse?'eclipse':e.kind);c.restore()
+      circle(c,x,z,18/k,e===d.split?arms.gravel:e===d.eclipse?'#ff9579':categories[e.kind].color)
+      c.save();c.translate(x,z);c.rotate(car.heading);c.scale(1.48/k,1.48/k);flagMark(c,e===d.split?'split':e===d.eclipse?'eclipse':e.kind);c.restore()
     }
     if(guide){
       const target=guide.target
@@ -644,7 +674,12 @@ export class Atlas {
       c.setLineDash([])
     }else{
       stroke(c,road,colours.dark,8/k)
-      stroke(c,road,planning||this.custom?colours.amber:categories[race.kind].color,5/k)
+      stroke(c,road,planning||this.custom?colours.amber:race===d.split?colours.paper:categories[race.kind].color,5/k)
+      if(!planning&&!this.custom&&race===d.split)for(const way of ['tarmac','gravel'] as const){
+        const p=this.model.branches[way]
+        stroke(c,p,colours.dark,8/k)
+        stroke(c,p,arms[way],5/k)
+      }
     }
     if(plan){
       // Small direction cuts read at island scale and stay the same size on zoom.
@@ -816,9 +851,9 @@ export class Atlas {
     if(plan||(!planning&&!this.custom&&!race.laps)){
       const end=plan?.finish??race.gates.at(-1)!
       let x=sx(end.x),y=sy(end.z)
-      // At island scale the Dueodde start pin covers the beach finish.
+      // At island scale the Dueodde and Svaneke finishes sit under other pins.
       // Move only the checkerboard, keeping the route and hit areas fixed.
-      const pin=race.kind==='cross'&&taken.find(p=>p.id>=0&&Math.hypot(p.x-x,p.y-y)<p.r+14)
+      const pin=(race.kind==='cross'||race===d.split)&&taken.find(p=>p.id>=0&&Math.hypot(p.x-x,p.y-y)<p.r+14)
       if(pin&&x>=0&&x<w&&y>=0&&y<h){
         c.beginPath();c.moveTo(x,y)
         x=pin.x+(pin.x+pin.r+35<w?1:-1)*(pin.r+22)
@@ -833,11 +868,11 @@ export class Atlas {
       if(id<0)continue
       const e=d.starts[id]
       const active=!this.custom&&id===this.selected
-      const completed=e===d.eclipse?Object.values(d.career.data.eclipse).sort((a,b)=>b.medal-a.medal)[0]:d.career.data.records[e.id]
+      const completed=e===d.eclipse||e===d.split?Object.values(e===d.eclipse?d.career.data.eclipse:d.career.data.split).sort((a,b)=>b.medal-a.medal)[0]:d.career.data.records[e.id]
       if(active){circle(c,x,y,r+6,'#fffae5');circle(c,x,y,r+4,'#0e2131')}
       circle(c,x,y,r+2,'#0a1f2c')
-      circle(c,x,y,r,e===d.eclipse?'#ff9579':categories[e.kind].color)
-      c.save();c.translate(x,y);c.scale(r/14,r/14);flagMark(c,e===d.eclipse?'eclipse':e.kind);c.restore()
+      circle(c,x,y,r,e===d.split?arms.gravel:e===d.eclipse?'#ff9579':categories[e.kind].color)
+      c.save();c.translate(x,y);c.scale(r/14,r/14);flagMark(c,e===d.split?'split':e===d.eclipse?'eclipse':e.kind);c.restore()
       if(completed){
         circle(c,x+r*.67,y-r*.69,7,'#10212c')
         c.font='bold 11px sans-serif';c.fillStyle=('medal' in completed?completed.medal:completed.place===1)?'#ffc844':'#f9fdea'

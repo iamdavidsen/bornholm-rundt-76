@@ -40,7 +40,7 @@ export function podium(d:Drive,panel:ResultPanel){
   </div>
   <div class="plate-stamp">
     ${roundel(v,c)}
-    <div><small>${optDistance(s.event.length,c)} &nbsp; / &nbsp; ${speed} ${c.options.units} at the line</small><b>${v.model}</b></div>
+    <div><small>${optDistance(s.routeFor().length,c)} &nbsp; / &nbsp; ${speed} ${c.options.units} at the line</small><b>${v.model}</b></div>
     ${button('capture','Save photo','camera','X','tool','Save finish photo')}
   </div>`
 }

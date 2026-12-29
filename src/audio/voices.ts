@@ -416,7 +416,8 @@ function rewind(bus:AudioNode, at:number) {
 }
 
 /** A rotary switch, short rally timing tones and a camera shutter at the stripe. */
-export function playCue(bus: AudioNode, banks: Banks | undefined, type: Cue, at: number) {
+export function playCue(bus: AudioNode, banks: Banks | undefined, type: Cue, at: number,
+                        mark?: 'tarmac' | 'gravel' | 'shared') {
   const press = (strength: number, pitch: number) => {
     if (banks) shot(bus, banks, 'relay', at, strength, pitch)
     else ping(bus, at, 970, .074, .063, 175)
@@ -439,6 +440,20 @@ export function playCue(bus: AudioNode, banks: Banks | undefined, type: Cue, at:
       ping(bus, at, 1108.73, .44, .070, 1108.73, .136)
       break
     case 'gate':
+      // Both roads rise a fourth, a little lower on gravel. They meet
+      // on one D with a short, quiet octave in the attack.
+      if (mark === 'shared') {
+        ping(bus, at, 1174.66, .32, .088, 1174.66, .041)
+        ping(bus, at, 2349.32, .107, .031, 2349.32, .009)
+        break
+      }
+      if (mark) {
+        const first = mark === 'gravel' ? 1174.66 : 1318.51
+        const second = mark === 'gravel' ? 1567.98 : 1760
+        ping(bus, at, first, .16, .069, first, .023)
+        ping(bus, at + .095, second, .242, .074, second, .028)
+        break
+      }
       ping(bus, at, 1174.66, .174, .068, 1174.66, .024)
       ping(bus, at + .047, 1760, .226, .076, 1760, .021)
       break

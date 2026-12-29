@@ -17,6 +17,7 @@ const override=process.env.SCHEDULE==='1'?null:{
   weather:process.env.WEATHER||(wet?'damp':'clear'),phase:0
 }
 const uri='http://127.0.0.1:'+(process.env.PORT||5173)+'/?test&'+(process.env.FILM||'')
+const branch=process.env.BRANCH||'gravel'
 const events=(process.env.EVENTS||'rundt,forest').split(',')
 const out=process.env.OUT||'grid'
 const {page,browser,errors}=await openBrowser({width,height,backend:process.env.BACKEND||'vulkan'})
@@ -69,9 +70,10 @@ try{
     const info=await gpuInfo(page)
     console.log(id,width,height,info.webgpu)
     await page.keyboard.press('Enter')
-    await page.evaluate(async({id,view,tier,res,override})=>{
+    await page.evaluate(async({id,view,tier,res,override,branch})=>{
       const g=window.game,d=g.drive
       const {Driver}=await import('/src/race/ai.ts')
+      const {splitSide}=await import('/src/race/split.ts')
       const e=id==='mako'?d.exhibition:id==='crossring'?d.crossring:d.starts.find(e=>e.id===id)
       if(!e)throw Error('Unknown event '+id)
       if(id==='crossring')d.switchVehicle(d.career.data.current,'gravel')
@@ -87,10 +89,14 @@ try{
       g.screenTo('brief')
       await g.begin()
       g.hud.toggleStats()
-      const race=d.session,pace=new Driver(e.line,4,id==='mako'?.5:.72,g.island.ground)
+      const race=d.session,plan=race.split
+      const pace=plan?new Driver(plan[branch].line,4,.93,g.island.ground,race.player.id,true):
+        new Driver(e.line,4,id==='mako'?.5:.72,g.island.ground)
       const launch={throttle:1,brake:0,steer:0,handbrake:false}
-      if(race.light)pace.reset(race.player.s)
-      g.inputOverride=()=>race.grid||race.light&&race.elapsed<2.2?launch:pace.update(d.car,race.player.s,race.cars,race.player.s)
+      if(plan||race.light)pace.reset(race.player.s)
+      g.inputOverride=()=>race.grid||race.light&&race.elapsed<2.2||plan&&race.elapsed<2.1?launch:
+        plan?pace.update(d.car,race.player.s,race.cars,race.player.s,1/120,splitSide(plan,branch,race.player.s)):
+          pace.update(d.car,race.player.s,race.cars,race.player.s)
       const q=window.samples=[], check=g.quality.check.bind(g.quality)
       let sim=0,paint=0
       for(const field of ['simulation','render']){
@@ -109,12 +115,12 @@ try{
           race.position,race.player.s,race.player.next,d.car.speed])
         check(dt,live)
       }
-    },{id,view,tier,res,override})
+    },{id,view,tier,res,override,branch})
     if(complete)await page.waitForFunction(()=>window.game.screen==='results',null,{timeout:1000*+(process.env.TIMELIMIT||1500),polling:250})
     else await page.waitForFunction(time=>window.game.drive.session?.elapsed>=time,seconds,{timeout:1000*(seconds*3+30)})
     const summary=await page.evaluate(()=>{
       const s=window.game.drive.session
-      const finish=s.result&&{position:s.position,time:s.result.time,length:s.event.length,
+      const finish=s.result&&{position:s.position,time:s.result.time,length:s.routeFor().length,road:s.player.way,
         resets:s.resets,totalResets:s.entrants.reduce((n,r)=>n+r.resets,0),checkpoints:s.player.gateTimes.length}
       return {sky:window.game.clock.live,backend:window.game.stage.backend,rows:s.entrants.length,samples:window.samples,quality:window.game.quality.label,finish}
     })
@@ -140,6 +146,7 @@ try{
     assert.ok(report.distance>0)
     if(id==='rundt')assert.equal(report.entrants,20)
     if(id==='mako')assert.equal(report.entrants,1)
-    if(id==='crossring')assert.equal(report.entrants,6)
+    if(id==='crossring'||id==='split')assert.equal(report.entrants,6)
+    if(id==='split'&&complete)assert.equal(report.finish.road,branch)
   }
 }finally{clearInterval(poll);await browser.close()}

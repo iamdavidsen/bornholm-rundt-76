@@ -17,7 +17,7 @@ import {RaceTape} from './race/replay'
 import {MakoFlight} from './race/makoFlight'
 import {MakoFrame} from './render/makoFrame'
 import {MakoFinish} from './render/makoFinish'
-import {exhibitionBrief,flightResult} from './ui/exhibition'
+import {exhibitionBrief,flightResult,isExhibition} from './ui/exhibition'
 import {SkyReplay} from './race/skyReplay'
 import {Telecast} from './render/telecast'
 import {SkyDirector,type SkyPhoto} from './render/skyDirector'
@@ -54,8 +54,9 @@ import {SavePanel} from './ui/saves'
 import {destination} from './race/sights'
 import {Atlas} from './ui/atlas'
 import {pinLegend} from './ui/pin'
-import {copyRace,linkNotice} from './ui/shareRace'
+import {copyExhibition,copyRace,linkNotice} from './ui/shareRace'
 import {PinPlanner} from './race/pinCourse'
+import {readExhibition} from './race/exhibitions'
 import {accept,readRace,raceFragment} from './race/invitation'
 import {airfield} from './world/airfield'
 import {type Screen,$,el} from './ui/elements'
@@ -294,8 +295,14 @@ export class Game {
     this.focused=-1
   }
   private openLink(){
-    if(!location.hash.startsWith(raceFragment))return
     if(!['home','map'].includes(this.screen)||this.drive.session||this.drive.trial)return
+    const event=readExhibition(location.hash)
+    if(event){
+      this.event=this.drive[event]
+      this.screenTo('brief')
+      return
+    }
+    if(!location.hash.startsWith(raceFragment))return
     const plan=readRace(location.hash),p=new PinPlanner()
     if(!plan||!accept(plan,this.drive,p)){
       linkNotice('This race link is incomplete or the roads have changed.')
@@ -363,7 +370,7 @@ export class Game {
           this.tune?workshop(c,this.shopping,this.tune,this.buying,this.fitting):
           panels.garage(c,this.shopping,this.buying,this.controls.gamepad)
         break
-      case 'brief':html=this.event.special?.kind==='mako'||this.event.special?.kind==='eclipse'||this.event.special?.kind==='crossring'?exhibitionBrief(d,this.event):panels.brief(d,this.event);break
+      case 'brief':html=isExhibition(this.event)?exhibitionBrief(d,this.event):panels.brief(d,this.event);break
       case 'map':html=panels.mapView(d);break
       case 'photo':html=panels.photo(this.clock,this.subjects.length?this.skyCam.title(this.subject):undefined);break
       case 'forecast':html=conditionsSheet(this.clock,this.clock.editing?this.event.name:d.session?.event.name??d.town);break
@@ -827,6 +834,11 @@ export class Game {
     const d=this.drive,c=this.career,r=d.session,sc=this.screen
     const play=sc==='play',prev=key==='previous',next=key==='next'
     const dir=prev?-1:1
+    if(sc==='brief'&&isExhibition(this.event)&&(key==='shareVenue'||key==='camera'&&!pad)){
+      this.audio.cue('click')
+      void copyExhibition(d,this.event)
+      return
+    }
     if(sc==='results'&&r&&r.event===this.atlas.pin.event&&(key==='shareTime'||key==='camera'&&!pad)){
       this.audio.cue('click')
       void copyRace(this.atlas.pin,d,this.recording?.plan)
@@ -906,7 +918,7 @@ export class Game {
       }
     }
     if(sc==='results'&&this.follow(key))return
-    if(sc==='results'&&r?.result&&!r.event.special){
+    if(sc==='results'&&r?.result&&(!r.event.special||isExhibition(r.event))){
       if(key==='reset'&&!pad)key='replay'
       else if(key==='raceSetup'||key==='telemetry'){
         // Keep the payout and the player's trip. Rejoin this start with
@@ -955,11 +967,11 @@ export class Game {
       return
     }
     if(key==='trials'){
-      if(sc==='brief'&&(this.event.special?.kind==='pin'||this.event.special?.kind==='mako'||this.event.special?.kind==='eclipse'||this.event.special?.kind==='crossring'))return
+      if(sc==='brief'&&(this.event.special?.kind==='pin'||isExhibition(this.event)))return
       if(sc==='trials')this.closePanel()
       else if(!d.trial&&!r&&(play||sc==='pause'||sc==='home'||sc==='season'||sc==='brief')){
         const target=sc==='brief'?this.event:d.closest
-        this.trials.select(target===d.eclipse?d.events.reduce((a,b)=>
+        this.trials.select(isExhibition(target)?d.events.reduce((a,b)=>
           distance(d.car,a.marker)<=distance(d.car,b.marker)?a:b):target)
         this.screenTo('trials')
         this.audio.cue('click')
@@ -1041,6 +1053,7 @@ export class Game {
       return
     }
     if(!r&&!d.trial&&(
+      sc==='home'&&(key==='circuit'||!pad&&key==='camera')||
       sc==='map'&&this.atlas.practice&&key==='circuit'||
       play&&d.atCrossring&&(key==='race'||key==='confirm'))){
       this.event=d.crossring
@@ -1048,8 +1061,8 @@ export class Game {
       this.audio.cue('click')
       return
     }
-    if(!r&&!d.trial&&key==='eclipse'&&sc==='home'){
-      this.event=d.eclipse
+    if(!r&&!d.trial&&sc==='home'&&(key==='eclipse'||key==='split'||key==='gearDown')){
+      this.event=key==='eclipse'?d.eclipse:d.split
       this.screenTo('brief')
       this.audio.cue('click')
       return
@@ -1321,7 +1334,7 @@ export class Game {
         if(d.tickChain(this.cruise.entrants))this.audio.cue('record')
         else if(!prize&&(d.jumps.bonus||d.challenges.bonus))this.audio.cue('gate')
       }else for(const event of d.session.signals.splice(0)){
-        this.audio.cue(event==='finish'&&d.session.result?.place===1&&(d.session.event.field>1||d.session.mako)?'victory':event)
+        this.audio.cue(event==='finish'&&d.session.result?.place===1&&(d.session.event.field>1||d.session.mako)?'victory':event,d.session)
         if(event==='return'){this.rumble.stop();this.audio.stopPace();this.effects.clear();this.camera.reset()}
       }
       if(before!==d.playerChanged)this.rumble.stop()
