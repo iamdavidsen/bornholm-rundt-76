@@ -1,4 +1,5 @@
 import { IslandRadio } from './radio'
+import { tap, type ReplayAudio } from './recording'
 import type { Car } from '../drive/physics'
 import type { FlightFrame } from '../render/makoFrame'
 import { FlightMix, loadFlight } from './flight'
@@ -40,6 +41,13 @@ export class GameAudio {
   private muted = false
   private volume = 1
   private closed = false
+  private recording?: ReplayAudio
+
+  /** A player-initiated local clip, using only the game's own stereo bus. */
+  capture(): ReplayAudio | undefined {
+    if (!this.ctx || !this.stage || this.closed || this.muted || !this.volume || this.recording) return
+    return this.recording = tap(this.ctx, this.stage.output, () => { this.recording = undefined })
+  }
   private warning = false
 
   private failed(error: unknown) {
@@ -232,6 +240,7 @@ export class GameAudio {
 
   dispose() {
     if (this.closed) return
+    this.recording?.stop()
     this.closed = true
     this.radio.dispose()
     if (this.ctx) {

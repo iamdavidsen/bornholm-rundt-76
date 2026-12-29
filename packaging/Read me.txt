@@ -137,6 +137,14 @@ to return to the race. V hides controls. Esc goes back to the result.
 Replays stay available until you leave the event or start a new race.
 On long races, the recording keeps the last few minutes.
 
+In a supported browser, press K to capture a replay clip. Change shots
+with C or X and use up and down to change speed. Press K again or Space
+to stop and preview. Enter saves the video. Esc cancels the recording or
+closes the preview. The clip stops after 30 seconds or at the finish.
+Start at the end to record the final eight seconds. The game uses its
+own stereo mix and leaves out the controls. Start muted for video only.
+Clips stay on your device. No camera or microphone access is needed.
+
 KEYS
 
 W / S        Accelerate / brake, then hold to reverse

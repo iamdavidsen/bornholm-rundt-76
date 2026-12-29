@@ -359,6 +359,7 @@ export class Game {
       this.island.setConditions(this.clock.sample())
     }
     if(this.screen==='replay'&&screen!=='replay'){
+      this.playback?.clips.dispose()
       this.playback=undefined;this.broadcast=undefined
       this.effects.clear()
       this.island.setConditions(this.clock.sample())
@@ -715,6 +716,7 @@ export class Game {
     if(key==='gearUp')key='confirm'
     if(key==='fullscreen'){this.fullscreen();return}
     if(sc==='replay'){
+      if(this.playback!.clips.action(pad&&key==='map'?'clip':key)){this.syncAudio();return}
       if(key==='cancel'||key==='back'){this.screenTo('results',true);return}
       if(key==='mute'){c.options.muted=!c.options.muted;c.save()}
       else this.playback!.action(key)
@@ -729,7 +731,12 @@ export class Game {
     if(sc==='results'&&r&&(key==='watch'||key==='photo'||pad&&key==='camera')){
       const tape=this.recording?.tape
       if(!tape?.ready)return
-      this.playback=new Playback(tape,r.event,c)
+      this.playback=new Playback(tape,r.event,c,{
+        canvas:this.stage.renderer.domElement,
+        limit:side=>this.quality.limitReplay(side),
+        smooth:()=>this.quality.tier>=3&&this.quality.scale>=.64,
+        sound:()=>this.audio.capture()
+      })
       this.broadcast=new Telecast(this.stage.camera,this.island,d.obstacles,tape,r.event)
       this.screenTo('replay',true)
       return
@@ -1191,6 +1198,7 @@ export class Game {
       this.audio.setPaused(!playback.rate)
       this.audio.replay(car,this.fleet.audible,mic,playback.rate,cut,airborne)
       this.audio.flight(battle,mic,mic.heading,hero.cockpit)
+      playback.clips.tick(!!playback.rate)
     }
     if(finale)this.audio.flight(star,finale.mic,finale.mic.heading,false,finale.age)
     if(this.capturing)this.saveImage()

@@ -15,15 +15,15 @@ export const showroom:Body[]=['gt','rally','rs','wedge','dune','pickup','sprint'
 // Measured in Sport with tests/expert-drive.ts --verify. Grip is lateral g
 // at a 165 km/h corner entry. Climb is elapsed seconds up the 300 m meadow.
 export const catalog={
-  gt:{price:0,tag:'Grand tourer',description:'Brake before the bend. The rear-drive six will swing the tail wide if you get on the power early.',top:229,launch:5.00,grip:1.02,climb:17.45},
+  gt:{price:0,tag:'Grand tourer',description:'Brake before the bend. The rear-drive six will swing the tail wide if you get on the power early.',top:229,launch:5.00,grip:1.02,climb:17.33},
   rally:{price:5900,tag:'Rally special',description:'Short gearing, all-wheel drive and long travel for loose gravel and rough tracks.',top:194,launch:5.15,grip:0.97,climb:13.29},
   rs:{price:9200,tag:'Touring car',description:'Light and precise. Front-wheel traction pulls you out of the tightest town corners.',top:215,launch:5.67,grip:1.04,climb:16.64},
-  wedge:{price:15500,tag:'Mid-engine GT',description:'The engine sits just behind you. Brake in a straight line and ease onto the power as you unwind the wheel.',top:249,launch:4.57,grip:1.07,climb:17.07},
+  wedge:{price:15500,tag:'Mid-engine GT',description:'The engine sits just behind you. Brake in a straight line and ease onto the power as you unwind the wheel.',top:249,launch:4.57,grip:1.07,climb:16.96},
   dune:{price:3200,tag:'Sand buggy',description:'Short gears and all the weight over the rear wheels. Let the nose float over the dunes, then flick the tail around.',top:178,launch:5.22,grip:0.87,climb:13.71},
   pickup:{price:8600,tag:'Cross-country V8',description:'Tall tyres, long springs and four driven wheels. Turn in early and let the big V8 pull you up a broken hillside.',top:204,launch:5.33,grip:0.80,climb:13.25},
   sprint:{price:2600,tag:'Club hatch',description:'The lightest car here. Lift to tuck the nose into a tight corner, then rev the little four all the way out.',top:183,launch:6.80,grip:0.99,climb:16.87},
-  muscle:{price:11700,tag:'Muscle coupe',description:'A seven-litre V8 and a locking rear axle. Squeeze the throttle to hold a slide or floor it to light up the tyres.',top:254,launch:6.23,grip:0.89,climb:21.39},
-  arrow:{price:24800,tag:'Endurance racer',description:'A light mid-engine prototype on racing tyres. The faster you go the harder its wings press it into the road.',top:291,launch:4.06,grip:1.41,climb:16.98},
+  muscle:{price:11700,tag:'Muscle coupe',description:'A seven-litre V8 and a locking rear axle. Squeeze the throttle to hold a slide or floor it to light up the tyres.',top:254,launch:6.23,grip:0.89,climb:21.20},
+  arrow:{price:24800,tag:'Endurance racer',description:'A light mid-engine prototype on racing tyres. The faster you go the harder its wings press it into the road.',top:291,launch:4.06,grip:1.41,climb:16.95},
   estate:{price:13800,tag:'Turbo estate',description:'Keep the turbo spinning. Most of the torque goes to the rear, with front drive to pull you out of a gravel slide.',top:229,launch:4.66,grip:0.96,climb:13.33}
 } as const
 /** Total winnings for a zero, one, two or three star result. */

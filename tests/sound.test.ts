@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { Car } from '../src/drive/physics'
 import { bearing, weights } from '../src/audio/motor'
-import { rainLevels, surfaceMix, roadPressure } from '../src/audio/driving'
+import { rainLevels, surfaceMix, roadPressure, newLanding } from '../src/audio/driving'
 import { passTime } from '../src/audio/roadside'
 import { motors, dryClips, stereoClips } from '../src/audio/bank'
 import { showers } from '../src/audio/showers'
@@ -140,6 +140,37 @@ test('one wheel on a gravel shoulder localizes the spray and flight removes cont
   driver.grounded=false
   const flight=surfaceMix(driver)
   assert.equal(flight.paved+flight.loose+flight.gravel,0)
+})
+
+test('stones are confined to the hard shoulder and wet sand keeps its own texture',()=>{
+  const c=new Car()
+  for(const w of c.wheels){w.surface='sand';w.damp=1}
+  const beach=surfaceMix(c)
+  assert.equal(beach.stone,0)
+  assert.equal(beach.sand,1)
+  assert.ok(beach.loose>.7&&beach.water>0&&beach.water<.2)
+  c.wheels[0].surface=c.wheels[2].surface='grass'
+  assert.equal(surfaceMix(c).stone,0)
+  c.wheels[1].surface=c.wheels[3].surface='gravel'
+  const split=surfaceMix(c)
+  assert.equal(split.stone,.5)
+  assert.ok(split.stonePan>0&&split.loosePan<0)
+  c.grounded=false
+  const flight=surfaceMix(c)
+  assert.equal(flight.water+flight.sand+flight.stone,0)
+})
+
+test('the first loaded wheel can signal a soft landing once across frame rates',()=>{
+  for(const rate of [20,24,30,40,60,120])for(let phase=0;phase<12;phase++){
+    const decay=Math.exp(-10/rate)
+    const impact=1.6*decay**(phase/12)
+    assert.ok(newLanding(impact,0,.57))
+    assert.ok(!newLanding(impact*decay,impact,.57))
+    assert.ok(!newLanding(impact,impact,.57))
+  }
+  assert.ok(!newLanding(0,0,1.8))
+  assert.ok(!newLanding(.4,0,.06))
+  assert.ok(newLanding(2,0,.08))
 })
 
 test('pressure peaks coincide with the closest pass and never fire for a parallel car', () => {

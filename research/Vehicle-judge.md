@@ -14,7 +14,7 @@ In the tables, arrows compare **`e0077c7` → Direct** under matching inputs. Ac
 
 | km/h | Cars | 0.30 g, ms | 1° of travel, ms | Sideways in 0.5 s, m | 100 ms tap ° | Opposite force, ms | Worst final error ° |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 60 | 10 | 125 → 108 | 163 → 150 | 0.44 → 0.48 | 2.23 → 2.65 | 405 → 330 | 30.5 → 5.7 |
+| 60 | 10 | 125 → 108 | 163 → 150 | 0.44 → 0.48 | 2.23 → 2.30 | 405 → 330 | 30.5 → 5.7 |
 | 100 | 10 | 163 → 117 | 238 → 200 | 0.39 → 0.49 | 0.88 → 1.34 | 425 → 317 | 13.9 → 1.5 |
 | 150 | 10 | 188 → 129 | 304 → 254 | 0.35 → 0.47 | 0.48 → 0.85 | 454 → 329 | 4.5 → 1.8 |
 | 200 | 7 | 192 → 133 | 342 → 292 | 0.35 → 0.47 | 0.44 → 0.75 | 483 → 350 | 3.0 → 1.0 |
@@ -34,13 +34,15 @@ Peak slip is the angle between the body and its actual direction of travel durin
 | Klint Sandpil 1600 | 208 → 175 | 0.33 → 0.41 | 1.06 → 1.63 | 425 → 325 | 4.1 → 4.0 | 4.1 → 4.2 |
 | Brok 4800 V8 | 200 → 133 | 0.29 → 0.38 | 0.50 → 0.82 | 425 → 317 | 2.7 → 3.1 | 2.7 → 2.9 |
 | Lærke S12 | 125 → 83 | 0.46 → 0.56 | 0.85 → 1.42 | 308 → 242 | 3.9 → 4.4 | 3.6 → 4.3 |
-| Braddock 430 R | 167 → 125 | 0.34 → 0.41 | 1.52 → 2.12 | 667 → 408 | 6.7 → 5.6 | 9.6 → 8.7 |
-| Nattergal P12 | 150 → 117 | 0.50 → 0.57 | 1.60 → 2.12 | 542 → 333 | 6.5 → 5.7 | 10.2 → 9.9 |
+| Braddock 430 R | 167 → 125 | 0.34 → 0.41 | 1.52 → 2.09 | 667 → 408 | 6.7 → 5.6 | 9.6 → 8.7 |
+| Nattergal P12 | 150 → 117 | 0.50 → 0.57 | 1.60 → 1.57 | 542 → 333 | 6.5 → 5.7 | 10.2 → 9.9 |
 | Bastion 5X | 158 → 108 | 0.39 → 0.49 | 0.77 → 1.25 | 408 → 308 | 4.0 → 4.3 | 4.2 → 4.4 |
 
 The original rack built steering angle slowly near centre. On reversal, the wheels then had to steer through the angle at which the contact patches were already sliding. Direct gets the tyres working earlier. At 100 km/h the worst dry slip fell from 6.7° to 5.7°. On wet asphalt it fell from 10.2° to 9.9°.
 
 ### Low-speed changes of direction
+
+In rear-drive cars, Sport helps the steering settle after a tap under power when the rear tyres are spinning. This extra help fades as the key press lengthens from 150 to 200 ms. The [steering tests](../tests/neutral-steering.test.ts) compare 75, 100 and 150 ms corrections with a 900 ms power slide on dry asphalt, wet asphalt, gravel and grass.
 
 At 60 km/h hold W and switch from D to A after 400 ms or 500 ms, giving each key the same duration. Sport briefly eases power on rear-drive cars as you reverse steering. With 500 ms on each key, the starter finishes 5.9° right of its original course, down from 7.7°. All ten cars finish within 6° in both dry tests.
 
@@ -102,15 +104,15 @@ Grass, sand and gravel show speed in km/h after nine seconds of W on a flat surf
 
 | Car | Grass | Sand | Gravel | 80 lift ° | Roll ° | Meadow s | Raw best s | Raw passes / 4 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Sund Vind 6 | 100 | 76 | 114 | 14.7 | 2.8 | 17.45 | 19.43 | 4 |
+| Sund Vind 6 | 100 | 76 | 114 | 14.7 | 2.8 | 17.33 | 19.43 | 4 |
 | Skarv RS | 99 | 79 | 112 | 15.9 | 2.4 | 16.64 | 17.57 | 4 |
 | Varde Kile R4 | 121 | 113 | 126 | 16.2 | 4.3 | 13.29 | 13.32 | 4 |
-| Islev Vild 8 | 104 | 76 | 116 | 14.2 | 1.7 | 17.07 | 18.74 | 4 |
+| Islev Vild 8 | 104 | 76 | 116 | 14.2 | 1.7 | 16.96 | 18.74 | 4 |
 | Klint Sandpil 1600 | 123 | 113 | 127 | 16.2 | 5.2 | 13.71 | 13.88 | 4 |
 | Brok 4800 V8 | 123 | 115 | 126 | 14.4 | 5.1 | 13.25 | 13.39 | 4 |
 | Lærke S12 | 97 | 81 | 106 | 16.1 | 2.8 | 16.87 | 17.46 | 4 |
-| Braddock 430 R | 86 | 61 | 96 | 14.1 | 3.4 | 21.39 | 22.72 | 1 |
-| Nattergal P12 | 104 | 75 | 114 | 15.7 | 1.1 | 16.98 | 18.28 | 4 |
+| Braddock 430 R | 86 | 61 | 96 | 14.1 | 3.4 | 21.20 | 22.72 | 1 |
+| Nattergal P12 | 104 | 75 | 114 | 15.7 | 1.1 | 16.95 | 18.28 | 4 |
 | Bastion 5X | 131 | 115 | 136 | 15.6 | 3.4 | 13.33 | 14.11 | 4 |
 
 ## Slide and recovery

@@ -32,21 +32,24 @@ const bumps = ['bump0','bump1','bump2','bump3'] as const
 /** Individual contact patches let a pair of wheels touch the shoulder first. */
 export function surfaceMix(car: Car) {
   let paved = 0, gravel = 0, loose = 0, stonePan = 0, bump = 0
-  let water = 0, waterPan = 0
+  let water = 0, waterPan = 0, stone = 0, sand = 0, loosePan = 0
   for (const w of car.wheels) {
     if (!w.grounded || !car.grounded) continue
-    const contact = .25 * clamp(w.load / (car.spec.mass * 9.81 * w.weight), .25, 1.32)**.34
-    const side = Math.sign(w.right)
     const pressure = w.load / (car.spec.mass * 9.81 * w.weight)
+    const contact = .25 * clamp(pressure, .25, 1.32)**.34
+    const side = Math.sign(w.right)
     bump = Math.max(bump, pressure)
     if(w.wet){
-      const film = (w.surface==='asphalt'?1:w.surface==='gravel'?.34:w.surface==='rock'?.14:0)*contact
+      const film = (w.surface==='asphalt'?1:w.surface==='gravel'?.5:w.surface==='rock'?.24:w.surface==='grass'?.19:.115)*contact
       water+=film;waterPan+=side*film
     }
     if (w.surface === 'asphalt') {
       paved += contact
     } else {
       const grit = w.surface === 'gravel' ? 1 : w.surface === 'rock' ? .77 : w.surface === 'sand' ? .23 : .084
+      if (w.surface === 'gravel' || w.surface === 'rock') stone += contact * grit
+      if (w.surface === 'sand') sand += contact
+      loosePan += contact * side * (1 - grit)
       gravel += contact * grit
       loose += contact * (1 - grit)
       stonePan += contact * side * grit
@@ -54,6 +57,7 @@ export function surfaceMix(car: Car) {
   }
   return {
     paved: sat(paved), gravel: sat(gravel), loose: sat(loose),
+    stone: sat(stone), sand: sat(sand), loosePan: loosePan/Math.max(.18, loose),
     stonePan: .78 * stonePan / Math.max(.18, gravel),
     bump, water:sat(water), waterPan:.57*waterPan/Math.max(.16,water),
   }
@@ -111,9 +115,36 @@ export function airExposure(speed:number,tow:number){
   return Math.sqrt(1-.30*sat(tow)*ease((speed-12)/16))
 }
 
+// The chassis pulse decays between solver ticks. Require a real new
+// impulse, and use time unsupported to recognize soft landings even at 20 Hz.
+export function newLanding(touchdown:number,last:number,flight:number){
+  return touchdown>last*1.1&&(touchdown>1.43||flight>.25&&touchdown>.30)
+}
+
+// Start the left and right patches in different sections of each long
+// texture. Equal-power weights follow wheel load without adding an echo
+// or a phase-inverted signal that could vanish in mono.
+class ContactPair {
+  private left: Layer
+  private right: Layer
+  constructor(banks: Banks,name: 'gravel' | 'spray' | 'loose',left: StereoPannerNode,right: StereoPannerNode,at:number) {
+    this.left = new Layer(banks,name,left,at)
+    this.right = new Layer(banks,name,right,at,1,name==='gravel'?.395:name==='loose'?.483:.627)
+  }
+  set(at:number,level:number,pitch:number,side:number,attack=.023) {
+    const right = sat(.5+.5*side)
+    this.left.set(at,level*Math.sqrt(1-right),pitch,attack)
+    this.right.set(at,level*Math.sqrt(right),pitch,attack)
+  }
+  stop(at:number) {
+    this.left.stop(at)
+    this.right.stop(at)
+  }
+}
+
 export class Road {
-  private readonly stoneSide: StereoPannerNode
-  private readonly spraySide: StereoPannerNode
+  private readonly left: StereoPannerNode
+  private readonly right: StereoPannerNode
   private readonly front: TyreVoice
   private readonly rear: TyreVoice
   private readonly layers
@@ -125,6 +156,8 @@ export class Road {
   private readonly wheels: GainNode
   private readonly air: GainNode
   private readonly rand = random(76076)
+  private airborne = 0
+  private catchAxle?: {front: boolean, until: number, amp: number, pitch: number}
   private lastLanding = 0
   private lastLoad = 1
   private nextLanding = 0
@@ -147,8 +180,8 @@ export class Road {
     this.windowSide = pan(this.air)
     this.wake = filter(this.windowSide, 820, 'bandpass', .72)
     this.blade = pan(filter(this.air,1040,'bandpass',.58))
-    this.stoneSide = pan(this.wheels)
-    this.spraySide = pan(this.wheels)
+    this.left = pan(this.wheels,-.62)
+    this.right = pan(this.wheels,.62)
     this.front=new TyreVoice(this.wheels,banks,at,0)
     this.rear=new TyreVoice(this.wheels,banks,at,2)
     this.previous = at
@@ -162,9 +195,9 @@ export class Road {
     }
     this.layers = {
       paving: new Layer(banks,'paving',this.tread,at),
-      gravel: new Layer(banks,'gravel',this.stoneSide,at),
-      loose: new Layer(banks,'loose',this.wheels,at),
-      water: new Layer(banks,'spray',this.spraySide,at),
+      gravel: new ContactPair(banks,'gravel',this.left,this.right,at),
+      loose: new ContactPair(banks,'loose',this.left,this.right,at),
+      water: new ContactPair(banks,'spray',this.left,this.right,at),
       wind: new Layer(banks,'wind',this.air,at),
       // Separate stretch of the stereo recording for turbulent flow around
       // the mirrors. The broadband outside wind continues under it.
@@ -194,7 +227,9 @@ export class Road {
     this.front.update(at,car,wet,along,across)
     this.rear.update(at,car,wet,along,across)
     const casing=.50+.25*(this.front.tone+this.rear.tone)
-    move(this.stoneSide.pan, contact.stonePan*along, at, .039)
+    const spread = (.62 - .20*contact.loose)*along
+    move(this.left.pan, -spread, at, .039)
+    move(this.right.pan, spread, at, .039)
     // Let the texture change gently between patches of road. At constant
     // speed this keeps a short sample from repeating with clockwork timing.
     const roll = (.41 + car.speed / 42 + .17*fast) * (1 + .021*fast*this.texture)*casing
@@ -203,28 +238,51 @@ export class Road {
     move(this.tread.frequency, 520 + 540 * roll, at, .05)
     move(this.tread.gain, 5.2 * fast, at, .05)
     x.paving.set(at, contact.paved * .172 * pressure**.76 * (1+.29*town) * (1-.42*wet), roll, .023, .087)
-    x.gravel.set(at, Math.sqrt(contact.gravel) * (.278*travel + .203*skid + .066*n),
-                   (.43 + car.speed / 34 + skid*.29)*casing, .018)
-    x.loose.set(at, Math.sqrt(contact.loose) * (.281*travel + .165*skid + .085*n),
-                  (.65 + car.speed / 48)*casing, .021)
-    move(this.spraySide.pan,contact.waterPan*along,at,.049)
-    x.water.set(at, contact.water * wet * (.144*travel + .127*n + .052*skid), .82 + .41*n)
+    x.gravel.set(at, Math.sqrt(contact.gravel) * (.278*travel + .203*skid + .066*n)*(1-.13*wet),
+                   (.43 + car.speed / 34 + skid*.29)*casing, contact.stonePan/.78, .018)
+    x.loose.set(at, Math.SQRT2*Math.sqrt(contact.loose) * (.281*travel + .165*skid + .085*n),
+                  (.65 + car.speed / 48)*casing*(1-.18*contact.sand-.06*wet), contact.loosePan, .021)
+    x.water.set(at, contact.water * wet * (.144*travel + .127*n + .052*skid), .82 + .41*n,
+                  contact.waterPan/.57)
 
-    if (touchdown > Math.max(1.43, this.lastLanding * 1.1) && at > this.nextLanding) {
+    // First contact often belongs to just one wheel. Follow the other
+    // axle when it actually touches, including a tail-first landing.
+    const pending = this.catchAxle
+    if (pending) {
+      const i = pending.front ? 0 : 2
+      const left = car.wheels[i].grounded ? car.wheels[i].load : 0
+      const right = car.wheels[i+1].grounded ? car.wheels[i+1].load : 0
+      if (at > pending.until || !car.grounded || !touchdown) this.catchAxle = undefined
+      else if (left + right > 20) {
+        const side = .32*along*(right-left)/(right+left) + (pending.front ? .32 : -.32)*across
+        shot(this.wheels, this.banks, 'bump1', at, pending.amp, pending.pitch, side)
+        this.catchAxle = undefined
+      }
+    }
+    const flight = Math.max(this.airborne, car.landedAfter)
+    if (newLanding(touchdown,this.lastLanding,flight) && at > this.nextLanding) {
       this.nextLanding = at + .277
       this.nextBump = at + .19
-      const hard = sat((touchdown - 1.4) / 8.2)
-      const amp = (.166 + hard * .64)*(car.spec.mass/1160)**.22
-      const side = along*clamp(car.rollRate*.19, -.46, .46)
-      shot(this.wheels, this.banks, hard>.52 ? 'land0' : 'land1', at, amp, casing*(1.08 - .19*hard), side+.32*across)
-      shot(this.wheels, this.banks, 'bump1', at+car.spec.wheelbase/Math.max(14,car.speed),
-        amp*.51, .87+this.rand()*.23, -side-.32*across)
+      // For a level landing the closing speed is half gravity times
+      // flight duration. Let the solver reduce that on a downslope.
+      const speed = Math.max(touchdown, Math.min(8,4.905*flight)*ease((touchdown-.08)/.95))
+      const hard = sat((speed - 1.4) / 8.2)
+      const amp = (.166 + hard * .64 + .092*ease((flight-.15)/.4)*(1-hard))*(car.spec.mass/1160)**.22
+      const [fl,fr,rl,rr] = car.wheels.map(w=>w.grounded ? w.load : 0)
+      const front = fl + fr, rear = rl + rr
+      const sum = Math.max(1000,front + rear)
+      const side = (.26*along*(fr+rr-fl-rl) + .32*across*(front-rear))/sum
+      shot(this.wheels, this.banks, hard>.52 ? 'land0' : 'land1', at, amp, casing*(1.08 - .19*hard), side)
+      const pitch = .87+this.rand()*.23
+      if (car.grounded && Math.min(front,rear) <= 20)
+        this.catchAxle = { front: front < rear, until: at+.14, amp: amp*.51, pitch }
     }
     this.lastLanding = touchdown
+    this.airborne = car.grounded ? 0 : Math.max(this.airborne,car.airTime)
 
     // Stones and double axle strikes follow terrain and wheelbase, never the render fps.
-    if (at >= this.nextChip && contact.gravel > .031 && car.speed + skid*10 > 2.2) {
-      const strength = Math.sqrt(contact.gravel) * (travel + skid*.72)
+    if (at >= this.nextChip && contact.stone > .031 && car.speed + skid*10 > 2.2) {
+      const strength = Math.sqrt(contact.stone) * (travel + skid*.72)
       // Discrete gravel strikes follow the same wheel as the rolling
       // bed, even with the driver looking backwards.
       const side = along*clamp(contact.stonePan + (this.rand()-.5)*1.12,-.97,.97)
@@ -232,16 +290,22 @@ export class Road {
       shot(this.wheels, this.banks, key, at, strength*(.045 + .131 * this.rand()), .85 + .8*this.rand(), side)
       this.nextChip = at + (.046 + .146*this.rand()) / Math.max(.116,strength)
     }
-    this.roadDistance += car.speed * dt
-    const soil = contact.loose+contact.gravel, seam = this.roadDistance > this.nextJoint
+    if (car.grounded) this.roadDistance += car.speed * dt
+    const soil = contact.stone + .58*contact.loose - .28*contact.sand, seam = this.roadDistance > this.nextJoint
     const compression = contact.bump > 2.85 && contact.bump > this.lastLoad * 1.24
     if (car.grounded && car.speed > 5 && at >= this.nextBump && (seam || compression)) {
       const key = bumps[Math.floor(bumps.length*this.rand())]
       const level = Math.max(compression ? .064 + .17*sat((contact.bump-3)/7) : 0,
         (.038 + .041*town + .095*soil + .047*fast*contact.paved) * (.47 + this.rand()*.5) * travel)
       const side = along*(this.rand()-.5)
-      shot(this.wheels, this.banks, key, at, level, casing*(.88 + this.rand()*.34), side+.32*across)
-      if (seam) shot(this.wheels, this.banks, key, at+car.spec.wheelbase/car.speed, level*.63, 1.17*casing, side*.77-.32*across)
+      // A seam can arrive with only the trailing axle on a ramp. Don't
+      // schedule a second strike in mid-air once the leading pair is clear.
+      const [fl,fr,rl,rr] = car.wheels
+      const nose = fl.grounded || fr.grounded, tail = rl.grounded || rr.grounded
+      const direction = nose && (!tail || car.forwardSpeed>=0) ? .32 : -.32
+      shot(this.wheels, this.banks, key, at, level, casing*(.88 + this.rand()*.34), side+direction*across)
+      if (seam && nose && tail) shot(this.wheels, this.banks, key, at+car.spec.wheelbase/car.speed,
+        level*.63, 1.17*casing, side*.77-direction*across)
       this.nextBump = at+.114
       const patch = this.rand()
       this.texture = 2*patch - 1

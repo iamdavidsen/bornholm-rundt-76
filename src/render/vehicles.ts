@@ -7,7 +7,7 @@ import * as THREE from 'three/webgpu'
 import {wetness,twilight,sunDirection} from './lighting'
 import {rollingWheel,wheelProfiles,axleSample} from './rolling'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
-import { abs, attribute, clamp, dot, cameraViewMatrix, faceDirection, float, fract, mix, modelViewMatrix, screenCoordinate,
+import { abs, attribute, clamp, dot, cameraViewMatrix, faceDirection, float, floor, fract, fwidth, mix, modelViewMatrix, screenCoordinate,
   normalLocal, normalView, normalViewGeometry, positionLocal, positionViewDirection, reference,
   smoothstep, step, texture, uv, vec2, vec3, vec4 } from 'three/tsl'
 
@@ -177,6 +177,71 @@ interface CarGLTF {
   extras: FileInfo
 }
 
+/** Replace subpixel heater tubes with a filtered print under the glass.
+ * Only remove their triangle indices. Film wiper rigs address the original
+ * vertices directly. An unfamiliar shell or pane keeps the original mesh. */
+function rearHeater(info:FileInfo,trim:THREE.BufferGeometry,glass:THREE.BufferGeometry){
+  const estate=info.kind==='estate'
+  if(!estate&&!['gt','rs','rally','wedge','muscle','sprint'].includes(info.kind))return
+  const indices=trim.index!.array as Uint16Array
+  const slots=trim.getAttribute('uv1').array,y=trim.getAttribute('position').array
+  const bronze=info.keys.indexOf('bronze')
+  let from=-1,to=-1
+  for(let k=0;k<indices.length;k+=3){
+    const i=indices[k]
+    if((slots[2*i]>>13)+(slots[2*i+1]>>13)*8!==bronze||y[3*i+1]<.79)continue
+    if(from<0)from=k
+    else if(k!==to)return
+    to=k+3
+  }
+  if(to-from!==(estate?1260:1332)*3)return
+
+  // Recover the studio glass lattice after meshopt vertex reordering.
+  // Across each row, edges run almost parallel to the local X axis.
+  const p=glass.getAttribute('position'),n=glass.getAttribute('normal')
+  const mask=glass.getAttribute('surface'),uv=glass.getAttribute('uv')
+  const rear=(i:number)=>mask.getW(i)===0&&p.getZ(i)>.1&&Math.abs(n.getX(i))<.27
+  const yz=(i:number,j:number)=>(p.getY(i)-p.getY(j))**2+(p.getZ(i)-p.getZ(j))**2
+  const right=new Uint16Array(p.count),hasLeft=new Uint8Array(p.count)
+  const faces=glass.index!.array
+  for(let k=0;k<faces.length;k+=3){
+    let a=faces[k],b=faces[k+1]
+    if(!rear(a))continue
+    const c=faces[k+2],ab=yz(a,b),bc=yz(b,c),ca=yz(c,a)
+    if(bc<ab&&bc<ca)a=c
+    else if(ca<ab)b=c
+    if(p.getX(a)>p.getX(b)){const x=a;a=b;b=x}
+    if(p.getX(a)===p.getX(b)||(right[a]&&right[a]!==b+1))return
+    right[a]=b+1
+    hasLeft[b]=1
+  }
+  const rows:number[]=[],grid:number[]=[]
+  for(let i=0;i<p.count;i++)if(rear(i)&&!hasLeft[i])rows.push(i)
+  if(rows.length!==17)return
+  rows.sort((a,b)=>p.getY(a)-p.getY(b))
+  for(const start of rows){
+    const prev=grid.length
+    for(let i=start;i>=0;i=right[i]-1){
+      if(grid.length-prev>=43)return
+      grid.push(i)
+    }
+    if(grid.length-prev!==43)return
+  }
+  const lo=estate?.143:.137,hi=estate?.828:.855,qMax=estate?.92:.935
+  const pitch=Math.sqrt(yz(grid[21],grid[16*43+21]))*(hi-lo)/8
+  const gauge=(estate?.00186:.0017)/pitch
+  if(!(gauge>0&&gauge<.047))return
+  // Only the windscreen uses sweep UVs. Reuse this channel in the back
+  // and store diameter / pitch in the unused mask range below lamp caps.
+  for(let k=0;k<grid.length;k++){
+    const t=Math.floor(k/43)/16,q=k%43/21-1
+    uv.setXY(grid[k],.5+.4*q/qMax,(3+8*(t-lo)/(hi-lo))/14)
+    mask.setW(grid[k],gauge*3)
+  }
+  indices.copyWithin(from,to)
+  trim.setIndex(new THREE.BufferAttribute(indices.subarray(0,indices.length-(to-from)),1))
+}
+
 /** Read the narrow GLB profile written by tools/vehicle/compile.mjs.
  * No general-purpose scene loader or second Three renderer is needed. Only
  * the requested detail level is unpacked, shared by every matching car.
@@ -259,6 +324,11 @@ class BodyLibrary {
     geometry.computeBoundingBox()
     geometry.computeBoundingSphere()
     this.meshes.set(index, geometry)
+    const {body,glass}=this.info.lods[0]
+    if(index===body||index===glass){
+      const shell=this.meshes.get(body),pane=this.meshes.get(glass)
+      if(shell&&pane)rearHeater(this.info,shell,pane)
+    }
     return geometry
   }
 }
@@ -666,14 +736,28 @@ function finishMaterials(fields:Fields,road:Coating) {
   const tint=alpha.sub(pane.mul(edge.oneMinus()).mul(dirtOnPane.oneMinus()).mul(.085))
   const veil=mix(tint,edge.mul(.34).add(.094),cap).add(drops.mul(unswept).mul(.68))
     .add(flecks.mul(.81)).saturate()
-  glass.opacityNode=veil
+  // A line narrower than one pixel shares its coverage between two
+  // adjacent samples. Wider wires resolve both edges independently.
+  // Keep the print behind the tint, water and reflections.
+  const row=uv().y.mul(14).sub(3),span=fwidth(row).max(.0001)
+  const gap=abs(row.sub(clamp(floor(row.add(.5)),0,8)))
+  const wire=masks.a.div(facing.max(.35).mul(3).mul(span))
+  const radius=wire.max(1).add(1).mul(.5)
+  const coverage=radius.sub(gap.div(span)).saturate().mul(wire.min(1))
+  const ends=smoothstep(.392,.405,abs(uv().x.sub(.5))).oneMinus()
+  const under=coverage.mul(ends).mul(smoothstep(.34,.58,span).oneMinus())
+    .mul(pane).mul(front.oneMinus()).mul(veil.oneMinus())
+  const opacity=veil.add(under),copper=under.div(opacity)
+  glass.opacityNode=opacity
   const clear=pane.mul(veil.oneMinus()).mul(wetness.mul(.58).oneMinus())
   // A direct solar return already saturates the film. Keep the
   // compensation in the sky and trees, away from that tiny glint.
   const key=cameraViewMatrix.mul(vec4(sunDirection,0)).xyz
   const glint=dot(key,positionViewDirection.negate().reflect(normalViewGeometry))
   glass.specularColorNode=vec3(1).add(clear.mul(11.2).mul(smoothstep(.964,.998,glint).oneMinus()))
-  glass.colorNode=mix(mix(colour,vec3(.174,.132,.093),dirtOnPane.mul(.35)),road.colour,flecks)
+    .mul(copper.oneMinus())
+  const washed=mix(mix(colour,vec3(.174,.132,.093),dirtOnPane.mul(.35)),road.colour,flecks)
+  glass.colorNode=mix(washed,vec3(.32,.122,.034),copper)
   glass.roughnessNode=peel.a.mul(.068).add(.046).add(dirtOnPane.mul(.185)).add(flecks.mul(.32))
   glass.clearcoatRoughnessNode=grain.a.mul(.048).add(.051).add(dirtOnPane.mul(.107))
   glass.normalNode=normalView.add(bump.mul(.0067)).add(dew.mul(unswept).mul(.68)).normalize()

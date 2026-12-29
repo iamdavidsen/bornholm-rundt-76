@@ -12,6 +12,8 @@ import {clamp,sat,damp,ease} from '../math'
 export class Actuators {
   private rack = 0
   private committed = 0
+  private tapTime = 0
+  private tapAssist = 0
   private dwell = 0
   private launchTime = 0
   private reversal = 0
@@ -31,7 +33,7 @@ export class Actuators {
   traction = 0
 
   reset(speed:number) {
-    this.rack = this.committed = this.dwell = this.launchTime = this.reversal = this.counter = this.slide = this.pathAccel = this.power = 0
+    this.rack = this.tapTime = this.tapAssist = this.committed = this.dwell = this.launchTime = this.reversal = this.counter = this.slide = this.pathAccel = this.power = 0
     this.gas = this.traction = this.slipControl = this.correction = this.initiated = this.headingRate = this.spinAllowed = 0
     this.reverse = speed < 0
     this.parked = false
@@ -43,6 +45,12 @@ export class Actuators {
   private freeSteering(c:Car,request:number,control:number,lock:number,active:number,dt:number,demand:number,direct:number){
     const {spec,forwardSpeed:u,speed}=c
     this.initiated=this.committed=0
+    // Retain a powered correction through key release. A coasting turn,
+    // a sustained turn or a handbrake entry must keep the original exit.
+    if(!request)this.tapTime=0
+    else if(Math.abs(request)>.45)this.tapTime=Math.min(.2,this.tapTime+dt)
+    if(!active||demand<.45||c.handbrake>.02||this.reverse)this.tapAssist=0
+    else if(request!==0)this.tapAssist=1-ease((this.tapTime-.15)/.05)
     // Sport steering. Outside the elastic region a rolling tyre wants
     // to point along the path of its hub. A driver lets the steering run
     // through their hands as the back of the car comes around.
@@ -94,8 +102,14 @@ export class Actuators {
     // then fade to normal. Leave a single turn or handbrake entry alone.
     const unwindGain=direct*3.25*ease((speed-8)/10)*(1-ease((speed-16)/22.5))*demand*ease(this.reversal*2)
     const excess=c.yawRate-clamp(c.yawRate,-10.7/Math.max(6,speed),10.7/Math.max(6,speed))
+    // Under power a spinning rear axle can keep building yaw long after a
+    // short tap. Let caster unwind the front wheels as the driver centres
+    // the rack. Keep the existing response during a deliberate slide.
+    const settling = this.tapAssist&&spec.drive==='RWD'?
+      this.tapAssist*2.75*ease((speed-6)/4)*(1-ease((speed-30)/10))*ease((demand-.45)/.45)*
+      (1-ease(Math.abs(request)/.45))*(1-ease(this.slide*6))*ease(((c.wheels[2].ratio+c.wheels[3].ratio)*.5-.078)/.108) : 0
     const feedback=clamp(sideslipRate*.044,-.05,.05)*ease((Math.abs(rear)-.013)/.086) +
-      centering*(overspeed+unwindGain) - overspeed*clamp(excess*.136,-.075,.075)
+      centering*(overspeed+Math.max(unwindGain,settling)) - overspeed*clamp(excess*.136,-.075,.075)
     // At full power a spinning rear axle is sensitive even to road camber.
     // Only arm from a near standstill. A throttle stab at corner exit must
     // never add this extra caster. Steering, lifting or braking disarms it.
@@ -220,6 +234,7 @@ export class Actuators {
     }
 
     this.launchTime=0
+    this.tapTime=this.tapAssist=0
     // Assisted mode only. Countersteer responds to the direction of motion of the *rear axle*.
     // Brake one outside front if it still runs away. A handbrake initiation
     // gives the driver room to rotate and hold a powered drift before recovery.

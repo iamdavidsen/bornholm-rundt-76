@@ -40,6 +40,17 @@ export class Quality {
     film.setResolution(this.scale)
     this.samples.length=0;this.ticks=0
   }
+  /** A large monitor can produce more pixels than the local encoder
+   * can sustain. Size only the replay output, never the driving view,
+   * and keep the player's resolution and quality settings intact. */
+  limitReplay(side:number){
+    const {renderer}=this.stage
+    const {width:w,height:h}=renderer.domElement
+    const scale=Math.min(1,side/Math.max(w,h),side*9/(16*Math.min(w,h)))
+    if(scale>=1)return ()=>{}
+    renderer.setPixelRatio(renderer.getPixelRatio()*scale)
+    return ()=>this.apply(false)
+  }
   check(seconds:number,drive:boolean){
     if(seconds<=.00001||seconds>.32)return
     this.frames++;this.dt+=seconds
