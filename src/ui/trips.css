@@ -1,0 +1,120 @@
+/* Touring routes and the postcard received at each stop. */
+.map-actions.trip-access{grid-template-columns:repeat(2,minmax(0,1fr))}
+.trip-access .primary,.trip-access .subtle,.trip-access .secondary:nth-child(2):last-child{grid-column:1/-1}
+.map-actions.trip-access .secondary{font-size:.77rem;gap:.45rem;padding-inline:.57rem}
+.trip-access [data-action=trips] svg{color:var(--turq)}
+.trip-access:has(.secondary:nth-child(3)) kbd{display:none}
+.map-panel:has(.road-trip) .map-title,.map-panel:has(.road-trip) .pane-footer{display:none}
+.road-trip{container-type:inline-size}
+.road-trip .map-tabs{margin-top:1.55rem;margin-bottom:1.16rem}
+.road-trip figure{position:relative;isolation:isolate;width:100%;margin:0;overflow:hidden;height:min(46cqw,19vh);min-height:6rem;background:#0b1c29}
+.road-trip figure:after{content:'';position:absolute;inset:0;background:linear-gradient(165deg,#03131db5,transparent 58%),linear-gradient(0deg,#03101dd9,transparent 49%);z-index:-1}
+.road-trip img{position:absolute;inset:0;object-fit:cover;height:100%;width:100%;z-index:-2}
+.road-trip .kicker,.road-trip figure span{position:absolute;left:1rem;text-shadow:0 2px 6px #000b}
+.road-trip .kicker{top:.92rem;font-size:.67rem}
+.road-trip .kicker svg{color:var(--turq)}
+.road-trip figure span{bottom:.8rem;font-weight:800;font-size:.84rem}
+.road-trip h3{font-size:min(2.24rem,8.48cqw);line-height:1.04;margin:1.2rem 0 .58rem}
+.trip-summary{display:flex;gap:.58rem;align-items:center;color:var(--turq);text-transform:uppercase;font-size:min(.75rem,3.54cqw);letter-spacing:.072em;font-weight:800}
+.trip-summary svg{width:1.34em;height:1.34em}
+.trip-summary i{width:3px;height:3px;background:currentColor}
+.road-trip p{font-size:.85rem;color:#c7d8da;line-height:1.46;margin:.78rem 0 0;text-wrap:pretty}
+.road-trip ol{list-style:none;padding:0;margin:1.04rem 0 1.16rem;border-top:1px solid var(--line)}
+.road-trip li button{position:relative;display:grid;grid-template-columns:1.6rem minmax(0,1fr) max-content;text-align:left;width:100%;min-height:2.79rem;padding:0 .5rem;gap:.67rem;
+ font-size:min(.86rem,3.66cqw);border-bottom:1px solid var(--line)}
+.road-trip li button[aria-pressed=true]{background:#36506480}
+.road-trip li button:before{content:'';position:absolute;left:calc(1.3rem - 1px);width:2px;inset-block:0;background:#7defee70}
+.road-trip li:first-child button:before{top:50%}
+.road-trip li:last-child button:before{bottom:50%}
+.road-trip li button:hover{background:#43648170}
+.road-trip li b{font-size:.9em;z-index:1;display:grid;place-items:center;aspect-ratio:1/1;border-radius:50%;background:#7defee;color:var(--ink);font-weight:800}
+.road-trip li .seen b{background:#a9bec4}
+.road-trip li .next b{background:var(--gold)}
+.road-trip li small{display:flex;align-items:center;gap:.27rem;color:#bdd2da;font-size:.81em;letter-spacing:.044em;white-space:nowrap}
+.road-trip li .next small{color:var(--gold)}
+.road-trip li small svg{width:1em;height:1em}
+.trip-actions{display:grid;grid-template-columns:1fr max-content;gap:.57rem;align-items:center}
+.trip-actions .primary:only-child,.trip-actions .primary:has(+.bare){grid-column:span 2}
+.trip-actions .bare{justify-content:flex-start;gap:.53rem;font-size:.8rem}
+.trip-actions .tool{width:3.58rem;height:3.58rem}
+.trip-actions small{font-size:.64rem;letter-spacing:.06em;color:#bbd7da;white-space:nowrap}
+.nav .trip-count{margin-right:.69em;font-weight:800;font-size:.81em;color:var(--turq);font-style:normal}
+.nav.brake .trip-count{color:#fff7e2}
+.trip-toast.banner{display:grid;grid-template-columns:auto 1fr;gap:.14rem 1rem;left:var(--marginX);transform:none;
+  top:calc(var(--marginY) + 5.3rem);background:linear-gradient(102deg,#081826ed,#071626c7);padding-right:1.3rem;
+  border-left:.19rem solid var(--turq);text-align:left;justify-items:start}
+.trip-toast #postcard{width:7.34rem;height:4.28rem;object-fit:cover;grid-row:span 2}
+.trip-toast #note{align-self:end;font-size:1.07rem}
+.trip-toast #detail{align-self:start;margin:0;font-size:.77rem}
+#hud:has(#statistics:not([hidden])) .trip-toast{top:calc(var(--marginY) + 9.91rem)}
+@media(min-aspect-ratio:11/10){
+ .map-panel:has(.road-trip){padding-block:min(var(--gutter),2.6vh)}
+ .map-panel:has(.road-trip) .map-tabs{margin-top:1.04rem}
+}
+@media(max-height:1020px),(max-width:1180px){
+ .map-panel:has(.road-trip) .map-tabs{margin-top:.92rem;margin-bottom:.89rem}
+ .road-trip h3{margin-top:.91rem}
+ .road-trip li button{min-height:2.48rem}
+ .road-trip ol{margin:.75rem 0 1rem}
+ .trip-actions .primary{padding-inline:1.22rem}
+ .map-actions.trip-access .secondary kbd{display:none}
+}
+@media(min-aspect-ratio:11/10) and (max-height:690px){
+ .road-trip p{display:none}
+ .map-panel:has(.road-trip) .map-tabs{margin-block:.45rem}
+ .road-trip figure{height:13vh}
+ .road-trip li button{min-height:2.24rem}
+ .road-trip ol{margin:.59rem 0}
+ .trip-actions .primary,.trip-actions .tool{height:3rem}
+}
+@media(max-aspect-ratio:109/100){
+ .map-panel:has(.road-trip){height:clamp(23.4rem,49vh,33rem);padding-block:1rem}
+ .map-panel:has(.road-trip) .map-tabs{margin:.18rem 0 .56rem 23vw}
+ .road-trip figure{float:right;width:30%;height:4rem;min-height:0}
+ .road-trip figure>*:not(img),.road-trip figure:after,.road-trip p,.trip-actions kbd{display:none}
+ .road-trip h3{font-size:min(1.84rem,6.32cqw);margin:.6rem 0 .38rem;max-width:68%}
+ .trip-summary{font-size:.68rem}
+ .road-trip ol{clear:both;margin:.71rem 0}
+ .road-trip li button{min-height:2.58rem;font-size:min(.94rem,3.54cqw)}
+ .trip-actions .primary,.trip-actions .tool{height:3.09rem}
+ .trip-actions{row-gap:.2rem}
+ .trip-toast.banner,#hud:has(#statistics:not([hidden])) .trip-toast{left:50%;top:20%;transform:translateX(-50%);gap:.1rem .75rem;padding-right:.8rem}
+ .trip-toast #postcard{width:5.4rem;height:3.54rem}
+ .trip-toast #detail{font-size:.7rem}
+ .trip-toast #note{font-size:1rem}
+}
+@media(max-height:530px) and (min-aspect-ratio:11/10){
+ .road-trip figure{display:none}
+ .road-trip li button{min-height:2.04rem}
+ .road-trip h3{margin:.45rem 0 .3rem;font-size:1.62rem}
+ .trip-actions{row-gap:.05rem}
+ .trip-actions kbd{display:none}
+ .trip-toast.banner{top:23%;transform:scale(.8);transform-origin:left top}
+}
+@media(max-width:365px){
+ .trip-access .primary kbd,.trip-access .secondary svg{display:none}
+ .map-panel:has(.road-trip){padding-inline:1.1rem}
+ .map-panel:has(.postcard) .map-tabs strong{font-size:.68rem;letter-spacing:.04em}
+ .road-trip li button{min-height:2.38rem;padding-inline:.28rem}
+ .road-trip li button:before{left:calc(1.08rem - 1px)}
+ .trip-toast #postcard{width:4rem}
+ .trip-toast #note{font-size:.9rem}
+}
+@media(max-aspect-ratio:109/100){
+ .map-panel:has(.postcard){height:clamp(25rem,45vh,29rem);padding-block:.97rem}
+ .map-panel:has(.postcard) .trip-access{grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
+ .map-panel:has(.postcard) .trip-access button{grid-column:auto;height:3.1rem;min-height:2.86rem}
+ .map-panel:has(.postcard) .map-actions.trip-access .subtle{grid-column:auto}
+ .map-panel:has(.postcard) .trip-access:has(>:nth-child(3):last-child) .primary{grid-column:span 2}
+ .map-panel:has(.postcard) .sight-copy .specs{margin-top:.62rem;padding-block:.53rem}
+ .map-panel:has(.postcard) .sight-copy h3{font-size:min(6.7vw,1.8rem)}
+ .map-panel:has(.postcard) .sight-copy .postcard{max-height:min(12.8vh,7.63rem)}
+}
+@media(max-aspect-ratio:109/100) and (max-height:680px){
+ .map-panel:has(.road-trip){height:max(53vh,26.5rem);padding-block:.64rem}
+ .road-trip ol{margin:.54rem 0}
+ .road-trip li button{min-height:2.22rem}
+ .map-panel:has(.postcard){height:max(48vh,23rem);padding-block:.86rem}
+ .map-panel:has(.postcard) .map-tabs{margin-bottom:.55rem}
+ .map-panel:has(.postcard) .sight-copy .postcard{max-height:10vh}
+}

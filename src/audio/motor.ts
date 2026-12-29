@@ -88,6 +88,7 @@ export class Motor {
   private readonly profile
   private readonly loops: Layer[]
   private readonly throat: BiquadFilterNode
+  private readonly bulkhead?: BiquadFilterNode
   private readonly intake?: BiquadFilterNode
   private readonly manifold?: BiquadFilterNode
   private readonly pipe: GainNode
@@ -158,8 +159,11 @@ export class Motor {
       const [order,trim]=exhaust[car.body]
       this.manifold=filter(this.far,car.rpm*order/120,'peaking',trim<0?4.1:2.2)
       this.intake=filter(this.manifold,intake[car.body][0],'peaking',1.22)
+      // Only the driver's exhaust crosses the bulkhead. Shaft vibration,
+      // the selector and ignition cracks have their own direct paths.
+      if (hero === true) this.bulkhead = filter(this.intake, 400, 'highshelf')
     }
-    this.throat = filter(this.intake ?? this.far, 3900)
+    this.throat = filter(this.bulkhead ?? this.intake ?? this.far, 3900)
     this.pipe = gain(this.throat, 0)
     this.loops = this.profile.slice(0, hero ? 8 : 6).map(([name, rpm]) =>
       new Layer(banks, name, this.pipe, at, car.rpm * this.bias / rpm, phase() * .96))
@@ -399,6 +403,14 @@ export class Motor {
       levelTrim-=db*(db<0?.033:.008)
     }
     move(this.pipe.gain, voice*levelTrim, at, dip > .25 ? .009 : .018)
+    if (this.bulkhead) {
+      // Leave the lower firing orders in the chassis. A shelf takes the
+      // edge off the sustained rasp while preserving the upper harmonics.
+      // The buggy's open cage lets more of its rear engine through.
+      const loss = car.body === 'dune' ? 3.2 : 5.75
+      const opening = cabin ? Math.max(this.attack, .7 * blip) : 0
+      move(this.bulkhead.gain, cabin ? -loss * (1 - .73 * opening) : 0, at, opening > .1 ? .017 : .048)
+    }
     const freq = 1940 + 1050*n + load * (4610 + 5490*n)
     move(this.throat.frequency, Math.min(this.bus.context.sampleRate*.46,freq*timbre[car.body][3]), at, .027)
     if(this.intake) {

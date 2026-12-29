@@ -12,8 +12,9 @@ import {urban,type Towns} from '../world/towns'
 import {sample} from '../race/line'
 import {random,angle,clamp} from '../math'
 import {Parts,Scatter} from './scatter'
-import {footway} from './footway'
+import {footway,kerbstone} from './footway'
 import {forecourts} from './forecourts'
+import {fixtureContacts} from './fixtureContact'
 
 /** Painted iron, oak and glass furniture on the town streets and at the quays. */
 function lamp(){
@@ -125,9 +126,9 @@ export function promenade(island:Island,net:Network,towns:Towns,solid:Obstacles,
   const flag=dannebrog()
   const cloth=scene.model('Dannebrog',[{geometry:flag.geometry,material:flag.mat}],215,7)
   const pier=mdl('Oak jetty',planks(),365,6)
-  const kerb=scene.model('Granite kerbstone',[{geometry:new T.BoxGeometry(1,1,1),
-    material:new T.MeshStandardMaterial({color:0xc2bdb2,roughness:.92}),shadow:false}],143,2,1880)
+  const kerb=scene.model('Granite kerbstone',[kerbstone()],143,2,1880)
   const pave=footway(scene,island)
+  const contact=fixtureContacts(scene,island)
   const rnd=random(1876)
   const furniture=solid.furniture
   furniture.height=(x,z)=>island.height(x,z)
@@ -138,11 +139,14 @@ export function promenade(island:Island,net:Network,towns:Towns,solid:Obstacles,
     if(drive(x,z))return
     occupied.push({x,z})
     const item=scene.place(cool?wharf:model[kind],x,y,z,yaw)
+    const reach=kind==='mast'?.31:kind==='bollard'?.395:.515
+    const shade=kind==='bench'?contact(x,z,yaw,1.46,.65):contact(x,z,yaw,reach,reach)
     if(kind==='lamp')lanterns.push({matrix:item.matrix,cool})
     const textile=kind==='mast'?scene.place(cloth,x,y,z,yaw):null
     let twist=0
     furniture.add(kind,x,y,z,yaw,(p,q)=>{
       scene.move(item,p,q)
+      shade(p,q)
       if(kind==='lamp')item.tint.setScalar(item.matrix.elements[5]<.98?.47:1)
       if(!textile)return
       // Cloth is free to pivot about the pole. As the pole falls, swing the
@@ -181,9 +185,10 @@ export function promenade(island:Island,net:Network,towns:Towns,solid:Obstacles,
         const height=island.height(q.x,q.z)
         if(y<.99||height<.92||island.shoulder(q.x,q.z)<1.07)continue
         if(urban(p.x,p.z)<.03)continue
-        const len=Math.hypot(next.x-p.x,next.z-p.z,h2-y)
+        const flat=Math.hypot(next.x-p.x,next.z-p.z)
+        const len=Math.hypot(flat,h2-y)
         const yaw=Math.atan2(p.z-next.z,next.x-p.x)
-        const span=new T.Matrix4().makeRotationY(yaw).multiply(new T.Matrix4().makeRotationZ(Math.atan2(h2-y,len)))
+        const span=new T.Matrix4().makeRotationY(yaw).multiply(new T.Matrix4().makeRotationZ(Math.atan2(h2-y,flat)))
           .scale(new T.Vector3(len*.993,.22,.24)).setPosition((p.x+next.x)*.5,(y+h2)*.5-.028,(p.z+next.z)*.5)
         const colour=new T.Color().setScalar(.65+.31*rnd())
         if(!drive(p.x,p.z)){
@@ -233,6 +238,6 @@ export function promenade(island:Island,net:Network,towns:Towns,solid:Obstacles,
       }
     }
   }
-  forecourts(scene,matte,island,towns,solid,occupied,drive)
+  forecourts(scene,matte,island,towns,solid,occupied,drive,contact)
   return {group:scene.group,lanterns,update(camera:T.Camera,t:number,scale:number){flag.t.value=windPhase.value;scene.update(camera,scale)}}
 }

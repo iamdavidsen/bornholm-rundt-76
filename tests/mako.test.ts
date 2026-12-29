@@ -184,3 +184,25 @@ test('Session scores only physical transponder crossings, including close wins, 
     assert.ok(Math.abs(me.finish-plan.finish-margin)<.0005)
   }
 })
+
+test('a stock GT closes on the rolling Mako before it accelerates clear for takeoff',()=>{
+  const race=start(),flight=new MakoFlight(route.line,island,race.mako!)
+  const launch={...throttle,stability:.44,steerResponse:1}
+  while(race.grid)race.tick({...launch,throttle:0})
+  const car=race.player.car
+  let nearest=Infinity,atFive=Infinity
+  while(race.elapsed<flight.roll){
+    const jet=flight.sample(race.elapsed)
+    const lead=airfield.uv(car.x,car.z).u-airfield.uv(jet.x,jet.z).u
+    nearest=Math.min(nearest,lead)
+    if(race.elapsed<5)atFive=lead
+    race.tick(launch)
+  }
+  assert.ok(nearest>24&&nearest<33.5,'closes from 34 m without losing the jet from view')
+  assert.ok(atFive>nearest&&atFive<48,'still close at five seconds')
+  const lift=flight.sample(flight.roll)
+  assert.ok(airfield.uv(car.x,car.z).u-airfield.uv(lift.x,lift.z).u>100)
+  assert.ok(Math.abs(airfield.uv(lift.x,lift.z).u-43)<.01&&Math.abs(lift.speed-78)<.01)
+  assert.ok(flight.sample(.7).power<.85&&flight.sample(3.5).power===1)
+  assert.ok(flight.sample(1).speed<5&&flight.sample(4).speed>22)
+})

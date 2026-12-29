@@ -16,6 +16,7 @@ import {makoEvent} from './mako'
 import {Jumps} from './jumps'
 import {Practice} from './practice'
 import {sights,type Sight} from './sights'
+import {makeTrips,tripDestination,tripRoad,type Trip} from './trips'
 import {airfield} from '../world/airfield'
 import {playground,playgroundSpawn} from '../world/playground'
 import {VEHICLES} from '../render/vehicles'
@@ -34,7 +35,7 @@ interface Trial {
   damage:number
 }
 
-export interface Destination extends XZ {name:string;id?:string;spot?:string;challenge?:string;runUp?:boolean;via?:XZ}
+export interface Destination extends XZ {name:string;id?:string;spot?:string;trip?:string;challenge?:string;runUp?:boolean;via?:XZ}
 export interface Guidance {
   target:Destination
   line:RouteSample[]
@@ -46,6 +47,7 @@ export class Drive {
   readonly events:RaceEvent[]
   readonly exhibition:RaceEvent
   readonly places:Sight[]
+  private itineraries?:Trip[]
   readonly jumps=new Jumps()
   readonly chain=new SkillChain()
   chainAward={best:false,bonus:0}
@@ -59,7 +61,7 @@ export class Drive {
   nearby:RaceEvent|null=null
   guide:Guidance|null=null
   snap:Snap
-  notice:{label:string,detail:string,time:number}|null=null
+  notice:{label:string,detail:string,time:number,visit?:{trip:string,index:number,paid:boolean}}|null=null
   town=''
   playerChanged=0
   atAirfield=false
@@ -89,6 +91,52 @@ export class Drive {
     this.meters.reset(this.car)
     this.snap=net.nearest(location.x,location.z)
     this.checkSurroundings(false)
+    this.resumeTrip()
+  }
+  get trips(){return this.itineraries??=makeTrips(this.net,this.places)}
+  tripFor(spot:Sight){return this.trips.find(t=>t.stops.includes(spot))!}
+  get trip(){
+    const id=this.career.data.activeTrip
+    if(!id||this.session||this.trial)return null
+    return this.trips.find(t=>t.id===id)??null
+  }
+  get tripNext(){
+    const trip=this.trip
+    return trip?this.career.data.trips[trip.id]!.next:0
+  }
+  private resumeTrip(){
+    const trip=this.trip
+    if(trip)this.setDestination(tripDestination(trip,this.tripNext))
+  }
+  startTrip(trip:Trip,restart=false){
+    if(this.trial||this.session||!this.trips.includes(trip))return false
+    const data=this.career.data
+    const bookmark=data.trips[trip.id]??={next:0,done:false}
+    if(restart||bookmark.next===trip.stops.length)bookmark.next=0
+    data.activeTrip=trip.id
+    this.resumeTrip()
+    this.save()
+    return true
+  }
+  pauseTrip(){
+    if(!this.trip)return false
+    delete this.career.data.activeTrip
+    this.guide=null
+    this.save()
+    return true
+  }
+  private reachedStop(trip:Trip,paid:boolean){
+    const bookmark=this.career.data.trips[trip.id]!
+    const index=bookmark.next++,complete=bookmark.next===trip.stops.length
+    if(complete){
+      bookmark.done=true
+      delete this.career.data.activeTrip
+      this.guide=null
+    }else this.resumeTrip()
+    this.save()
+    const status=complete?' complete':'   '+bookmark.next+' / '+trip.stops.length
+    this.notice={label:trip.stops[index].name,detail:trip.name+status+(paid?'   +450 kr':''),time:3.6,
+      visit:{trip:trip.id,index,paid}}
   }
   get atExhibition(){
     return !this.session&&!this.trial&&this.atAirfield&&this.car.speed<11&&distance(this.car,this.exhibition.marker)<48
@@ -126,11 +174,18 @@ export class Drive {
       if(!this.session)this.message('Fast travel unlocked',this.closest.name,2.6)
     }
     if(!this.session){
+      const trip=this.trip,stop=trip?.stops[this.tripNext]
       for(const p of this.places){
-        if(!this.career.data.spots.includes(p.id)&&distance(c,p)<p.r){
+        const fresh=!this.career.data.spots.includes(p.id)
+        if(!fresh&&p!==stop)continue
+        if(!(distance(c,p)<p.r))continue
+        if(fresh){
           this.career.data.spots.push(p.id)
           this.career.data.cash+=450
           this.career.data.total+=450
+        }
+        if(trip&&p===stop)this.reachedStop(trip,fresh)
+        else{
           this.career.save()
           this.message(p.name,'Landmark '+this.career.data.spots.length+' / '+this.places.length+'   +450 kr')
         }
@@ -138,8 +193,10 @@ export class Drive {
     }
   }
   setDestination(target:Destination|null){
+    const trip=this.trip
+    if(trip&&target?.trip!==trip.id)this.pauseTrip()
     if(!target){this.guide=null;return}
-    const line=this.net.navigate(this.car,target.via??target)
+    const line=trip&&target.trip===trip.id?tripRoad(this.net,this.car,trip,this.tripNext):this.net.navigate(this.car,target.via??target)
     const p=line.at(-1)!
     const roadEnd=p.s
     const off=distance(p,target)
@@ -181,7 +238,7 @@ export class Drive {
   private navigate(){
     const g=this.guide
     if(!g)return
-    if(distance(g.target,this.car)<(g.target.id?30:14)){
+    if(!g.target.trip&&distance(g.target,this.car)<(g.target.id?30:14)){
       if(g.target.runUp){
         const site=this.challenges.sites.find(s=>s.id===g.target.challenge)
         if(site){this.setDestination(this.challengeTarget(site,true));return}
@@ -254,7 +311,7 @@ export class Drive {
     return id
   }
   /** Recovery stays on the apron until the driver leaves the airfield. */
-  practice(runway:boolean|'jumps'=false){
+  practice(runway:boolean|'jumps'=false,recovering=false){
     if(this.session||this.trial)return false
     this.onRunway=runway===true
     const p=runway==='jumps'?playgroundSpawn:runway?airfield.strip:airfield.spawn
@@ -263,6 +320,8 @@ export class Drive {
     this.lastSafe={...p}
     this.depthTimer=0
     this.guide=null
+    if(recovering)this.resumeTrip()
+    else delete this.career.data.activeTrip
     this.checkSurroundings(false)
     this.clearMeters()
     this.playerChanged++
@@ -293,6 +352,7 @@ export class Drive {
     this.lastSafe=p
     this.depthTimer=0
     this.guide=null
+    delete this.career.data.activeTrip
     this.checkSurroundings(false)
     this.clearMeters()
     this.playerChanged++
@@ -346,6 +406,7 @@ export class Drive {
     this.car.controls.parked=true
     this.lastSafe=p
     this.checkSurroundings(false)
+    this.resumeTrip()
     this.clearMeters()
     this.playerChanged++
     this.save()
@@ -354,7 +415,7 @@ export class Drive {
     if(this.trial){this.testStart(this.trial.area);return}
     if(this.session){this.session.recover();return}
     if(this.atAirfield||(distance(this.car,airfield.pad)<170&&this.snap.distance>35)){
-      this.practice(this.atJumps?'jumps':this.onRunway)
+      this.practice(this.atJumps?'jumps':this.onRunway,true)
       return
     }
     const n=this.net.nearest(this.car.x,this.car.z)

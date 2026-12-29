@@ -88,7 +88,10 @@ function bake(marks:Point[]){
 }
 
 export class MakoFlight {
-  readonly roll=2*run/lift
+  // Build thrust progressively beside the car before pulling away. The
+  // distance curve has slope 2.25 at rotation, where it must reach lift
+  // speed. All subsequent crossing times stay fixed for a given plan.
+  readonly roll=2.25*run/lift
   readonly crossings:readonly [number,number,number]
   readonly finish:number
   private readonly path:Knot[]
@@ -128,10 +131,12 @@ export class MakoFlight {
   sample(elapsed:number):MakoPose{
     const o=this.pose,age=elapsed-this.roll
     if(age<=0){
-      const t=clamp(elapsed/this.roll,0,1),p=field.pos(launch-run*t*t,lane)
+      const t=clamp(elapsed/this.roll,0,1),s=run*t*t*(.4+t*(.95-.35*t))
+      const p=field.pos(launch-s,lane)
       o.x=p.x;o.z=p.z;o.y=this.island.height(p.x,p.z)+stand
       o.heading=west;o.bank=o.pitch=0
-      o.speed=lift*t;o.power=.21+.5*ease((elapsed+1.72)/1.72)+.29*ease(elapsed/.59);o.gear=1
+      o.speed=run/this.roll*t*(.8+t*(2.85-1.4*t))
+      o.power=.21+.5*ease((elapsed+1.72)/1.72)+.29*ease(elapsed/3.3);o.gear=1
     }else{
       const {distances:d,times:t,rates:r,path}=this,i=elapsed<t[1]?0:elapsed<t[2]?1:2
       const dt=t[i+1]-t[i],u=clamp((elapsed-t[i])/dt,0,1)

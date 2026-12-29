@@ -118,7 +118,7 @@ export class Hud {
     </div>
     <div class="assist"><div id="instruction"></div><button id="invitation" data-action="race"></button>
       <div class="hints" id="hints"></div></div>
-    <div class="banner" id="announcement" role="status"><div id="note"></div><span id="detail"></span></div>
+    <div class="banner" id="announcement" role="status"><img alt="" id="postcard" hidden decoding="async"><div id="note"></div><span id="detail"></span></div>
     <div id="jump" hidden><div class="jump-mark"><small id="jump-caption"></small><b id="jump-length"></b></div>
       <span id="jump-time"></span><strong id="jump-bonus"></strong></div>
     <div id="countdown"></div><div id="alert"></div>
@@ -189,7 +189,13 @@ export class Hud {
     const dist=distance(d.car,d.closest.marker)
     const runway=d.atAirfield&&!d.atJumps&&!d.atExhibition&&d.car.speed<32&&distance(d.car,d.exhibition.marker)<240
     const event=!r&&!d.trial&&!d.nearby?(runway?d.exhibition:dist<285?d.closest:null):null
-    const point=r?.grid||r?.go?undefined:r?.gate??event?.marker
+    // The second gate lies directly under the Mako's climb. Put distance
+    // beside the clock on the launch straight, leaving the sky clear.
+    // Restore the overhead marker immediately if the driver needs recovery.
+    const roll=r?.mako&&r.player.next<2&&!r.missed&&r.wrongWay<.2&&r.offCourse<.3
+    if(r?.mako)this.text('lap',roll&&!r.grid&&!r.go?
+      'Gate '+(r.player.next+1)+' · '+optDistance(distance(d.car,r.gate),d.career):r.event.name)
+    const point=r?.grid||r?.go||roll?undefined:r?.gate??event?.marker
     a.hidden=!point
     if(!point)return
     const x=point.x,z=point.z
@@ -265,6 +271,8 @@ export class Hud {
       return
     }
     const {wrongWay,bend,brake,relative,s:along,remaining}=this.directions.update(g,d.car,this.positionTick,d.island.damp,d.island.rain,d.career.options.racingLine)
+    const tour=g.target.trip&&d.trip
+    const name=tour?`<em class="trip-count">${d.tripNext+1}/${tour.stops.length}</em>${g.target.name}`:g.target.name
     let html:string
     if(wrongWay)html=`${icon('reset')}<span>Turn around</span>`
     else if(bend){
@@ -274,9 +282,9 @@ export class Hud {
       const warn=brake&&d.career.options.racingLine
       const instruction=(warn?'Brake · ':'')+(left?'Left':'Right')+(ahead>0?' · '+optDistance(ahead,d.career):' now')
       nav.className=warn?'nav pace touring brake':'nav pace touring'
-      html=`${icon(symbol)}<div><small>${instruction}</small><b>${g.target.name}</b></div><strong>${optDistance(remaining,d.career)}</strong>`
+      html=`${icon(symbol)}<div><small>${instruction}</small><b>${name}</b></div><strong>${optDistance(remaining,d.career)}</strong>`
     }else{
-      html=`${icon('guide')}<span>${g.target.name}</span><strong>${optDistance(remaining,d.career)}</strong>`
+      html=`${icon('guide')}<span>${name}</span><strong>${optDistance(remaining,d.career)}</strong>`
     }
     if(nav.dataset.html!==html){nav.innerHTML=html;nav.dataset.html=html}
     if(!wrongWay&&!bend)nav.querySelector('svg')!.style.transform='rotate('+relative.toFixed(2)+'rad)'
@@ -435,6 +443,16 @@ export class Hud {
     }
     n.announcement.hidden=!note
     if(note){
+      const visit=note.visit,card=n.postcard as HTMLImageElement
+      n.announcement.classList.toggle('trip-toast',!!visit)
+      card.hidden=!visit
+      if(visit){
+        const p=d.trips.find(t=>t.id===visit.trip)?.stops[visit.index]
+        if(p&&card.dataset.stop!==p.id){
+          card.src='./sights/'+p.id+'.webp'
+          card.dataset.stop=p.id
+        }
+      }
       this.text('note',note.label);this.text('detail',note.detail)
       n.announcement.style.opacity=String(sat(note.time*3))
     }

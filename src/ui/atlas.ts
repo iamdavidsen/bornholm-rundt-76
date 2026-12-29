@@ -2,6 +2,8 @@ import {PinPlanner} from '../race/pinCourse'
 import {starsFor} from '../race/challenges'
 import {challengePin} from './challenges'
 import {destination} from '../race/sights'
+import {TravelMap} from './trips'
+import type {Trip} from '../race/trips'
 import type {Drive} from '../race/drive'
 import type {Event as RaceEvent,Category} from '../race/events'
 import {categories} from '../race/events'
@@ -23,7 +25,7 @@ const relief=[0x1b5367,0x4d634b,0x746e43,0x233f36,0x9b835f,0x545754,0x4b5255,0x6
 const colours={
   paper:'#fff6de',ink:'#0b2330',amber:'#ffc641',water:'#143844',track:'#7defee',dark:'#0a222d'
 }
-function path(line:XZ[]){
+function path(line:readonly XZ[]){
   const p=new Path2D()
   if(!line.length)return p
   p.moveTo(line[0].x,line[0].z)
@@ -389,11 +391,14 @@ export class Atlas {
     const point=d.places[this.selectedSpot]?.approach??this.custom??(distance(d.car,race.marker)>500?race.marker:undefined)
     this.selectedSpot=this.selectedChallenge=-1
     this.custom=null
+    this.travel=undefined
     pin.start(d,point)
     if(this.zoom>1.1)this.centre()
   }
   selected=0
   custom:XZ|null=null
+  travel?:TravelMap
+  private fitTrip=false
   selectedSpot=-1
   selectedChallenge=-1
   private icons:{x:number,y:number,r:number,id:number}[]=[]
@@ -401,6 +406,7 @@ export class Atlas {
   private sy(z:number){return (z-this.cz)*this.k+this.oy}
   get practice(){return this.custom===airfield.entrance}
   selectPractice(){
+    this.travel=undefined
     this.pin.active=false
     this.selectedChallenge=-1
     this.custom=airfield.entrance
@@ -409,6 +415,7 @@ export class Atlas {
   }
   get challenging(){return this.selectedChallenge>=0}
   selectChallenge(i:number){
+    this.travel=undefined
     this.pin.active=false
     const sites=this.drive.challenges.sites
     this.selectedChallenge=(i+sites.length)%sites.length
@@ -429,6 +436,7 @@ export class Atlas {
   }
   get exploring(){return this.selectedSpot>=0}
   selectSpot(i:number){
+    this.travel=undefined
     this.pin.active=false
     this.selectedChallenge=-1
     const list=this.drive.places
@@ -437,7 +445,23 @@ export class Atlas {
     this.custom=destination(p)
     if(this.zoom>1.1){this.cx=p.x;this.cz=p.z}
   }
+  selectTrip(trip:Trip){
+    const t=new TravelMap(this.drive,trip)
+    this.selectSpot(this.drive.places.indexOf(trip.stops[t.next]))
+    this.travel=t
+    this.fitTrip=true
+  }
+  inspectStop(index:number){
+    const p=this.travel?.trip.stops[index]
+    if(!p)return
+    this.selectedSpot=this.drive.places.indexOf(p)
+    this.custom=destination(p)
+    // Keep an inspected street zoom until a list selection leaves the view.
+    const pin=this.icons.find(q=>q.id===-this.selectedSpot-1)
+    this.fitTrip=!pin||pin.x<22||pin.x>this.ox*2-20||pin.y<56||pin.y>this.oy*2-58
+  }
   browse(){
+    if(this.travel){this.selectSpot(this.selectedSpot);return}
     if(this.exploring){this.select(this.selected);return}
     const d=this.drive
     let best=Infinity,index=0
@@ -448,6 +472,7 @@ export class Atlas {
     this.selectSpot(index)
   }
   select(i:number){
+    this.travel=undefined
     this.pin.active=false
     const list=this.drive.events
     this.selected=(i+list.length)%list.length;this.selectedSpot=this.selectedChallenge=-1;this.custom=null
@@ -481,12 +506,14 @@ export class Atlas {
       if(id===PAD_ID)this.selectPractice()
       else if(id<=CHALLENGE_ID)this.selectChallenge(CHALLENGE_ID-id)
       else if(id>=0)this.select(id)
+      else if(this.travel)this.inspectStop(this.travel.trip.stops.indexOf(this.drive.places[-id-1]))
       else this.selectSpot(-id-1)
       return true
     }
     const p={x:this.cx+(x-this.ox)/this.k,z:this.cz+(y-this.oy)/this.k}
     if(this.drive.island.height(p.x,p.z)<this.drive.island.waterline(p.x,p.z)+.25)return false
     if(this.pin.active){this.pin.pick(this.drive,p);return true}
+    this.travel=undefined
     this.custom=p;this.selectedSpot=this.selectedChallenge=-1
     return true
   }
@@ -503,7 +530,15 @@ export class Atlas {
     const top=Math.max(0,(menu?(menu.offsetTop+menu.offsetHeight)/density:0)+19-h*.076)
     const bottom=Math.max(0,46-h*.077),right=Math.max(0,66-w*.074)
     const ox=(w-right)*.5,oy=(h+top-bottom)*.5
-    const k=Math.max(.011,Math.min((w-right)/9090,(h-top-bottom)/9950))*this.zoom
+    const unitScale=Math.max(.011,Math.min((w-right)/9090,(h-top-bottom)/9950))
+    const travel=this.travel
+    if(travel&&(this.fitTrip||this.ox!==ox*density||this.oy!==oy*density)){
+      // Frame all the stops together. The orange approach can begin anywhere.
+      const fit=travel.fit(w-right,h-top-bottom,unitScale)
+      this.cx=fit.cx;this.cz=fit.cz;this.zoom=fit.zoom
+      this.fitTrip=false
+    }
+    const k=unitScale*this.zoom
     this.ox=ox*density;this.oy=oy*density;this.k=k*density
     const sx=(x:number)=>this.sx(x)/density,sy=(z:number)=>this.sy(z)/density
     canvas.width=canvas.clientWidth*q;canvas.height=canvas.clientHeight*q
@@ -516,21 +551,35 @@ export class Atlas {
     const race=d.events[this.selected]
     const sight=d.places[this.selectedSpot]
     const planning=this.pin.active,plan=planning?this.pin.route:undefined
-    const road=planning?path(plan?.line??[]):this.custom?path(d.net.navigate(d.car,sight?.approach??this.custom)):this.model.eventPaths[this.selected]
+    const road=travel?path(travel.approach):planning?path(plan?.line??[]):this.custom?path(d.net.navigate(d.car,sight?.approach??this.custom)):this.model.eventPaths[this.selected]
     const selected=d.challenges.sites[this.selectedChallenge]
     if(selected&&this.custom&&distance(this.custom,selected)>5){
       const inroad=d.net.navigate(this.custom,selected)
       for(const q of inroad)road.lineTo(q.x,q.z)
     }
-    if(sight?.end)road.lineTo(sight.end[0],sight.end[1])
+    if(!travel&&sight?.end)road.lineTo(sight.end[0],sight.end[1])
     c.lineJoin=c.lineCap='round'
     if(planning&&this.pin.alternate){
       const second=path(this.pin.alternate.line)
       stroke(c,second,colours.dark,6/k)
       stroke(c,second,colours.track,3.55/k)
     }
-    stroke(c,road,colours.dark,8/k)
-    stroke(c,road,planning||this.custom?colours.amber:categories[race.kind].color,5/k)
+    if(travel){
+      travel.trip.legs.forEach((line,i)=>{
+        const leg=path(line)
+        stroke(c,leg,colours.dark,9/k)
+        stroke(c,leg,i<travel.next?'#89a5ac':colours.track,5.6/k)
+      })
+      // A broken approach leaves the full tour visible if the car has to
+      // double back over a later leg on the way to its next stop.
+      c.setLineDash([6/k,8/k])
+      stroke(c,road,colours.dark,5.9/k)
+      stroke(c,road,colours.amber,3.8/k)
+      c.setLineDash([])
+    }else{
+      stroke(c,road,colours.dark,8/k)
+      stroke(c,road,planning||this.custom?colours.amber:categories[race.kind].color,5/k)
+    }
     if(plan){
       // Small direction cuts read at island scale and stay the same size on zoom.
       c.strokeStyle=colours.ink;c.lineWidth=1.75/k
@@ -578,13 +627,13 @@ export class Atlas {
     }
     // At island scale several landmarks share a few pixels. Keep the current
     // pin fixed, nudge its neighbours and draw a short stem to the true site.
-    const order=planning||this.challenging?[]:d.places.map((_,i)=>i)
-    if(this.exploring)order.unshift(...order.splice(this.selectedSpot,1))
+    const order=travel?travel.trip.stops.map(p=>d.places.indexOf(p)):planning||this.challenging?[]:d.places.map((_,i)=>i)
+    if(this.exploring&&!travel)order.unshift(...order.splice(this.selectedSpot,1))
     for(const i of order){
       const p=d.places[i]
       const u=sx(p.x),v=sy(p.z)
       const active=i===this.selectedSpot
-      const r=active?size+3:this.exploring?size-1:9
+      const r=travel?Math.min(size,Math.min(w,h)<460?11:16):active?size+3:this.exploring?size-1:9
       let x=u,y=v
       const blocked=()=>taken.some(q=>(q.x-x)**2+(q.y-y)**2<(q.r+r+4)**2)
       if(blocked()){
@@ -601,6 +650,16 @@ export class Atlas {
         circle(c,u,v,2.1,colours.paper)
       }
       taken.push({x,y,r,id:-1-i})
+      if(travel){
+        const index=travel.trip.stops.indexOf(p)
+        if(active)circle(c,x,y,r+5,colours.paper)
+        circle(c,x,y,r+2,colours.ink)
+        circle(c,x,y,r,index===travel.next?colours.amber:index<travel.next?'#aac3c9':colours.track)
+        c.fillStyle=colours.ink;c.textAlign='center'
+        c.font=`800 ${Math.round(1.05*r)}px Montserrat, sans-serif`
+        c.fillText(String(index+1),x,y+.354*r)
+        continue
+      }
       if(active)circle(c,x,y,r+6,colours.amber)
       circle(c,x,y,r+2,colours.ink)
       circle(c,x,y,r,d.career.data.spots.includes(p.id)?'#f2b74c':colours.paper)
@@ -624,7 +683,16 @@ export class Atlas {
         circle(c,x,y,11,colours.dark);circle(c,x,y,8,'#ff8368');circle(c,x,y,4,colours.dark)
       }
     }
+    // Never pin a town from the other side of the island to the edge of a
+    // zoomed view. Also keep labels clear of the compass and floating tools.
+    const blockedText=[[0,0,36,60],[0,h-51,218,h]]
+    for(const el of canvas.parentElement!.querySelectorAll<HTMLElement>('.map-modes,.map-tools,.legend,.source,.map-hint')){
+      if(!el.offsetWidth)continue
+      const x=el.offsetLeft/density-(el.classList.contains('map-hint')?el.offsetWidth*.5/density:0),y=el.offsetTop/density
+      blockedText.push([x-3,y-3,x+el.offsetWidth/density+3,y+el.offsetHeight/density+3])
+    }
     for(const {x,z,name} of d.net.towns){
+      if(sx(x)<0||sx(x)>w||sy(z)<0||sy(z)>h)continue
       const [u,v,level]=townGuide[name]??[1,0,3]
       if(level===3&&this.zoom<1.6)continue
       let tx=sx(x)+u*(size+9),ty=sy(z)+v*(size+3)
@@ -633,6 +701,7 @@ export class Atlas {
       const label=main?name.toUpperCase():name
       const span=c.measureText(label).width+8
       tx=clamp(tx+(u===1?.5:-.5)*span,span*.5+3,w-span*.5-3)
+      if(ty<9||ty>h-9||blockedText.some(([l,t,r,b])=>tx+span*.5>l&&tx-span*.5<r&&ty+9>t&&ty-9<b))continue
       if(occupied.some(([xx,yy,s])=>Math.abs(xx-tx)<(span+s)*.5&&Math.abs(ty-yy)<17))continue
       if(taken.some(m=>Math.abs(m.x-tx)<span/2+m.r&&Math.abs(m.y-ty)<m.r+7))continue
       occupied.push([tx,ty,span])

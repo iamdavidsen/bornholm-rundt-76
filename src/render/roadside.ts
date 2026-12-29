@@ -1,5 +1,6 @@
 import {fieldClearings} from '../world/clearings'
 import * as T from 'three/webgpu'
+import {retire} from './retire'
 import {angle,clamp,distance,distSq,ease,mix,random,type XZ,type XYZ} from '../math'
 import {sample} from '../race/line'
 import {makeEvents} from '../race/events'
@@ -762,7 +763,7 @@ export async function createRoadside(island:Island,net:Network,obstacles:Obstacl
     return mesh
   }
   function release(c:Cell){
-    for(const m of c.levels)m?.geometry.dispose()
+    for(const m of c.levels)if(m)retire(m)
     c.levels=[];cache.delete(c)
   }
   let x=-Infinity,z=-Infinity,previous=-1,step=0

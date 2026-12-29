@@ -60,6 +60,46 @@ try{
     const octave=10*Math.log10(power(1)/power(0))
     if(!(octave> -4&&octave<4))throw Error('Wedge octave imbalance '+octave+' dB')
 
+    // Same crank phases on both sides of the bulkhead. Separate the body
+    // vibration from the sustained upper orders, then open the throttle
+    // to check the brief induction bite still reaches the driver's seat.
+    for(const model of models){
+      const ctx=new OfflineAudioContext(6,hz*1.5,hz),pair=ctx.createChannelMerger(6)
+      const car=new Car(model).reset(0,0,0,undefined,160/3.6)
+      car.rpm=car.spec.redline*.84
+      pair.connect(ctx.destination)
+      const engines=[0,1].map(i=>{
+        const bus=ctx.createGain()
+        const low=ctx.createBiquadFilter(),mid=ctx.createBiquadFilter(),top=ctx.createBiquadFilter()
+        low.frequency.value=140
+        low.Q.value=-3
+        mid.type='bandpass'
+        mid.frequency.value=920
+        mid.Q.value=3
+        top.type='highpass'
+        top.frequency.value=3450
+        top.Q.value=-3
+        bus.connect(low).connect(pair,0,i)
+        bus.connect(mid).connect(pair,0,2+i)
+        bus.connect(top).connect(pair,0,4+i)
+        return new Motor(car,bus,bank,0,0,true)
+      })
+      for(let frame=0;frame<90;frame++){
+        car.throttle=frame<18?0:1
+        engines[0].update(frame/60,car,0,false)
+        engines[1].update(frame/60,car,0,true)
+      }
+      const data=await ctx.startRendering()
+      function difference(channel,from,to){
+        const energy=i=>data.getChannelData(i).subarray(hz*from,hz*to).reduce((sum,x)=>sum+x*x,0)
+        return 10*Math.log10(energy(channel+1)/energy(channel))
+      }
+      const low=difference(0,.8,1.5),mid=difference(2,.8,1.5),top=difference(4,.8,1.5)
+      const attack=difference(2,.34,.43)
+      if(!(low> -2 && low<2 && mid<low-.75 && mid> -8 && top> -8 && attack>mid))
+        throw Error(model+' cockpit dB '+JSON.stringify({low,mid,top,attack}))
+    }
+
     // Keep the town flag, car and asphalt identical. Listen first across
     // an apron, then beside one wall and between a pair of houses.
     const {Obstacles}=await import('/src/world/obstacles.ts')

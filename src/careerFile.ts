@@ -26,6 +26,9 @@ export function readCareer(text:string,drive:Pick<Drive,'events'|'places'>):Prog
       Array.isArray(raw.records)||!raw.sky||!raw.jumps)throw new Error('Invalid career file')
   const p=restore(JSON.stringify(raw))
   readBook(raw.season,p.owned,true)
+  if(raw.activeTrip!==p.activeTrip||raw.trips!==undefined&&(!raw.trips||typeof raw.trips!=='object'||
+    Array.isArray(raw.trips)||Object.keys(raw.trips).some(id=>!Object.hasOwn(p.trips,id)||
+      Object.keys(raw.trips[id]).length!==2)))throw new Error('Invalid road trip')
   if(raw.setups!==undefined&&(!raw.setups||typeof raw.setups!=='object'||Array.isArray(raw.setups)||
     Object.keys(raw.setups).some(id=>!p.owned.includes(id as typeof p.owned[number])||
       raw.setups[id]!== (p.setups[id as typeof p.owned[number]]??'factory'))))throw new Error('Invalid car setup')

@@ -5,7 +5,8 @@ import {RearMirror} from '../src/render/mirror'
 import type {VehicleVisual} from '../src/render/vehicles'
 
 function setup(){
-  const scene=new T.Scene()
+  const scene=new T.Scene(),terrain=new T.Group()
+  let reflection:T.Scene|undefined
   const original=new T.RenderTarget(4,4)
   const mrt={}
   let target=original,attachments:object|null=mrt,face=2,mip=1
@@ -20,6 +21,7 @@ function setup(){
     setMRT:(next:object|null)=>{attachments=next},
     render:(local:T.Scene,c:T.PerspectiveCamera)=>{
       assert.notEqual(local,scene)
+      reflection=local
       assert.notEqual(target,original)
       assert.equal(attachments,null)
       assert.equal(c.aspect,3.75)
@@ -46,7 +48,7 @@ function setup(){
   }
   const hero=car(100),behind=car(108),ahead=car(84)
   const mirror=new RearMirror({
-    renderer:gl as unknown as T.WebGPURenderer,scene,terrain:new T.Group(),
+    renderer:gl as unknown as T.WebGPURenderer,scene,terrain,
     architecture:new T.Group(),places:[],flora:new Map(),trees:new T.Group(),
     canopy:new T.Texture(),weather:new T.Texture(),shadows:new T.Mesh()
   })
@@ -62,7 +64,7 @@ function setup(){
     assert.equal(scene.children.length,3)
     for(const rig of [hero,behind,ahead])assert.ok(rig.root.visible)
   }
-  return {mirror,hero,behind,draw,restored,fail:()=>fail=true,
+  return {mirror,hero,behind,terrain,reflection:()=>reflection!,draw,restored,fail:()=>fail=true,
     live:()=>live,disposed:()=>released}
 }
 
@@ -83,6 +85,31 @@ test('the rear camera tracks a genuine follower and never draws the driver or ca
   assert.equal(disposed(),1)
   restored()
   mirror.dispose()
+})
+
+test('a parked mirror releases its proxy on terrain eviction without freeing shared geometry',()=>{
+  const {hero,draw,mirror,terrain,reflection}=setup()
+  const tile=new T.Mesh(new T.PlaneGeometry(64,64))
+  tile.geometry.boundingSphere=new T.Sphere(new T.Vector3(105,0,124),48)
+  terrain.add(tile)
+  draw(0,4)
+  const proxy=reflection().getObjectByProperty('geometry',tile.geometry)!
+  assert.ok(proxy&&proxy!==tile)
+  let freed=0,buffers=0
+  proxy.addEventListener('dispose',()=>freed++)
+  tile.geometry.addEventListener('dispose',()=>buffers++)
+  hero.setCockpit(false)
+  draw(.03,4)
+  assert.equal(freed,0)
+  tile.removeFromParent()
+  tile.dispose()
+  assert.equal(freed,1)
+  assert.equal(proxy.parent,null)
+  mirror.dispose()
+  assert.equal(freed,1)
+  assert.equal(buffers,0)
+  tile.geometry.dispose()
+  assert.equal(buffers,1)
 })
 
 test('camera and quality transitions release the lens and restore the caller’s render state',()=>{

@@ -165,7 +165,17 @@ class RearScene{
   private readonly water=new T.Mesh(new T.PlaneGeometry(640,640),new T.MeshBasicMaterial({color:0x397288}))
   private readonly trees:Timber
   private readonly groundTiles=new T.Group()
-  private readonly tiles=new WeakMap<T.Mesh,T.Mesh>()
+  private readonly tiles=new Map<T.Mesh,T.Mesh>()
+  // A rear view can stop rendering when the driver switches to chase.
+  // Evict each proxy with its source even while the mirror is idle.
+  private releaseTile=({target}: {target:T.Mesh})=>{
+    const proxy=this.tiles.get(target)
+    if(!proxy)return
+    target.removeEventListener('dispose',this.releaseTile)
+    proxy.removeFromParent()
+    proxy.dispose()
+    this.tiles.delete(target)
+  }
   private readonly huts=new Map<string,T.InstancedMesh>()
   private readonly sites=new Map<number,Roof[]>()
   private readonly rivals=new Map<VehicleVisual,Rival>()
@@ -223,6 +233,7 @@ class RearScene{
         tile=new T.Mesh(m.geometry,this.ground)
         tile.matrixAutoUpdate=false
         this.tiles.set(m,tile)
+        m.addEventListener('dispose',this.releaseTile)
       }
       this.groundTiles.add(tile)
     }
@@ -327,6 +338,7 @@ class RearScene{
   }
   dispose(){
     this.releaseCars()
+    for(const target of this.tiles.keys())this.releaseTile({target})
     for(const m of this.huts.values())m.dispose()
     this.target.dispose()
     this.ground.dispose()

@@ -34,6 +34,11 @@ First Light and Enter to start. Follow the gates. Brake for red arrows.
 Race finishes pay kroner. A first finish adds 1,200 kr. Visit the marked
 landmarks for 450 kr each. Find event starts to unlock fast travel.
 
+Press L then T for road trips. Use left and right to choose an itinerary
+and Enter to set off. The GPS advances at each stop. Open M to pause the
+trip or view a stop. You can return to it later, even after a race.
+Each of the 23 discoveries pays once, including on repeat trips.
+
 G opens the garage. Use left and right for models, up and down for colours.
 Try any car free for two minutes with X. K changes test areas and Esc returns.
 A test drive leaves your balance, route, position and records untouched.

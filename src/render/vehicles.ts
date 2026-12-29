@@ -4,10 +4,10 @@
  */
 import {binary,compressedSite} from '../assets'
 import * as THREE from 'three/webgpu'
-import {wetness,twilight} from './lighting'
+import {wetness,twilight,sunDirection} from './lighting'
 import {rollingWheel,wheelProfiles,axleSample} from './rolling'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
-import { abs, attribute, clamp, dot, faceDirection, float, fract, mix, modelViewMatrix, screenCoordinate,
+import { abs, attribute, clamp, dot, cameraViewMatrix, faceDirection, float, fract, mix, modelViewMatrix, screenCoordinate,
   normalLocal, normalView, normalViewGeometry, positionLocal, positionViewDirection, reference,
   smoothstep, step, texture, uv, vec2, vec3, vec4 } from 'three/tsl'
 
@@ -406,6 +406,9 @@ function paintTable(info:FileInfo,spec:VehicleSpec) {
   const d = table.image.data as Uint8Array
   for (const [i,v] of info.orm.entries()) {
     d.set(v,i*4)
+    // Keep bare roll-cage steel separate from chrome, instruments and
+    // wheel metal. The coating table has an unused fourth channel.
+    if(info.keys[i]==='cage') d[i*4+3]=0
     if (spec.id%10===8 && ['paint','bodyprint'].includes(info.keys[i])) d[i*4+2]=139
   }
   return table
@@ -565,17 +568,20 @@ function finishMaterials(fields:Fields,road:Coating) {
   const exposed=mix(pitted,vec3(.013,.011,.009),soot.mul(.72))
   enamel.colorNode=mix(exposed,road.colour,road.amount).mul(ao.mul(.55).add(.45))
     .mul(float(1).sub(wetness.mul(.075)).sub(drops.mul(.48)).add(dome.mul(.214)))
-  enamel.aoNode=ao.mul(.934)
-  enamel.metalnessNode=table.b.add(.092).add(flake.mul(.19)).sub(decal.mul(.17)).sub(age.mul(.13))
+  // The unprinted metallic flanks catch a second, broader reflection
+  // under the clear coat. Water already smooths the exposed surface.
+  const lustre=decal.oneMinus().mul(age.oneMinus()).mul(wetness.mul(.57).oneMinus())
+  enamel.aoNode=ao.mul(smoothstep(.13,.82,p.y).mul(.297).add(.654))
+  enamel.metalnessNode=table.b.add(.092).add(lustre.mul(.114)).add(flake.mul(.19)).sub(decal.mul(.17)).sub(age.mul(.13))
     .saturate().mul(road.amount.oneMinus())
-  const baseRough=clamp(peel.b.mul(.083).add(.163).add(decal.mul(.041)).add(age.mul(.237)),.135,.66)
+  const baseRough=clamp(peel.b.mul(.083).add(.163).sub(lustre.mul(.031)).add(decal.mul(.041)).add(age.mul(.237)),.135,.66)
   enamel.roughnessNode=mix(baseRough.mul(wetness.mul(.19).oneMinus()),road.roughness,road.amount)
   enamel.clearcoatNode=float(1).sub(decal.mul(.096)).sub(age.mul(.58)).mul(road.amount.mul(.9).oneMinus())
-  enamel.clearcoatRoughnessNode=peel.a.mul(.092).add(.068).add(age.mul(.207)).add(decal.mul(.023))
+  enamel.clearcoatRoughnessNode=peel.a.mul(.092).add(.068).sub(lustre.mul(.023)).add(age.mul(.207)).add(decal.mul(.023))
     .mul(float(1).sub(wetness.mul(.29)).sub(drops.mul(.22))).add(road.amount.mul(.288)).max(.046)
   enamel.normalNode=normalView.add(bump.mul(.028)).add(dew.mul(.51)).normalize()
   enamel.clearcoatNormalNode=normalView.add(bump.mul(.013)).add(dew.mul(1.92)).normalize()
-  enamel.ior=1.58
+  enamel.iorNode=lustre.mul(road.amount.oneMinus()).mul(.257).add(1.58)
 
   // Turned metal and plated trim share a pass. Only the wheel mesh has the
   // radial coordinate and ferrous dust mask. The exhaust has a distinct
@@ -652,8 +658,21 @@ function finishMaterials(fields:Fields,road:Coating) {
   const alpha=edge.mul(.502).add(.315).add(dirtOnPane.mul(.37)).mul(outside.mul(.75).add(.25))
   const unswept=mix(float(1),sweep.r.mul(.923).add(.077),front).mul(outside)
   const flecks=road.amount.mul(unswept).mul(cap.oneMinus())
-  glass.opacityNode=mix(alpha,edge.mul(.34).add(.094),cap).add(drops.mul(unswept).mul(.68))
+  // Thin outer panes blend over the real interior. Alpha attenuates
+  // both Fresnel reflections as well as tint, losing the bright sky.
+  // Restore their combined return in the specular lobe (~8% head-on).
+  // Keep the driver side, lamp covers and caked dirt on the old path.
+  const pane=outside.mul(cap.oneMinus()).mul(flecks.oneMinus())
+  const tint=alpha.sub(pane.mul(edge.oneMinus()).mul(dirtOnPane.oneMinus()).mul(.085))
+  const veil=mix(tint,edge.mul(.34).add(.094),cap).add(drops.mul(unswept).mul(.68))
     .add(flecks.mul(.81)).saturate()
+  glass.opacityNode=veil
+  const clear=pane.mul(veil.oneMinus()).mul(wetness.mul(.58).oneMinus())
+  // A direct solar return already saturates the film. Keep the
+  // compensation in the sky and trees, away from that tiny glint.
+  const key=cameraViewMatrix.mul(vec4(sunDirection,0)).xyz
+  const glint=dot(key,positionViewDirection.negate().reflect(normalViewGeometry))
+  glass.specularColorNode=vec3(1).add(clear.mul(11.2).mul(smoothstep(.964,.998,glint).oneMinus()))
   glass.colorNode=mix(mix(colour,vec3(.174,.132,.093),dirtOnPane.mul(.35)),road.colour,flecks)
   glass.roughnessNode=peel.a.mul(.068).add(.046).add(dirtOnPane.mul(.185)).add(flecks.mul(.32))
   glass.clearcoatRoughnessNode=grain.a.mul(.048).add(.051).add(dirtOnPane.mul(.107))
@@ -671,8 +690,11 @@ function finishMaterials(fields:Fields,road:Coating) {
   const metalDial=step(.51,detail.y).mul(dials)
   const ring=dial.r.sub(.47).mul(metalDial)
   const fabric=ink.rgb.mul(weave.mul(.57).add(ring.mul(.81)).add(.98))
-  cabin.colorNode=fabric.mul(ao.mul(.76).add(.24))
-  cabin.aoNode=ao.mul(.68).add(.32)
+  // Daylight reaches the upper rear cross-brace through the hatch.
+  // Its low baked visibility should not blacken the alloy twice.
+  const brace=table.a.oneMinus().mul(smoothstep(.16,.53,p.z)).mul(smoothstep(.34,.61,p.y))
+  cabin.colorNode=fabric.mul(mix(ao.mul(.76).add(.24),ao.mul(.64).add(2.12),brace))
+  cabin.aoNode=mix(ao.mul(.68).add(.32),ao.mul(.39).add(.61),brace)
   cabin.metalnessNode=table.b
   cabin.roughnessNode=clamp(table.g.sub(weave.mul(.26)).add(ring.mul(.18)).add(cloth.a.sub(.5).mul(.064)),.113,.87)
   cabin.clearcoatNode=table.r.mul(.807)

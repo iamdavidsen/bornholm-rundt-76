@@ -31,11 +31,11 @@ function listen(body:Body,fps=60,rate=1) {
   car.rpm=car.spec.redline*.86
   const motor=new Motor(car,{context} as unknown as AudioNode,[{} as AudioBuffer,{} as AudioBuffer,undefined],0,0,true)
   let frame=0
-  function hold(seconds:number,throttle:number){
+  function hold(seconds:number,throttle:number,cabin=false){
     const start=events.length
     car.throttle=throttle
     for(let i=0;i<Math.round(fps*seconds);i++){
-      motor.update(frame++/fps/rate,car,0,false,rate===1?0:rate)
+      motor.update(frame++/fps/rate,car,0,cabin,rate===1?0:rate)
       car.shiftTime=Math.max(0,car.shiftTime-1/fps)
     }
     return events.slice(start)
@@ -81,4 +81,25 @@ test('rapid taps cannot bank a full backfire, and a reset cannot release one',()
   assert.deepEqual(hold(.6,0),[])
   hold(.2,1)
   assert.ok(hold(.3,0)[0].gain<.15)
+})
+
+test('switching seats keeps shift and lift sparks in sync and brings the selector closer',()=>{
+  for(const body of Object.keys(motors) as Body[]){
+    const drive=(inside:boolean)=>{
+      const {car,hold}=listen(body)
+      hold(.6,1)
+      assert.deepEqual(hold(.6,1,inside),[])
+      car.gear++
+      car.shiftTime=car.spec.setup?.shift??.168
+      const [click,...shift]=hold(1.2,1,inside)
+      const lift=hold(.4,0,inside)
+      return {click,shift,lift}
+    }
+    const outside=drive(false),cabin=drive(true)
+    assert.match(cabin.click.name,/^shift/)
+    assert.equal(cabin.click.time,outside.click.time)
+    assert.ok(cabin.click.gain>outside.click.gain)
+    assert.deepEqual(cabin.shift,outside.shift)
+    assert.deepEqual(cabin.lift,outside.lift)
+  }
 })

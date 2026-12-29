@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import {retire} from './retire'
 import type {Visibility} from './visibility'
 import type {Network} from '../world/network'
 import type {Island} from '../world/terrain'
@@ -200,7 +201,7 @@ export class Landscape {
     for(const [k,item] of this.cache){
       if(this.frame-item.used<18&&this.cache.size<890)continue
       if(item.used===this.frame)continue
-      if(item.mesh){item.mesh.removeFromParent();item.mesh.geometry.dispose()}
+      if(item.mesh){item.mesh.removeFromParent();retire(item.mesh)}
       this.cache.delete(k)
     }
   }
@@ -244,7 +245,9 @@ export class Landscape {
     for(const mesh of this.active)mesh.layers.mask=!view.enabled||view.seesBox(mesh.geometry.boundingBox!)?1:0
   }
   dispose(){
-    for(const tile of this.cache.values())tile.mesh?.geometry.dispose()
+    for(const tile of this.cache.values())if(tile.mesh)retire(tile.mesh)
+    this.group.clear()
+    this.active.length=this.pending.length=0
     this.cache.clear()
     this.group.removeFromParent()
     this.material.dispose()

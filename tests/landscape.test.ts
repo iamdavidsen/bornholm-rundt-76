@@ -109,6 +109,34 @@ test('The sea grid is continuous, camera-centred and front facing across both de
   }
 })
 
+test('Tiles survive a brief detour and release the mesh before the geometry on final eviction',()=>{
+  const {network,island}=world()
+  const material=new T.MeshBasicMaterial()
+  const land=Reflect.construct(Landscape,[island,network,material]) as Landscape
+  const visit=()=>land.update(3698,4389,.5)
+  visit()
+  const first=land.group.children[0] as T.Mesh
+  const order:string[]=[]
+  first.addEventListener('dispose',()=>order.push('mesh'))
+  first.geometry.addEventListener('dispose',()=>order.push('geometry'))
+  material.addEventListener('dispose',()=>order.push('material'))
+  land.update(1284,6756,.5)
+  assert.equal(first.visible,false)
+  visit()
+  assert.ok(first.visible)
+  assert.equal(order.length,0)
+  for(let n=0;n<20;n++)land.update(1284+30*n,6756,.5)
+  assert.equal(first.parent,null)
+  assert.deepEqual(order,['mesh','geometry'])
+  visit()
+  const replacement=land.group.getObjectByName(first.name)!
+  assert.ok(replacement&&replacement!==first)
+  replacement.addEventListener('dispose',()=>order.push('replacement'))
+  land.dispose()
+  assert.deepEqual(order,['mesh','geometry','replacement','material'])
+  assert.equal(land.group.children.length,0)
+})
+
 test('Terrain streaming preserves the drive view and the wide mirror through cuts and stationary pans',()=>{
   const {network,island}=world()
   // Supply a CPU-only material in place of the texture-loading factory.

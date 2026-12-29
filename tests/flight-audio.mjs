@@ -46,8 +46,36 @@ try {
       await sound.resume()
       sound.flight(active,car,0,false)
       if(sound.fetchingWing||sound.wing)throw Error('Air show disabled still loaded its bank')
-      active.reset(car,2)
-      sound.flight(active,car,0,false)
+      // Enter a briefing before the first drive. A failed transfer must
+      // leave the grid free to retry, without racing a second decoder.
+      const request=window.fetch
+      let attempts=0
+      window.fetch=(url,...args)=>{
+        if(String(url).endsWith('/intercept.wav')&&++attempts===1)
+          return Promise.resolve(new Response(null,{status:503}))
+        return request(url,...args)
+      }
+      try{
+        sound.setPaused(true)
+        sound.setMuted(true)
+        await sound.preloadFlight()
+        sound.setVolume(0);sound.setMuted(false)
+        await sound.preloadFlight()
+        if(attempts)throw Error('Silent briefing requested the flight bank')
+        sound.setVolume(1)
+        const preflight=sound.preloadFlight()
+        if(!preflight||sound.preloadFlight()!==preflight)throw Error('Duplicate Mako preload')
+        await preflight
+        if(attempts!==1||sound.wing||sound.fetchingWing)throw Error('Failed preload retained')
+        active.reset(car,2)
+        sound.setPaused(false)
+        sound.flight(active,car,0,false)
+        const retry=sound.fetchingWing
+        if(!retry||sound.preloadFlight()!==retry)throw Error('Grid did not share the flight request')
+        await retry
+        await sound.preloadFlight()
+        if(attempts!==2||!sound.wing||sound.wing.voices.size)throw Error('Unexpected flight start or reload')
+      }finally{window.fetch=request}
       window.flying=true
     })
     window.live=async()=>{
@@ -58,6 +86,10 @@ try {
         sound.update(car)
         sound.flight(active,car,0,false)
       }
+      // The two simulated seconds above can fit between spatial updates
+      // on the live audio clock. Let the sampled wavefront reach the mic.
+      while(sound.ctx.currentTime<sound.wing.next)await new Promise(requestAnimationFrame)
+      sound.flight(active,car,0,false)
       if(!sound.wing.voices.size)throw Error('Live aircraft voices missing')
       const clear=()=>{
         if(sound.wing.voices.size||sound.wing.pending.length||sound.wing.sounded.length)

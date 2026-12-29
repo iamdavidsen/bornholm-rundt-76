@@ -2,7 +2,8 @@
  * The player and all opponents keep the complete race and physics update.
  * WIDTH, HEIGHT, EVENTS (comma separated), SECONDS, FILM, VIEW, TIER,
  * RESOLUTION, LIGHT, WET, HOUR, WEATHER, SCHEDULE, OUT are optional environment settings.
- * COMPLETE=1 runs the full race. TIMELIMIT sets a timeout in seconds for that mode. */
+ * COMPLETE=1 runs the full race. TIMELIMIT sets a timeout in seconds for that mode.
+ * MEMORY=1 also records hardware and weather once per second to -usage.csv. */
 import {openBrowser,gpuInfo} from './browser.mjs'
 import {writeFileSync,readFileSync,appendFileSync} from 'node:fs'
 import {strict as assert} from 'node:assert'
@@ -26,7 +27,7 @@ if(monitor){
   const filename='artifacts/'+out+'-usage.csv'
   const read=(name)=>{try{return readFileSync(name,'utf8')}catch{return ''}}
   const stat=k=>+read('/sys/class/drm/card'+(process.env.GPU_INDEX||1)+'/device/'+k)
-  writeFileSync(filename,'time,availMB,busy,vramMB,gttMB,fps,heapMB,geos,tex,gameTime,scale,tier,paint,metres,resets,newFrames,frameMs,over25,maxMs\n')
+  writeFileSync(filename,'time,availMB,busy,vramMB,gttMB,fps,heapMB,geos,tex,gameTime,scale,tier,paint,metres,resets,newFrames,frameMs,over25,maxMs,hour,rain,damp,cloud,mist,night,held,tiles,listeners\n')
   let row=[],pending=false
   const born=Date.now()
   page.on('crash',()=>console.error('Page crashed after',Math.round((Date.now()-born)/1000),'seconds'))
@@ -47,9 +48,12 @@ if(monitor){
           worst=Math.max(worst,dt)
         }
         window.lastReport=frames.length
+        const sky=g.clock.frame,terrain=g.stage.terrain
         return [Math.round(q.fps),Math.round(performance.memory.usedJSHeapSize/1e6),r.memory.geometries,r.memory.textures,
           g.drive.session?.elapsed.toFixed(2),q.scale.toFixed(3),q.tier,sample?.[3]?.toFixed(1),
-          sample?.[9]?.toFixed(2),g.drive.session?.player.resets,frames.length-start,elapsed.toFixed(1),long,worst.toFixed(1)]
+          sample?.[9]?.toFixed(2),g.drive.session?.player.resets,frames.length-start,elapsed.toFixed(1),long,worst.toFixed(1),
+          ...[sky.hour,sky.rain,sky.damp,sky.cloud,sky.mist,sky.night].map(n=>n.toFixed(3)),
+          g.stage.renderer._objects?._renderObjects?.size,terrain.cache.size,terrain.material._listeners?.dispose?.length]
       }).then(val=>row=val).catch(()=>{}).finally(()=>{pending=false})
     }
     const cpu=+read('/proc/meminfo').match(/MemAvailable:\s*(\d+)/)?.[1]

@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import {retire} from './retire'
 import {attribute,mix,positionGeometry,sin,texture,uv,vec3} from 'three/tsl'
 import type {Drive} from '../race/drive'
 import type {Car} from '../drive/physics'
@@ -199,7 +200,8 @@ class Site {
   }
   dispose(){
     this.root.removeFromParent()
-    for(const child of this.root.children)(child as T.Mesh).geometry.dispose()
+    for(const child of this.root.children)retire(child as T.Mesh)
+    this.root.clear()
   }
 }
 

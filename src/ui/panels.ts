@@ -176,6 +176,7 @@ export function mapCard(d:Drive,a:Atlas){
       </div>
       <div class="map-actions">${forward('skidpad','Drive the skidpad')}<div class="practice-pair">${button('runway','Runway','travel','','secondary','Runway · 400 m timed sprint')}${button('jumps','Dirt jumps','rally')}</div>${button('exhibit','Race the Mako','aircraft','','secondary mako-link')}${button('route','Route to entrance','guide','','subtle')}${clear}</div>`
   }
+  if(a.travel)return a.travel.card(a.travel.trip.stops.indexOf(d.places[a.selectedSpot]))
   if(a.exploring){
     const p=d.places[a.selectedSpot]
     const claimed=d.career.data.spots.includes(p.id)
@@ -187,7 +188,9 @@ export function mapCard(d:Drive,a:Atlas){
       <h3>${p.name}</h3>
       <p>${p.note}</p>
       <div class="specs">${stats(optDistance(length,d.career),'GPS route')}${stats(p.approach.road.name,'Approach')}</div></div>
-      <div class="map-actions">${forward('route','Set route')}${claimed?button('visit','Fast travel','travel','','secondary'):''}${clear}</div>`
+      <div class="map-actions trip-access">${forward('route','Set route')}
+        ${button('trips','Road trips','route','T','secondary')}
+        ${claimed?button('visit','Fast travel','travel','','secondary'):''}${clear}</div>`
   }
   if(a.custom){
     const target='Custom waypoint'
@@ -283,7 +286,7 @@ export function pause(d:Drive,pad:boolean,help=false){
     ${help?`<div class="help"><p>Drive to a pair of event flags and press <strong>${pad?'A':d.career.options.manual?'Enter':'E'}</strong> to line up. Catch another driver in free roam and press the same button to challenge them. Follow the arrows through each checkpoint. Brake when the arrows turn red.</p>
     <p>Brake before a bend. Turn in, then add power to slide the rear of a rear-drive car. Ease off or steer into the slide to catch it. Choose Assisted in Settings for help with braking.</p>
     <p>Race a ghost in Time Trials ${pad?'from Championships':'with U'}. Finish races to earn kroner for new cars. Open Championships ${pad?'from Pause':'with Y'} to compete for driver and team titles. Points are 10, 7, 5, 3, 2 and 1.</p>
-    <p>Open Explore ${pad?'on the map':'with L'} to find ${d.places.length} landmarks. Each discovery earns 450 kr. Visit race starts and landmarks to unlock fast travel.</p>
+    <p>Open Explore ${pad?'on the map':'with L'} to find ${d.places.length} landmarks. Each discovery earns 450 kr. Choose Road trips to drive a series of scenic stops. The game saves each stop as you go. Visit race starts and landmarks to unlock fast travel.</p>
     <p>Open the Garage and press ${pad?'Y':'T'} to tune a car for road, gravel or slides. Test a setup before you buy. Time trials use the factory setup.</p>
     <p>Choose Race the Mako at Rønne Airfield or press X on the title screen. Take the right turn past the hangars and beat the jet to Boderne. Your first win in each car earns an extra 1,200 kr.</p>
     <p>Press X on the island map for a Quick race. Pick a finish, choose a route and set the grid. Follow closely on straights for a slipstream, then pull out to pass.</p>

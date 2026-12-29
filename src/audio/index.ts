@@ -33,7 +33,7 @@ export class GameAudio {
   private podium = false
   private lastCut = -Infinity
   private scrubUntil = -Infinity
-  private fetchingWing = false
+  private fetchingWing?: Promise<void>
   private retryWing = 0
   private readonly roadside = new Roadside()
   private paused = false
@@ -59,6 +59,21 @@ export class GameAudio {
 
   async preload(): Promise<void> {
     if (!this.closed && !this.muted && this.volume && !this.mix && !this.building) await this.fetch()
+  }
+
+  private requestFlight(ctx: AudioContext, stage: Stage, backoff: number) {
+    return this.fetchingWing ??= loadFlight(ctx).then(bank => {
+      if (!this.closed) this.wing = new FlightMix(stage, bank)
+    }).catch(() => {
+      this.retryWing = ctx.currentTime + backoff
+    }).finally(() => { this.fetchingWing = undefined })
+  }
+
+  /** The Mako briefing can warm the bank while the world is paused.
+   * Never hold the grid. A missed preload can retry on its first frame. */
+  preloadFlight() {
+    if (this.closed || this.muted || !this.volume || this.wing || !this.ctx || !this.stage) return
+    return this.requestFlight(this.ctx, this.stage, 0)
   }
 
   private async prepare(ctx: AudioContext, stage: Stage) {
@@ -173,7 +188,7 @@ export class GameAudio {
   }
 
   /** After update() or replay(), or alone for the first three seconds of
-   * the exhibition podium. Only active flight loads the optional bank. */
+   * the exhibition podium. Ordinary flights load the bank on demand. */
   flight(air: FlightFrame | null | undefined, listener: CameraEar, heading: number, cockpit: boolean, podiumAge?: number) {
     const ctx = this.ctx, stage = this.stage
     if (this.closed || !ctx || !stage || ctx.state !== 'running' || this.paused || this.muted || !this.volume || !this.flightTrim) return
@@ -201,12 +216,7 @@ export class GameAudio {
       }
       this.wing.frame(ctx.currentTime, air, listener, micHeading(listener,heading), cockpit || !!listener.cockpit, trim, this.flightRate)
     } else if (podiumAge===undefined && air.mode && !this.fetchingWing && ctx.currentTime >= this.retryWing) {
-      this.fetchingWing = true
-      void loadFlight(ctx).then(bank => {
-        if (!this.closed) this.wing = new FlightMix(stage, bank)
-      }).catch(() => {
-        this.retryWing = ctx.currentTime + 30
-      }).finally(() => { this.fetchingWing = false })
+      void this.requestFlight(ctx, stage, 30)
     }
   }
 

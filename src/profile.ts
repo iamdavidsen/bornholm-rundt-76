@@ -1,6 +1,7 @@
 import {broadcast} from './audio/radio'
 import {challengeDefs,starsFor,type ChallengeDef} from './race/challenges'
 import {finishRound,readBook,type SeasonBook} from './race/championship'
+import {readTrips,type TripBook} from './race/trips'
 import type {Body} from './drive/spec'
 import {skillReward} from './race/skillPrizes'
 import {setups,type Setup} from './drive/setups'
@@ -66,6 +67,8 @@ export interface Progress {
   total:number
   visited:string[]
   spots:string[]
+  trips:TripBook
+  activeTrip?:string
   chainBest:number
   challenges:Partial<Record<string,number>>
   season:SeasonBook
@@ -84,7 +87,7 @@ export interface Winnings {
 }
 export function fresh():Progress{
   return {cash:3500,owned:['gt'],setups:{},current:0,mileage:0,topSpeed:0,total:0,
-    visited:['fyr'],spots:[],chainBest:0,challenges:{},season:{},records:{},jumps:{},mako:{},position:null,sky:worldPlan(),skies:{},options:{
+    visited:['fyr'],spots:[],trips:{},chainBest:0,challenges:{},season:{},records:{},jumps:{},mako:{},position:null,sky:worldPlan(),skies:{},options:{
       volume:.84,muted:false,radio:0,music:.5,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,spotter:true,skills:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65,air:2
     }}
 }
@@ -104,6 +107,7 @@ export function restore(raw:string):Progress{
   s.total=Math.max(0,num(data.total))
   s.visited=[...new Set(['fyr',...validStrings(data.visited)])]
   s.spots=validStrings(data.spots)
+  Object.assign(s,readTrips(data.trips,data.activeTrip,s.spots))
   if(Number.isSafeInteger(data.chainBest)&&data.chainBest>0&&data.chainBest<=1e8)s.chainBest=data.chainBest
   for(const def of challengeDefs){
     const value=data.challenges?.[def.id]

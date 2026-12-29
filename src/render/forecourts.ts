@@ -1,10 +1,12 @@
 import * as T from 'three/webgpu'
+import type {FixtureContacts} from './fixtureContact'
 import {random,TAU,type XZ} from '../math'
 import type {Island} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
 import type {Towns} from '../world/towns'
 import {commerce,district} from '../world/frontages'
 import {Parts,type Model,type Scatter} from './scatter'
+import {hollyhocks} from './hollyhocks'
 
 const iron=0x323331,cream=0xeedcb6,oak=0x996340,brass=0xb99453,green=0x2d594b
 type Point=[number,number,number]
@@ -134,37 +136,16 @@ function yardGate(){
   return p.build()
 }
 
-function planting(){
-  const p=new Fixture(),rnd=random(708)
-  p.box(0,.151,0,1.512,.331,.478,0x60432f)
-  for(const s of [-1,1]){
-    for(let j=0;j<3;j++)p.box(0,.069+.112*j,s*.253,1.599,.099,.042,0x866349)
-    p.box(s*.774,.176,0,.081,.421,.564,0x936743)
-  }
-  for(let i=0;i<22;i++){
-    const x=(rnd()-.5)*1.384,z=(rnd()-.5)*.381,h=.383+rnd()*.205
-    p.round(x,h,z,.209,.169,.177,i%2?0x587337:0x3e622c)
-    if(i%2===0)p.round(x+.031,h+.158,z,.082,.071,.089,i%4?0xb8313b:0xe78b74)
-    if(i%5===0){
-      p.rail([x,h,z],[x+.026,h+.716,z],.019,0x547239)
-      for(let j=0;j<6;j++){
-        const c=i%2?0xd33c50:0xf3ddd0
-        p.round(x+.07*Math.sin(j*2.7),h+.341+.082*j,z+.067*Math.cos(j*2.7),.074,.069,.073,c)
-      }
-    }
-  }
-  return p.build()
-}
-
 /** Reserve the kerb fixtures first, then fit stalls and moveable details.
  * The existing low street-furniture collision shape is a 1.8-metre bench,
  * matching the width, base and contact height of these small fixtures. */
 export function forecourts(scene:Scatter,material:T.Material,island:Island,towns:Towns,solid:Obstacles,
-  street:XZ[],entrance:(x:number,z:number)=>boolean){
+  street:XZ[],entrance:(x:number,z:number)=>boolean,contact:FixtureContacts){
   const model=(name:string,geometry:T.BufferGeometry,range:number,bounds:number,cap=96)=>
     scene.model(name,[{geometry,material}],range,bounds,cap)
   const bike=model('Steel roadster',bicycle(),65,1.55)
-  const flowers=model('Oak flower trough',planting(),76,1.8)
+  const flowers=model('Oak flower trough',hollyhocks(),76,1.8)
+  const turn=new T.Matrix4().makeRotationY(Math.PI)
   const gate=model('Carriage yard gate',yardGate(),89,1.8)
   const stalls=[model('Market fruit',market(false),132,2.9,32),model('Market produce',market(true),132,2.9,32)]
   const umbrellas=[model('Café • ochre',cafe(false),128,3,32),model('Café • blue',cafe(true),128,3,32)]
@@ -201,7 +182,16 @@ export function forecourts(scene:Scatter,material:T.Material,island:Island,towns
         if(Math.abs(island.height(a,b)-y)>.084||solid.at(a,b,.136)||island.shoulder(a,b)<1.293)return
       }
       const item=scene.place(m,x,y,z,yaw,1,1,1,new T.Color().setScalar(.774+rng()*.284))
-      solid.furniture.add('bench',x,y,z,yaw,(point,rotation)=>scene.move(item,point,rotation))
+      // Occasionally turn a planter end-for-end. Keep the original
+      // collision frame and carry the visual rotation through a tumble.
+      const turnPot=m===flowers&&side<0
+      if(turnPot)item.matrix.multiply(turn)
+      const shade=wide?contact(x,z,yaw,1.49,1.16):m===bike?contact(x,z,yaw,1.12,.315):contact(x,z,yaw,1.46,m===gate?.41:.652)
+      solid.furniture.add('bench',x,y,z,yaw,(point,rotation)=>{
+        scene.move(item,point,rotation)
+        if(turnPot)item.matrix.multiply(turn)
+        shade(point,rotation)
+      })
       reserve({x,z})
     }
     if(apron>2.6){

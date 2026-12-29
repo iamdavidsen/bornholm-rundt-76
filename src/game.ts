@@ -241,7 +241,8 @@ export class Game {
     const sight=this.atlas.exploring
     const action=$<HTMLButtonElement>('[data-action="explore"]')
     action.setAttribute('aria-pressed',String(sight))
-    action.querySelector('span')!.textContent=sight?'Races':'Explore'
+    const travel=this.atlas.travel
+    action.querySelector('span')!.textContent=travel?'Landmarks':sight?'Races':'Explore'
     const trying=this.atlas.challenging
     const challenge=$<HTMLButtonElement>('[data-action="challenges"]')
     challenge.setAttribute('aria-pressed',String(trying))
@@ -249,8 +250,8 @@ export class Game {
     const pin=this.atlas.pin,link=$<HTMLButtonElement>('.pin-link')
     link.setAttribute('aria-pressed',String(pin.active))
     link.querySelector('span')!.textContent=pin.active?'Races':'Quick race'
-    $('.map-hint').textContent=pin.active?'Drag to pan   ·   Click to move the finish':'Drag to pan   ·   Click to set a waypoint'
-    el('map-legend').innerHTML=pin.active?pinLegend(pin):panels.legend(sight,trying)
+    $('.map-hint').textContent=travel?'Select a number to preview a stop':pin.active?'Drag to pan   ·   Click to move the finish':'Drag to pan   ·   Click to set a waypoint'
+    el('map-legend').innerHTML=travel?travel.legend():pin.active?pinLegend(pin):panels.legend(sight,trying)
     this.drawMap()
     this.focused=-1
   }
@@ -377,6 +378,7 @@ export class Game {
     this.pacer.reset()
     document.body.dataset.screen=screen
     this.syncAudio()
+    if(screen==='brief'&&this.event.special?.kind==='mako')void this.audio.preloadFlight()
     if(screen==='play'){
       this.hud.enter()
       if(document.activeElement instanceof HTMLElement)document.activeElement.blur()
@@ -395,7 +397,8 @@ export class Game {
         const i=this.drive.events.findIndex(e=>this.drive.guide?.target.id===e.id)
         this.atlas.select(i>=0?i:this.drive.events.indexOf(this.drive.closest))
         const target=this.drive.guide?.target
-        if(target?.name===airfield.name||(!target&&this.drive.atAirfield))this.atlas.selectPractice()
+        if(target?.trip&&this.drive.trip)this.atlas.selectTrip(this.drive.trip)
+        else if(target?.name===airfield.name||(!target&&this.drive.atAirfield))this.atlas.selectPractice()
         else if(target?.challenge)this.atlas.selectChallenge(this.drive.challenges.sites.findIndex(s=>s.id===target.challenge))
         else if(target?.spot)this.atlas.selectSpot(this.drive.places.findIndex(s=>s.id===target.spot))
         else if(target&&!target.id)this.atlas.custom=target
@@ -836,6 +839,31 @@ export class Game {
       }else this.atlas.challenges()
       this.selectEvent();return
     }
+    if(sc==='map'&&this.atlas.exploring){
+      const a=this.atlas,t=a.travel
+      if(key==='trips'||key==='telemetry'||pad&&key==='camera'){
+        if(t)a.selectSpot(a.selectedSpot)
+        else a.selectTrip(d.tripFor(d.places[a.selectedSpot]))
+        this.selectEvent();this.audio.cue('click');return
+      }
+      if(t){
+        if(key==='depart'||key==='confirm'&&this.focused<0){
+          if(t.trip===d.trip||d.startTrip(t.trip)){this.audio.cue('confirm');this.play()}
+          return
+        }
+        if(key==='parkTrip'){
+          d.pauseTrip()
+          this.audio.cue('back')
+          this.play()
+          return
+        }
+        if(key.startsWith('stop-')||prev||next){
+          if(prev||next)a.selectTrip(d.trips[mod(d.trips.indexOf(t.trip)+dir,d.trips.length)])
+          else a.inspectStop(+key.slice(5))
+          this.selectEvent();this.audio.cue('click');return
+        }
+      }
+    }
     if(key==='explore'&&!r&&(sc==='map'||play||sc==='home')){
       if(sc!=='map'){
         this.screenTo('map')
@@ -1035,8 +1063,9 @@ export class Game {
       if(this.accumulator<2*FIXED_DT)this.poses.remember(d.car,d.session?.entrants??this.cruise.entrants,d.playerChanged)
       this.island.setConditions(this.clock.tick(FIXED_DT))
       const motion=this.inputOverride?.(d)??command
-      const prize=d.jumps.bonus||d.challenges.bonus
+      const prize=d.jumps.bonus||d.challenges.bonus,notice=d.notice
       d.tick(motion)
+      if(d.notice!==notice&&d.notice?.visit)this.audio.cue(d.trip?'gate':'record')
       if(d.session)this.recording?.tape.record()
       if(!d.session){
         this.cruise.tick(d.car,FIXED_DT)
