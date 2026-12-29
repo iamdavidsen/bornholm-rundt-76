@@ -3,7 +3,7 @@ import {worldLocked} from './still'
 import {gust,windPhase} from './wind'
 import * as T from 'three/webgpu'
 import {positionLocal,positionGeometry,uniform,vec3,sin,normalView,faceDirection,smoothstep,cameraPosition} from 'three/tsl'
-import type {Island} from '../world/terrain'
+import {DEPTH,PITCH,STRIDE,WIDTH,type Island} from '../world/terrain'
 import type {Network} from '../world/network'
 import type {Obstacles} from '../world/obstacles'
 import {TAU,random,clamp} from '../math'
@@ -181,6 +181,31 @@ export function meadowTile(island:Island,obstacles:Obstacles,i:number,j:number,g
   const tints=groups.map((rows,index)=>standColours(island,rows,index===4||index===5,index===2||index===3))
   return {used:0,groups,tints,bank:new Float32Array(bank)}
 }
+/** At aircraft altitude the entire field of distant cards can be below
+ * the bottom of the picture. Test that plane against a cylinder containing
+ * the whole batch. A heightfield triangle cannot exceed its highest corner.
+ * The close, shadow-casting grass and the moving track map stay independent. */
+function belowFrame(camera:T.Camera,forward:T.Vector3,island:Island,reach:number){
+  const m=camera.projectionMatrix.elements,w=camera.matrixWorld.elements
+  if(m[11]!==-1)return false
+  const down=(1+Math.abs(m[9]))/Math.abs(m[5])
+  const nx=w[4]+forward.x*down,ny=w[5]+forward.y*down,nz=w[6]+forward.z*down
+  if(ny<=0)return false
+  // Account for travel on either side of a refresh, the sector guard,
+  // two tile radii and wind-bent overhang.
+  const radius=reach+2*5.7+2+2*11.4+4
+  const {x,y,z}=camera.position
+  const ceiling=y-6-radius*Math.hypot(nx,nz)/ny
+  if(ceiling<=0||island.height(x,z)>=ceiling)return false
+  const i0=Math.max(0,Math.floor((x-radius)/PITCH)),i1=Math.min(WIDTH/PITCH,Math.ceil((x+radius)/PITCH))
+  const j0=Math.max(0,Math.floor((z-radius)/PITCH)),j1=Math.min(DEPTH/PITCH,Math.ceil((z+radius)/PITCH))
+  const bound=ceiling/.005 // elevation is stored in 5 mm steps.
+  for(let j=j0;j<=j1;j++)for(let k=j*STRIDE+i0,last=j*STRIDE+i1;k<=last;k++){
+    if(island.elevation[k]>=bound)return false
+  }
+  return true
+}
+
 export async function makeMeadow(island:Island,obstacles:Obstacles,net?:Network){
   const growth=coverGrowth(net)
   const wake=new Wake()
@@ -225,15 +250,22 @@ export async function makeMeadow(island:Island,obstacles:Obstacles,net?:Network)
   wake.attach(bank)
   group.add(bank)
   const cache=new Map<number,GrassTile>()
-  let frame=0,lastX=-1e5,lastZ=-1e5,lastScale=-1
+  let frame=0,lastX=-1e5,lastZ=-1e5,lastY=0,lastScale=-1
   const old=new T.Vector3(),forward=new T.Vector3()
   function update(camera:T.Camera,t:number,scale:number){
     near.update(camera,t,scale)
-    const {x,z}=camera.position
+    const {x,y,z}=camera.position
     camera.getWorldDirection(forward)
-    if((x-lastX)**2+(z-lastZ)**2<32&&lastScale===scale&&old.dot(forward)>.989)return
-    old.copy(forward);lastX=x;lastZ=z;lastScale=scale
-    const end=limit.value=91*scale
+    if((x-lastX)**2+(z-lastZ)**2<32&&Math.abs(y-lastY)<18&&lastScale===scale&&old.dot(forward)>.989)return
+    const range=91*scale
+    if(y>40&&belowFrame(camera,forward,island,range)){
+      for(const mesh of batches)mesh.visible=false
+      bank.visible=false
+      lastScale=-1
+      return
+    }
+    old.copy(forward);lastX=x;lastY=y;lastZ=z;lastScale=scale
+    const end=limit.value=range
     const visible=grassView(camera,forward,end,11.4,5.7)
     const foot=reach.value=Math.min(36,33*scale)
     const close=grassView(camera,forward,foot,.3,5.7)

@@ -12,6 +12,7 @@ import {ContactShadows} from './contact'
 import {makeFarmsteads} from '../world/farmsteads'
 import {createFarmsteads} from './farmsteads'
 import {shapeBeaches} from '../world/beach'
+import {Birds} from './birds'
 import {shapeShore} from '../world/shore'
 import {makeNorth} from '../world/north'
 import {createNorth} from './north'
@@ -82,8 +83,9 @@ export async function createStage(canvas:HTMLCanvasElement,island:Island,net:Net
   const track=createPlayground(island,obstacles)
   const streets=promenade(island,net,towns,obstacles,courtyards)
   obstacles.linkWild(island,flora,geology)
+  const birds=new Birds(island,obstacles,towns.boats)
   const debris=new BreakFX(obstacles.breakables)
-  scene.add(debris.mesh,debris.foliage)
+  scene.add(debris.mesh,debris.foliage,birds.mesh)
   const shadows=new ContactShadows(island)
   scene.add(farms.group,north.group,uplands.group,harbours.group,field.group,track.group,terrain.group,architecture.group,grove.group,shadows.mesh,meadow.group,streets.group,stone.group,roadside.group)
   const visibility=new Visibility(island,towns.plots)
@@ -118,9 +120,10 @@ export async function createStage(canvas:HTMLCanvasElement,island:Island,net:Net
     grove.update(camera,scale,t)
     debris.update(p)
     meadow.update(camera,t,scale)
+    birds.update(camera,t,scale,sky.visibility)
     mirror.render()
     film.render(t,motion)
   }
-  return {film,probe,mirror,headlights,visibility,field,wake:meadow.wake,renderer,backend,scene,camera,terrain,sky,towns,architecture,obstacles,grove,shadows,roadside,resize,render}
+  return {film,probe,mirror,headlights,visibility,field,birds,wake:meadow.wake,renderer,backend,scene,camera,terrain,sky,towns,architecture,obstacles,grove,shadows,roadside,resize,render}
 }
 export type Stage=Awaited<ReturnType<typeof createStage>>

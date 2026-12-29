@@ -165,7 +165,7 @@ export class Trials{
         </section>
         <section>
           <div class="entry"><b class="roundel" style="--paint:${driver.color}"><span>${driver.number}</span></b>
-            <div><small>${driver.team}</small><b>${driver.model}</b></div>${tool('garage','garage','Garage','G')}</div>
+            <div><small>${driver.team} · Factory</small><b>${driver.model}</b></div>${tool('garage','garage','Garage','G')}</div>
           <div class="kicker">${icon('watch')}Race against</div>
           <div class="switches">${cases.map((label,i)=>`<button data-action="opp-${i}" class="${mode===i?'on':''}" ${available[i]?'':'disabled'}>${label}</button>`).join('')}</div>
           <div class="trial-opponent">${run?`<span>${name(run)}</span><b>${stamp(run.time)}</b>`:'Clear course · No ghost'}</div>

@@ -3,7 +3,7 @@
  * Mill and lighthouse locations denote the centre of their towers.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, materialColor, materialEmissive, mix, positionLocal, texture, vec3 } from 'three/tsl'
+import { attribute, materialColor, materialEmissive, mix, positionLocal, texture, vec3, step, varying } from 'three/tsl'
 import { twilight } from './lighting'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
@@ -64,7 +64,6 @@ export interface Architecture {
 
 type Batch = {
   mesh: THREE.InstancedMesh
-  occupancy: THREE.InstancedBufferAttribute
   limewash: THREE.InstancedBufferAttribute
   slots: Int32Array
   count: number
@@ -94,7 +93,7 @@ interface Instance {
   tint: THREE.Color
   wash: THREE.Color
   factor: number
-  rooms: THREE.Vector3
+  rooms: number
   phase: number
   near: boolean
   concealed?: number
@@ -143,11 +142,18 @@ async function atlas(): Promise<THREE.MeshStandardNodeMaterial> {
   })
   // All three occupancy patterns are projected onto the distant façades as
   // well as the near panes. Bind to the house coordinate, never to its slot.
-  const lit = texture(rooms).rgb.dot(attribute('occupancy','vec3')).mul(twilight)
+  // Three can share builds across the full block at eight vertex buffers.
+  // Reserve two for motion matrices, one for tint and one for wall paint
+  // with the active room slot in alpha. Expand before interpolation.
+  const wash = attribute('limewash','vec4')
+  const slot = wash.w
+  const third = step(1.4,slot)
+  const occupancy = varying(vec3(slot.max(0).mul(third.oneMinus()),slot.negate().max(0),slot.mul(.25).mul(third)))
+  const lit = texture(rooms).rgb.dot(occupancy).mul(twilight)
   material.emissiveNode = materialEmissive.add(vec3(1.45,.64,.20).mul(lit))
   // Enamel.r holds the inverse wall mask on both detail levels. Preserve
   // the glass, hand-painted signs, gutters and shutters across a colour change.
-  material.colorNode = materialColor.rgb.mul(mix(attribute('limewash','vec3'),vec3(1),texture(orm).r))
+  material.colorNode = materialColor.rgb.mul(mix(wash.rgb,vec3(1),texture(orm).r))
   material.addEventListener('dispose',()=>rooms.dispose())
   // A row can represent a different house after a frustum or detail change.
   // Project static masonry through the prior camera from its real position.
@@ -162,8 +168,7 @@ function push(batch: Batch, item: Instance, matrix: THREE.Matrix4, moving: boole
   if (changed) {
     batch.slots[slot] = item.id
     batch.mesh.setColorAt(slot, item.tint)
-    batch.occupancy.setXYZ(slot,item.rooms.x,item.rooms.y,item.rooms.z)
-    batch.limewash.setXYZ(slot,item.wash.r,item.wash.g,item.wash.b)
+    batch.limewash.setXYZW(slot,item.wash.r,item.wash.g,item.wash.b,item.rooms)
     batch.colours = true
   }
   if (changed || moving) {
@@ -186,11 +191,8 @@ function commit(batch: Batch) {
     mesh.instanceColor.clearUpdateRanges()
     mesh.instanceColor.addUpdateRange(0, count * 3)
     mesh.instanceColor.needsUpdate = true
-    batch.occupancy.clearUpdateRanges()
-    batch.occupancy.addUpdateRange(0, count * 3)
-    batch.occupancy.needsUpdate = true
     batch.limewash.clearUpdateRanges()
-    batch.limewash.addUpdateRange(0, count * 3)
+    batch.limewash.addUpdateRange(0, count * 4)
     batch.limewash.needsUpdate = true
     batch.colours = false
   }
@@ -240,13 +242,10 @@ export async function loadArchitecture(
       mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
       mesh.instanceColor.setUsage(THREE.StreamDrawUsage)
-      const occupancy = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
-      occupancy.setUsage(THREE.StreamDrawUsage)
-      mesh.geometry.setAttribute('occupancy',occupancy)
-      const limewash = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
+      const limewash = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
       limewash.setUsage(THREE.StreamDrawUsage)
       mesh.geometry.setAttribute('limewash',limewash)
-      const batch: Batch = { mesh, occupancy, limewash, slots: new Int32Array(count).fill(-1), count: 0, matrices: false, colours: false, tail: [], drawn: 0, shadowCount: 0 }
+      const batch: Batch = { mesh, limewash, slots: new Int32Array(count).fill(-1), count: 0, matrices: false, colours: false, tail: [], drawn: 0, shadowCount: 0 }
       if (!near && !landmarks.has(name) && !ships.has(name) && name !== 'farm') {
         // Keep the roof's shadow when the detailed façade switches out.
         // Only a prefix of each batch fits inside the sun's shadow map.
@@ -298,9 +297,11 @@ export async function loadArchitecture(
       cell.bounds.union(bounds)
       cell.reach = Math.max(cell.reach, model.reach)
     }
-    const rooms = new THREE.Vector3()
     const variant = Math.floor(Math.abs(Math.cos(x * .571 + z * .093) * 95231)) % 3
-    rooms.setComponent(variant,.82 + .43 * Math.cos(phase * 2.4))
+    // Brightness lies in [0.39,1.25]. A sign or a two-bit exponent
+    // shift distinguishes the other two patterns without losing precision.
+    const brightness = .82 + .43 * Math.cos(phase * 2.4)
+    const rooms = variant===0 ? brightness : variant===1 ? -brightness : 4*brightness
     cell.entries.push({ id, model, frame, bounds, phase, tint: colour, rooms, wash:new THREE.Color(wash),
       factor: Math.min(1.42, Math.max(.69, scale)), near: false })
   })

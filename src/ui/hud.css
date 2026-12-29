@@ -32,6 +32,18 @@
 .assist,.banner,.nav,#countdown,#marker,#checkpoint,#alert{position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap;display:flex;align-items:center;justify-content:center}
 .assist{flex-direction:column;bottom:var(--marginY);gap:.72rem}
 #invitation{display:flex;align-items:center;background:linear-gradient(110deg,#081b28f7,#0c2532ee);padding:0 1.53rem 0 0;text-align:left;gap:1.12rem;box-shadow:0 .2rem .72rem #0002;border-radius:3px}
+#invitation.duel{padding:.69rem 1.24rem .69rem 1.12rem;gap:1rem}
+#invitation.duel .roundel{font-size:1.38rem}
+#invitation.duel div{margin-right:.48rem}
+#invitation.duel small{margin-bottom:.15rem}
+#invitation.duel div b{font-size:1.09rem}
+#invitation.duel em{font-size:.76rem}
+@media (max-width:760px){
+ #invitation.duel{padding:.56rem .81rem;gap:.79rem}
+ #invitation.duel .roundel{font-size:1.02rem}
+ #invitation.duel div b{font-size:.94rem}
+ #invitation.duel em{font-size:.65rem}
+}
 #invitation:hover{background:var(--ink)}
 #invitation i{display:grid;place-items:center;width:4.7rem;height:4.47rem;background:var(--cat);color:var(--ink);clip-path:polygon(0 0,100% 0,82% 100%,0 100%);padding-right:.4rem;font-size:1.56rem}
 #invitation div{margin-right:1rem}

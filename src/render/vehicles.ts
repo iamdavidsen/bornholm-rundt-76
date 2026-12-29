@@ -8,7 +8,7 @@ import {rollingWheel,wheelProfiles,axleSample} from './rolling'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { abs, attribute, clamp, dot, faceDirection, float, fract, mix, modelViewMatrix, screenCoordinate,
   normalLocal, normalView, normalViewGeometry, positionLocal, positionViewDirection, reference,
-  smoothstep, step, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+  smoothstep, step, texture, uv, vec2, vec3, vec4 } from 'three/tsl'
 
 import {coachworks,coachOrder} from './coach'
 export type VehicleBody = import('../drive/spec').Body
@@ -377,7 +377,7 @@ function paintTable(info:FileInfo,spec:VehicleSpec) {
 /** The bulbs are emissive slots in the normal vehicle draw. The table
  * changes only when the brake pedal or headlamp switch actually moves. */
 class Lamps {
-  readonly plate=uniform(0)
+  plate=0
   readonly texture = lookup('Headlamps and stop lights',64)
   private lastBrake = -1
   private lastSwitch = false
@@ -408,7 +408,7 @@ class Lamps {
     const level=Math.round(THREE.MathUtils.clamp(brake,0,1)*32)
     if (level===this.lastBrake && on===this.lastSwitch) return
     this.lastSwitch=on
-    this.plate.value=on?1:0
+    this.plate=on?1:0
     this.lastBrake=level
     const rear = (on ? .257 : .010) + .728*level/32
     this.set('brake',rear,(.012+.039*level/32)*rear,.003*rear)
@@ -476,7 +476,7 @@ let sharedGrid:ReturnType<typeof gridSurface>|undefined
 /** Hero finishes share the two UV sets, bind-space weather masks and
  * ray-baked cavity shading. The final coating is evaluated in car space,
  * so orange peel, brake dust and glove grain follow every moving part. */
-function finishMaterials(fields:Fields, map:THREE.Texture, orm:THREE.Texture, lamps:Lamps,road:Coating) {
+function finishMaterials(fields:Fields,road:Coating) {
   const panel=(name:string)=>new THREE.MeshPhysicalNodeMaterial({
     name,clearcoat:1,roughness:1,metalness:1,side:THREE.DoubleSide
   })
@@ -486,9 +486,9 @@ function finishMaterials(fields:Fields, map:THREE.Texture, orm:THREE.Texture, la
   const p=positionLocal
   // Skewed local projection is continuous over print seams, hood and flanks.
   const sheet=vec2(p.x.add(p.z.mul(.834)),p.y.sub(p.z.mul(.671)).add(p.x.mul(.108)))
-  const ink=texture(map,uv())
-  const table=texture(orm,uv(1))
-  const bulb=texture(lamps.texture,uv(1)).rgb
+  const ink=reference('userData.race.paint','texture',null) as unknown as THREE.Node<'vec4'>
+  const table=reference('userData.race.table','texture',null) as unknown as THREE.Node<'vec4'>
+  const bulb=(reference('userData.race.lamps.texture','texture',null) as unknown as THREE.Node<'vec4'>).rgb
   const peel=texture(fields.lacquer,sheet.mul(1.39))
   const grain=texture(fields.lacquer,sheet.mul(4.37))
   const wake=texture(fields.spray,sheet.mul(.776))
@@ -563,7 +563,7 @@ function finishMaterials(fields:Fields, map:THREE.Texture, orm:THREE.Texture, la
   const plate=step(.752,uv().y).mul(step(uv().y,.840)).mul(step(.497,uv().x))
     .mul(step(1.84,p.z)).mul(step(abs(p.x),.262)).mul(step(.48,p.y)).mul(step(p.y,.648))
   const spread=float(1).sub(abs(abs(p.x).sub(.123)).mul(2.42)).saturate()
-  trim.emissiveNode=ink.rgb.mul(vec3(.84,.72,.56)).mul(plate).mul(lamps.plate).mul(spread)
+  trim.emissiveNode=ink.rgb.mul(vec3(.84,.72,.56)).mul(plate).mul(reference('userData.race.lamps.plate','float',null)).mul(spread)
     .mul(twilight.mul(.82).add(.08))
   trim.aoNode=ao
   trim.metalnessNode=table.b.mul(powder.mul(-.17).add(1)).mul(crust.oneMinus())
@@ -649,6 +649,16 @@ function finishMaterials(fields:Fields, map:THREE.Texture, orm:THREE.Texture, la
 }
 
 type Finish=ReturnType<typeof finishMaterials>
+let sharedFinish:Finish|undefined
+
+/** Reuse the film shaders on every garage model. As on the race grid,
+ * paint and lamp data come from the current mesh. Clone material state
+ * so each car retains its own environment, visibility and lifetime. */
+function heroFinish(fields:Fields,tile:THREE.Texture):Finish {
+  const panel=sharedFinish??=finishMaterials(fields,roadLayer(tile,reference('userData.race.coating','vec4',null)))
+  return {enamel:panel.enamel.clone(),trim:panel.trim.clone(),optics:panel.optics.clone(),
+    glass:panel.glass.clone(),cabin:panel.cabin.clone()}
+}
 
 const xyz = (v: Point) => new THREE.Vector3().fromArray(v)
 
@@ -763,8 +773,8 @@ export class VehicleVisual {
   private readonly wheelSets=new Map<number,THREE.Mesh[]>()
   private readonly material: THREE.MeshPhysicalNodeMaterial
   private readonly glazing: THREE.MeshPhysicalMaterial
-  private readonly race:{paint:THREE.Texture,table:THREE.Texture,coating:THREE.Vector4,cutoff:number,wheel:THREE.Material['userData']}
-  private readonly coating=uniform(new THREE.Vector4())
+  private readonly race:{lamps:Lamps,paint:THREE.Texture,table:THREE.Texture,coating:THREE.Vector4,cutoff:number,wheel:THREE.Material['userData']}
+  private readonly coating=new THREE.Vector4()
   private readonly finish?: Finish
   private readonly rolling: ReturnType<typeof rollingWheel>
   private readonly orm: THREE.DataTexture
@@ -786,7 +796,6 @@ export class VehicleVisual {
   /** Use loadVehicle() to acquire the shared mesh and texture data. */
   constructor(readonly spec: VehicleSpec, readonly quality: VehicleQuality, private readonly lib: BodyLibrary,
     private readonly paint: PaintRef, readonly livery: THREE.Texture, profiles: THREE.Texture, tile:THREE.Texture, fields?: Fields) {
-    const map=this.livery
     this.nearest=quality==='hero'?0:1
     this.root.name=spec.model+' #'+spec.number+' · '+spec.driver
     this.root.userData.vehicle=spec.id
@@ -795,10 +804,10 @@ export class VehicleVisual {
     this.root.add(this.body)
     this.bulbs=new Lamps(lib.info)
     this.orm=paintTable(lib.info,spec)
-    this.coating.value.set(0,0,spec.wheelbase*.5,spec.length*.5)
-    if(fields)this.finish=finishMaterials(fields,map,this.orm,this.bulbs,roadLayer(tile,this.coating))
-    this.rolling=rollingWheel(spec.body,lib.info.keys,profiles,map,this.orm,this.finish?.trim,this.coating)
-    this.race={paint:map,table:this.orm,coating:this.coating.value,cutoff:0,wheel:this.rolling.userData}
+    this.coating.set(0,0,spec.wheelbase*.5,spec.length*.5)
+    if(fields)this.finish=heroFinish(fields,tile)
+    this.rolling=rollingWheel(spec.body,lib.info.keys,profiles,this.finish?.trim)
+    this.race={lamps:this.bulbs,paint:this.livery,table:this.orm,coating:this.coating,cutoff:0,wheel:this.rolling.userData}
     this.material=new THREE.MeshPhysicalNodeMaterial({
       name:this.root.name+' / paint and trim',clearcoat:1,metalness:1,roughness:1,
       emissive:0xffffff,emissiveMap:this.bulbs.texture,emissiveIntensity:4.15,
@@ -989,8 +998,8 @@ export class VehicleVisual {
     this.brake=pose.brake??this.brake
     this.lights=pose.lights??this.lights
     this.rpm=pose.rpm??this.rpm
-    this.coating.value.x=pose.soil??this.coating.value.x
-    this.coating.value.y=pose.dust??this.coating.value.y
+    this.coating.x=pose.soil??this.coating.x
+    this.coating.y=pose.dust??this.coating.y
     this.glazing.roughness=.127-.048*wetness.value
     this.glazing.clearcoatRoughness=.112-.042*wetness.value
     this.body.position.y=pose.heave??this.body.position.y

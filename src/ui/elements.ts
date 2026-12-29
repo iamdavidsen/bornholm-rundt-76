@@ -1,9 +1,11 @@
 import type {Career} from '../profile'
+import type {VehicleSpec} from '../render/vehicles'
 import {credits,formatDistance,formatTime} from '../math'
 
 const shapes={
   pin:'<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="2.6"/>',
   arrow:'<path d="M3 12h17m-7-7 7 7-7 7"/>',
+  wrench:'<path d="M20.5 8.5a5.9 5.9 0 0 1-7.9 5.45l-6.55 6.56a2.1 2.1 0 0 1-2.99-3l6.58-6.55a5.9 5.9 0 0 1 7.15-7.94l-3.74 3.74.96 2.86 2.85.97 3.55-3.56z"/>',
   rewind:'<path fill="currentColor" stroke="none" d="M21 5v14l-9-6.1V19L2 12 12 5v6.1z"/>',
   travel:'<path d="m3 6 6 6-6 6m8-12 6 6-6 6M21 5v14"/>',
   left:'<path d="m14 5-7 7 7 7"/>',
@@ -23,6 +25,7 @@ const shapes={
   car:'<path d="m3 11 2.5-6h13l2.5 6M2 12l1-1h18l1 1v6H2zM5 18v2m14-2v2M5 14.5h2m10 0h2M4 10 2 9m18 1 2-1"/>',
   garage:'<path d="M2 21V7l10-4 10 4v14m-16 0V10h12v11m-12-7h12M6 18h12"/>',
   settings:'<path d="m8 3 1 2 3-1 1-2 4 1v3l2 2 2-.3 1 4-2 1-1 3 1.6 1.8-3 3-2-1-3 1-1 2-4-1v-3L5 16l-2 .4-1-4L4 11l1-3-1-2z"/><circle cx="12" cy="12" r="3.3"/>',
+  record:'<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="2.64"/><path d="M5.5 11c.41-2.94 2.67-5.22 5.55-5.6M18.5 13c-.41 2.94-2.67 5.22-5.55 5.6"/>',
   sound:'<path d="M3 9h4l5-4v14l-5-4H3zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
   mute:'<path d="M3 9h4l5-4v14l-5-4H3zm13 0 6 6m-6 0 6-6"/>',
   full:'<path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/>',
@@ -58,10 +61,12 @@ const shapes={
   mist:'<path d="M4 10a3.3 3.3 0 0 1 3.3-3.3 5.1 5.1 0 0 1 9.8.8A3 3 0 0 1 20 10M2 13h15m4 0h1M5 17h16M3 21h5m4 0h6"/>',
   damp:'<path d="M12 2c2.4 4.4 6 7.2 6 11a6 6 0 1 1-12 0c0-3.8 3.6-6.6 6-11ZM2 21h20M9 13a3 3 0 0 0 2.2 3"/>',
   breeze:'<path d="M3 8h9a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-3-3M4 16h10a3 3 0 1 1-3 3"/>',
+  aircraft:'<path d="M12 2c1 0 1.65 2.45 1.65 4.8v1.35L22 14v2l-8.5-2.95v5.1l2.5 2.4V22l-4-1.1L8 22v-1.45l2.5-2.4v-5.1L2 16v-2l8.35-5.85V6.8C10.35 4.45 11 2 12 2Z"/>',
   cameraView:'<path d="M2 6h13v13H2zm13 4 7-4v13l-7-4"/>'
 }
 export type SymbolName=keyof typeof shapes
 export const icon=(name:SymbolName)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[name]}</svg>`
+export const roundel=(v:VehicleSpec)=>`<b class="roundel" style="--paint:${v.color}"><span>${v.number}</span></b>`
 export const bars='<i class="bars"></i>'
 export const flag='<svg class="flag" viewBox="0 0 37 28" aria-label="Denmark"><path fill="#cf112e" d="M0 0h37v28H0z"/><path stroke="white" fill="none" stroke-width="4" d="M14 0v28M0 14h37"/></svg>'
 export const kbd=(key:string)=>`<kbd>${key}</kbd>`

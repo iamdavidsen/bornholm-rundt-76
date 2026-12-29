@@ -15,7 +15,9 @@ const clear = { damp: 0, rain: 0, mist: 0, night: 0 }
 const lane = (width: number) => clamp(width * .26, 2.45, 3.15)
 type Leg = { edge: Road, forward: boolean }
 type Point = RouteSample & { pace: number, junction: number }
-type Entry = { id: number, car: Car }
+// Expose the travelled ribbon for same-road challenges. Its owner alone
+// advances the trip and consumes the traffic random stream.
+type Entry = { id:number, car:Car, readonly s:number, readonly trip:{readonly line:readonly RouteSample[]} }
 
 function tangent({ edge, forward }: Leg, end: boolean) {
   const line = edge.line

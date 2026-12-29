@@ -1,3 +1,4 @@
+import {setupSpec,setups,type Setup} from '../drive/setups'
 import type {Career,Location} from '../profile'
 import {Car,FIXED_DT,type DriveInput} from '../drive/physics'
 import type {Island} from '../world/terrain'
@@ -72,7 +73,7 @@ export class Drive {
     this.places=sights(net)
     const start=this.events[0]
     this.closest=start
-    this.car=new Car(career.car.body)
+    this.car=new Car(career.car.body,setupSpec(career.car.body,career.tune()))
     const saved=career.data.position
     const location=saved&&island.height(saved.x,saved.z)>island.waterline(saved.x,saved.z)+.7&&!obstacles.at(saved.x,saved.z,2.4)?saved:this.spawn(start,19)
     this.lastSafe={...location}
@@ -199,10 +200,11 @@ export class Drive {
   }
   /** A test drive never changes the purchased car, saved position or
    * personal records. Restore the exact free-roam car on return. */
-  tryVehicle(id:number,area=0){
-    if(this.session||this.trial||!VEHICLES[id]||!testAreas[area])return false
+  tryVehicle(id:number,area=0,setup?:Setup){
+    if(this.session||this.trial||!VEHICLES[id]||!testAreas[area]||setup!==undefined&&!setups.includes(setup))return false
     this.trial={id,area,time:120,guide:this.guide,roadCar:this.car,damage:this.obstacles.breakables.down.length}
-    this.car=new Car(VEHICLES[id].body)
+    const body=VEHICLES[id].body
+    this.car=new Car(body,setupSpec(body,setup??this.career.tune(body)))
     this.guide=null
     this.testStart(area)
     return true
@@ -278,11 +280,12 @@ export class Drive {
     this.save()
     return true
   }
-  switchVehicle(id:number){
-    if(this.session||this.trial||!this.career.select(id))return false
+  switchVehicle(id:number,setup?:Setup){
+    if(this.session||this.trial||!this.career.select(id,setup))return false
     const c=this.car
     const parked=c.y<this.island.waterline(c.x,c.z)+.45||this.obstacles.at(c.x,c.z,2.41)?this.lastSafe:c
-    this.car=new Car(this.career.car.body).reset(parked.x,parked.z,parked.heading,this.island.ground)
+    const body=this.career.car.body
+    this.car=new Car(body,setupSpec(body,this.career.tune())).reset(parked.x,parked.z,parked.heading,this.island.ground)
     this.car.controls.parked=true
     this.clearMeters()
     this.playerChanged++
@@ -314,6 +317,11 @@ export class Drive {
     const event=this.session.event
     const p=this.session.result?sample(event.line,event.length-2,1.9):this.spawn(event)
     this.session=null
+    if(this.watch&&this.career.tune()!=='factory'){
+      // Time trials are homologated. Refit the player's free-roam car on exit.
+      const body=this.car.body
+      this.car=new Car(body,setupSpec(body,this.career.tune()))
+    }
     this.watch=null
     this.car.reset(p.x,p.z,p.heading,this.island.ground)
     this.car.controls.parked=true

@@ -17,7 +17,7 @@ try{
     for(let i=0;i<count;i++){g.render(step);g.frameCounter++;await new Promise(requestAnimationFrame)}
     const p=g.playback,cam=g.stage.camera
     return {screen:g.screen,t:p?.time,rate:p?.rate,angle:p?.mode,eye:cam.position.toArray(),lens:cam.fov,
-      tripod:g.broadcast?.mic.tripod,air:g.airshow.air?.time}
+      tripod:g.broadcast?.mic.tripod,air:g.airshow.air?.time,wing:g.airborne,flight:g.skyCam.label,trim:g.audio.flightTrim}
   },{step,count})
   const snap=async label=>{
     const data=await render()
@@ -108,6 +108,18 @@ try{
     const shot=await snap(name)
     assert.equal(shot.angle,(i+1)%5)
   }
+  await press('x')
+  const wing=await snap('flyby')
+  assert.ok(wing.wing&&wing.flight)
+  await press('ArrowRight')
+  const preview=await render(.125)
+  assert.ok(preview.wing&&Math.abs(preview.t-wing.t-5)<1e-4)
+  await press('Space')
+  const roll=await render(.05,112)
+  assert.ok(roll.wing&&roll.rate===1.5&&roll.flight!==preview.flight)
+  assert.equal(roll.trim,.82)
+  await press('Space')
+  await snap('wing')
   await press('v')
   assert.ok(await page.locator('.telecast').isHidden())
   await snap('clean')
@@ -117,6 +129,12 @@ try{
     await page.setViewportSize({width,height})
     await snap('size-'+width)
   }
+  await click('wing')
+  assert.equal((await render()).wing,false)
+  await page.evaluate(()=>window.game.action('garage',true))
+  assert.equal((await render()).wing,true)
+  await press('c')
+  assert.equal((await render()).wing,false)
   await click('line')
   assert.ok(Math.abs((await render()).t-(race.result.time-8))<.001)
   await seek(race.result.time-.15)

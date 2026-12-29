@@ -1,3 +1,4 @@
+import { IslandRadio } from './radio'
 import type { Car } from '../drive/physics'
 import type { Airspace } from '../race/airspace'
 import { FlightMix, loadFlight } from './flight'
@@ -16,6 +17,7 @@ export type { RoadSurvey }
  * a click, keydown or touch handler. The engine is silent until the first update.
  */
 export class GameAudio {
+  readonly radio=new IslandRadio()
   private ctx?: AudioContext
   private files?: Promise<Files | undefined>
   private building?: Promise<void>
@@ -71,6 +73,7 @@ export class GameAudio {
       // Do this before the first await: browsers consume the activation on this task.
       const unlocked = ctx.state === 'running' ? undefined : ctx.resume()
       const stage = this.stage ??= new Stage(ctx, this.muted ? 0 : this.volume, this.paused)
+      this.radio.attach(ctx,stage.ui)
       if (!this.mix && !this.muted && this.volume) {
         this.building ??= this.prepare(ctx, stage).finally(() => { this.building = undefined })
       }
@@ -120,6 +123,7 @@ export class GameAudio {
     this.lastCut = this.scrubUntil = -Infinity
     const now=this.ctx.currentTime
     this.mix?.frame(now, player, others, options)
+    this.radio.mix(player.brake,Math.abs(player.slip)+player.skid,player.shiftTime>0)
     if(this.venues)this.venues.frame(now,player,options)
     else if(this.stage && this.mix?.banks[2] && now>=this.venuesAfter){
       // The decoded rain bank confirms Opus support. Leave distant
@@ -138,7 +142,7 @@ export class GameAudio {
 
   /** Supply a world-space camera measured in race seconds. On a seek,
    * start a fresh sound field instead of replaying intervening events. */
-  replay(player: Car, others: readonly Car[], ear: CameraEar, rate: number, cut: boolean) {
+  replay(player: Car, others: readonly Car[], ear: CameraEar, rate: number, cut: boolean, airborne = false) {
     if (this.paused || this.muted || !this.volume || this.ctx?.state !== 'running' || this.closed) return
     const now=this.ctx.currentTime
     if (this.venues?.busy) this.venues.clear(now)
@@ -158,7 +162,7 @@ export class GameAudio {
     // FlightMix itself detects a jump or reversal of the recording clock.
     this.flightRate=rate
     const distance=Math.hypot(player.x-ear.x,player.y-ear.y,player.z-ear.z)
-    this.flightTrim=Math.min(.82,.22+.71*trackLevel(distance,true))
+    this.flightTrim=airborne?.82:Math.min(.82,.22+.71*trackLevel(distance,true))
     this.mix?.replay(now,player,others,ear,rate,cut)
   }
 
@@ -192,6 +196,7 @@ export class GameAudio {
   dispose() {
     if (this.closed) return
     this.closed = true
+    this.radio.dispose()
     if (this.ctx) {
       this.clear()
       void this.ctx.close().catch(() => undefined)

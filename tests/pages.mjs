@@ -45,6 +45,15 @@ for(const data of ['terrain','stone','trees']){
   assert.ok(gunzipSync(readFileSync(resolve(root,name))).length>100000,name)
 }
 for(const name of ['world/routes.json','sound/island.wav','sound/paddock.wav','sound/rain.ogg','sound/venues.ogg','world/baltic.hdr'])assert.ok(assets.has(name),name)
+for(const track of ['sprint','signal','vortex','still']){
+  const name='radio/'+track+'.ogg'
+  assert.ok(assets.has(name),name)
+  const data=readFileSync(resolve(root,name))
+  assert.equal(data.toString('ascii',0,4),'OggS',name)
+  const head=data.indexOf('OpusHead')
+  assert.ok(head>0&&head<80&&data[head+9]===2,name+' stereo Opus')
+  assert.equal(data.readUInt32LE(head+12),48000,name)
+}
 assert.equal([...assets].filter(x=>/^cars\/.*\.glb$/.test(x)).length,10)
 for(const name of ['cars/rolling.webp','cars/soiling.webp','world/hedgerow.webp','world/swell.webp',
     'flight/liveries.webp','flight/plumes.webp','defence/felt.webp','flotilla/deck.webp',

@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import {Fn,atan,attribute,float,floor,mix,modelViewMatrix,normalView,positionGeometry,positionLocal,
-  positionPrevious,reference,smoothstep,texture,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+  positionPrevious,reference,smoothstep,texture,uniform,vec2,vec3,vec4} from 'three/tsl'
 import {wetness} from './lighting'
 import type {VehicleBody} from './vehicles'
 
@@ -29,15 +29,17 @@ export function axleSample(target:T.Vector3,side:number,delta:number,omega:numbe
 }
 
 type WheelGraph=Pick<T.MeshStandardNodeMaterial,
-  'positionNode'|'normalNode'|'colorNode'|'metalnessNode'|'roughnessNode'|'aoNode'>
+  'positionNode'|'normalNode'|'colorNode'|'metalnessNode'|'roughnessNode'|'aoNode'> & Partial<Pick<T.MeshPhysicalNodeMaterial,
+  'clearcoatNode'|'clearcoatNormalNode'|'clearcoatRoughnessNode'>>
 const sharedGrid=new WeakMap<T.Texture,WheelGraph>()
+const sharedHero=new WeakMap<T.Texture,WheelGraph>()
 
 /** Keep each wheel's true mesh, pivot, tyre and lighting. Sample the radial
  * exposure of the actual spokes and sidewall instead of dragging a
  * straight line through the hub in post. No extra wheel meshes or draws.
  * The pre-integrated layers are in tools/vehicle/rolling.mjs. */
 export function rollingWheel(kind:VehicleBody,keys:string[],profiles:T.Texture,
-  paint:T.Texture,orm:T.Texture,source?:T.MeshPhysicalNodeMaterial,coating?:T.Node<'vec4'>){
+  source?:T.MeshPhysicalNodeMaterial){
   const wheel=source?.clone()??new T.MeshStandardNodeMaterial({side:T.DoubleSide})
   wheel.name='Turned rims and sidewalls'
   const id=families.indexOf(kind)
@@ -46,14 +48,13 @@ export function rollingWheel(kind:VehicleBody,keys:string[],profiles:T.Texture,
     const n=Math.max(0,keys.indexOf(key))
     return new T.Vector2((1568+64*(n%8))/2048,(1568+64*Math.floor(n/8))/2048)
   }
-  // Share shader nodes across the grid. Each driver owns the material
-  // so retiring one car leaves every other driver's environment intact.
-  if(!source){
-    wheel.userData={cell:cellCoord,wheelpaint:centre('wheelpaint'),bronze:centre('bronze')}
-    const graph=sharedGrid.get(profiles)
-    if(graph)return Object.assign(wheel,graph)
-    coating=reference('userData.race.coating','vec4',null)
-  }
+  // One shared wheel graph for the grid and another for the film finish.
+  // Keep the material and livery coordinates private to each driver.
+  const programs=source?sharedHero:sharedGrid
+  wheel.userData={cell:cellCoord,wheelpaint:centre('wheelpaint'),bronze:centre('bronze')}
+  const graph=programs.get(profiles)
+  if(graph)return Object.assign(wheel,graph)
+  const coating=reference('userData.race.coating','vec4',null)
   const sample=reference('userData.roll','vec3',null)
   const p=positionGeometry
   const span=sample.x.mul(wheelExposure)
@@ -83,14 +84,13 @@ export function rollingWheel(kind:VehicleBody,keys:string[],profiles:T.Texture,
   // Car families use different cells of the same profile and livery
   // sheets. Supply those coordinates as data so the grid can share
   // one wheel program across all rival body shapes.
-  const cell=source?uniform(cellCoord):reference('userData.race.wheel.cell','vec2',null)
+  const cell=reference('userData.race.wheel.cell','vec2',null)
   const u=theta.mul(254).add(cell.x).div(512)
   const v=r.mul(128/.4096).clamp(.5,127.5).add(cell.y).add(layer.mul(128)).div(3200)
   const a=texture(profiles,vec2(u,v))
   const b=texture(profiles,vec2(u,v.add(128/3200)))
   const band=mix(a,b,exposure.sub(layer))
   const swatch=(key:string)=>{
-    if(source)return texture(paint,uniform(centre(key))).level(float(0)).rgb
     const center=reference('userData.race.wheel.'+key,'vec2',null)
     const ink=reference('userData.race.paint','texture',null).context({
       getUV:()=>center,getTextureLevel:()=>float(0)
@@ -102,9 +102,9 @@ export function rollingWheel(kind:VehicleBody,keys:string[],profiles:T.Texture,
   const hue=neutral.add(swatch('wheelpaint').mul(band.g)).add(swatch('bronze').mul(band.b))
   const alloy=band.a
   const tyre=smoothstep(.15,.43,alloy).oneMinus()
-  const colour=source ? texture(paint,uv()) : reference('userData.race.paint','texture',null) as unknown as T.Node<'vec4'>
+  const colour=reference('userData.race.paint','texture',null) as unknown as T.Node<'vec4'>
   const ink=colour.rgb.mul(attribute('color','vec3'))
-  const code=source ? texture(orm,uv(1)) : reference('userData.race.table','texture',null) as unknown as T.Node<'vec4'>
+  const code=reference('userData.race.table','texture',null) as unknown as T.Node<'vec4'>
   const base=(source?.colorNode as T.Node<'vec3'>|undefined)??ink
   const metal=(source?.metalnessNode??code.b) as T.Node<'float'>
   const rough=(source?.roughnessNode??code.g) as T.Node<'float'>
@@ -128,16 +128,20 @@ export function rollingWheel(kind:VehicleBody,keys:string[],profiles:T.Texture,
   // The rolling film follows radius, so a dirty sidewall stays stable
   // when the shutter has integrated several spokes into a single band.
   const edge=smoothstep(.15,.256,r).mul(smoothstep(.293,.354,r).oneMinus())
-  const load=(coating?.x??float(0)).mul(edge.mul(.32).add(.135))
-  const earth=mix(vec3(.073,.046,.026),vec3(.236,.161,.083),coating?.y??float(0))
+  const load=coating.x.mul(edge.mul(.32).add(.135))
+  const earth=mix(vec3(.073,.046,.026),vec3(.236,.161,.083),coating.y)
   wheel.colorNode=mix(clean,earth,load)
   wheel.metalnessNode=mix(metal,alloy.mul(.91),fade).mul(load.oneMinus())
   wheel.roughnessNode=mix(rough,alloy.mul(-.326).add(.625)
     .mul(wetness.mul(tyre).mul(.36).oneMinus()),fade)
   wheel.aoNode=mix((source?.aoNode??float(1)) as T.Node<'float'>,float(.88),fade)
-  if(!source){
-    const {positionNode,normalNode,colorNode,metalnessNode,roughnessNode,aoNode}=wheel
-    sharedGrid.set(profiles,{positionNode,normalNode,colorNode,metalnessNode,roughnessNode,aoNode})
+  const {positionNode,normalNode,colorNode,metalnessNode,roughnessNode,aoNode}=wheel
+  const shared:WheelGraph={positionNode,normalNode,colorNode,metalnessNode,roughnessNode,aoNode}
+  if(wheel instanceof T.MeshPhysicalNodeMaterial){
+    shared.clearcoatNode=wheel.clearcoatNode
+    shared.clearcoatNormalNode=wheel.clearcoatNormalNode
+    shared.clearcoatRoughnessNode=wheel.clearcoatRoughnessNode
   }
+  programs.set(profiles,shared)
   return wheel
 }

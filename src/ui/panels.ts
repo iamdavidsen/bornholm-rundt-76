@@ -1,3 +1,5 @@
+import {setupName} from './workshop'
+import {broadcast} from '../audio/radio'
 import {routeBadge} from './routeBadge'
 import {pinCard} from './pin'
 import {surfaceName} from '../race/pinCourse'
@@ -9,16 +11,15 @@ import type {IslandClock} from '../race/sky'
 import {categories,type Event as RaceEvent} from '../race/events'
 import type {Career} from '../profile'
 import {jumpTargets,difficulty,catalog,showroom,airModes,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames} from '../profile'
-import {VEHICLES,type VehicleSpec} from '../render/vehicles'
+import {VEHICLES} from '../render/vehicles'
 import {SPECS} from '../drive/spec'
 import {distance,formatTime,credits} from '../math'
 import type {Atlas} from './atlas'
 import {airfield} from '../world/airfield'
-import {icon,button,kbd,bars,flag,tool,back,bank,money,ordinal,title,jumpDistance,optDistance,optSpeed,stamp,type SymbolName} from './elements'
+import {icon,button,kbd,bars,roundel,flag,tool,back,bank,money,ordinal,title,jumpDistance,optDistance,optSpeed,stamp,type SymbolName} from './elements'
 
-const topBar=(career:Career)=>`<div class="topbar">${back()}${bank(career)}</div>`
+const topBar=(career:Career,id:number)=>`<div class="topbar garage-tools">${back()}<div>${button('workshop',setupName[career.tune(VEHICLES[id].body)]+' setup','wrench','T','fit-link','Workshop')}${bank(career)}</div></div>`
 const control=(key:string,name:string)=>`<div>${kbd(key)}<span>${name}</span></div>`
-const roundel=(v:VehicleSpec)=>`<b class="roundel" style="--paint:${v.color}"><span>${v.number}</span></b>`
 const stats=(value:string,label:string)=>`<div><small>${label}</small><b>${value}</b></div>`
 const prize=(career:Career,event:RaceEvent)=>career.prize(event).total
 const forward=(name:string,text:string,extra='Enter')=>button(name,text,'arrow',extra,'primary')
@@ -26,7 +27,7 @@ export function home(career:Career){
   const c=career.car
   return `
   <div class="shade main-shade"></div>
-  <div class="home-actions">${tool('mute',career.options.muted?'mute':'sound','Audio on or off','N')}${tool('settings','settings','Settings','O')}${tool('fullscreen','full','Full screen','F')}</div>
+  <div class="home-actions">${button('radio',career.options.radio?broadcast[career.options.radio].name:'Radio','record','F2','tool radio-button','Radio · Next track (F2)')}${tool('mute',career.options.muted?'mute':'sound','Audio on or off','N')}${tool('settings','settings','Settings','O')}${tool('fullscreen','full','Full screen','F')}</div>
   <div class="home">
     <div class="kicker mast-label">${bars}<span>Svaneke</span><i>/</i> Danmark ${flag}</div>
     <h1>Bornholm<br>Rundt <em>’76</em></h1>
@@ -65,12 +66,12 @@ export function garage(career:Career,id:number,confirm=false){
     const gradient='linear-gradient(112deg,'+v.color+' 42%,'+v.stripe+' 43% 55%,'+v.accent+' 56% 65%,'+v.color+' 66%)'
     return `<button data-action="colour-${v.id}" class="chip ${v.id===id?'active':''}" style="--livery:${gradient}" title="${v.team} · ${v.number}" aria-label="${v.team} number ${v.number}"><span>${v.number}</span></button>`
   }).join('')
-  return `<div class="shade garage-shade"></div>${topBar(career)}
+  return `<div class="shade garage-shade"></div>${topBar(career,id)}
     <div class="garage-info">
       ${title(car.model,'Garage &nbsp; / &nbsp; '+String(showroom.indexOf(model)+1).padStart(2,'0')+' of '+showroom.length+' &nbsp; / &nbsp; '+cat.tag)}
       <p>${cat.description}</p>
       <div class="specs">${stats(s.drive,'Drive')}${stats(s.power+' kW','Wheel power')}${stats(credits(s.mass)+' kg','Weight')}</div>
-      <div class="barspec">
+      <div class="barspec">${career.tune(model)==='factory'?'':'<small class="stock-tip">Factory performance</small>'}
         ${bar('Top speed',cat.top/3,speed(cat.top),'Flat asphalt at full throttle')}
         ${bar('0–'+speed(100),100-(cat.launch-4)*18,cat.launch.toFixed(2)+' s','Standing start on dry asphalt')}
         ${bar('Road grip',cat.grip/1.4*100,cat.grip.toFixed(2)+' g','Cornering on dry asphalt from '+speed(165))}
@@ -100,7 +101,7 @@ export function eventDetails(d:Drive,e:RaceEvent,full=false){
   const surface=e.special?.kind==='pin'?surfaceName(e.length,e.special.gravel):e.kind==='cross'?(e.terrain==='sand'?'Sand':'Fields'):
     e.kind==='rally'?'Gravel':e.kind==='tour'?'Mixed':'Road'
   return `<div class="event-copy" style="--cat:${a.color}">
-    <div class="tag">${icon(e.kind)}${e.special?.kind==='pin'?'Quick race':a.name}<i>/</i>${e.place}</div>
+    <div class="tag">${icon(e.kind)}${e.special?.kind==='pin'?e.rival!==undefined?'Head to head':'Quick race':a.name}<i>/</i>${e.place}</div>
     <h3>${e.name}</h3>
     <p>${e.description}</p>
     <div class="specs">
@@ -217,12 +218,16 @@ export function liningUp(d:Drive,e:RaceEvent){
 }
 export function brief(d:Drive,e:RaceEvent){
   const v=d.career.car
+  const duel=e.special?.kind==='pin'&&e.rival!==undefined?VEHICLES[e.rival]:undefined
   return `<div class="veil"></div><div class="dialog racecard">
     <div class="pane-title">${back()}${bank(d.career)}</div>
     <div class="brief-grid">
       <div>${eventDetails(d,e,true)}${elevation(d,e)}</div>
       <div class="right-pane">
-        <div class="entry">${roundel(v)}<div><small>${v.team}</small><b>${v.model}</b></div>${tool('garage','garage','Garage','G')}</div>
+        ${duel?`<div class="duel-grid">
+          <div class="entry">${roundel(v)}<div><small>You · ${setupName[d.career.tune()]}</small><b>${v.model}</b></div></div>
+          <div class="entry">${roundel(duel)}<div><small>${duel.driver}</small><b>${duel.model}</b></div></div>
+        </div>`:`<div class="entry">${roundel(v)}<div><small>${v.team} · ${setupName[d.career.tune()]}</small><b>${v.model}</b></div>${tool('garage','garage','Garage','G')}</div>`}
         ${rivals(d.career)}
         ${timing(d.career.forecast(e.id),'Start conditions')}
         <div class="grid-entry">${forward('start','Start race')}${e.special?.kind==='pin'?'':button('trials','Time trials','watch','U','bare')}</div>
@@ -266,20 +271,21 @@ export function controls(pad:boolean,manual=false){
     ${control(pad?'X':'R','Recover car')}
     ${pad?'':control('K / L / Z','Practice / Explore / Challenges')}
     ${control(pad?'Menu':'Esc / P','Pause')}
-    ${pad?control('Right stick','Look around'):control('T / F3','Telemetry / Graphics stats')+control('V','Photo mode')+control('I / J','Time preset / Weather')+control('H / N','Headlights / Mute')}
+    ${pad?control('Right stick','Look around'):control('T / F3','Telemetry / Graphics stats')+control('V','Photo mode')+control('I / J','Time preset / Weather')+control('H / N','Headlights / Mute')+control('F2','Radio · Next track')}
   </div>`
 }
 export function pause(d:Drive,pad:boolean,help=false){
   const r=d.session
   return `<div class="veil"></div><div class="dialog wide"><div class="pause-main">
     ${title(help?'How to play':'Paused',r?r.event.name:d.town+' &nbsp; / &nbsp; Free roam')}
-    ${help?`<div class="help"><p>Drive to a pair of event flags and press <strong>${pad?'A':d.career.options.manual?'Enter':'E'}</strong> to line up. Follow the arrows through each checkpoint. Brake when the arrows turn red.</p>
+    ${help?`<div class="help"><p>Drive to a pair of event flags and press <strong>${pad?'A':d.career.options.manual?'Enter':'E'}</strong> to line up. Catch another driver in free roam and press the same button to challenge them. Follow the arrows through each checkpoint. Brake when the arrows turn red.</p>
     <p>Brake before a bend. Turn in, then add power to slide the rear of a rear-drive car. Ease off or steer into the slide to catch it. Choose Assisted in Settings for help with braking.</p>
     <p>Race a ghost in Time Trials ${pad?'from Championships':'with U'}. Finish races to earn kroner for new cars. Open Championships ${pad?'from Pause':'with Y'} to compete for driver and team titles. Points are 10, 7, 5, 3, 2 and 1.</p>
     <p>Open Explore ${pad?'on the map':'with L'} to find ${d.places.length} landmarks. Each discovery earns 450 kr. Visit race starts and landmarks to unlock fast travel.</p>
+    <p>Open the Garage and press ${pad?'Y':'T'} to tune a car for road, gravel or slides. Test a setup before you buy. Time trials use the factory setup.</p>
     <p>Press X on the island map for a Quick race. Pick a finish, choose a route and set the grid. Follow closely on straights for a slipstream, then pull out to pass.</p>
     <p>Press ${pad?'LB':'Backspace'} in a race to rewind. Pick your moment and press ${pad?'A':'Enter'} to drive again. Time trials run without rewind.</p>
-    <p>Press ${pad?'Y':'V'} on a result screen to watch the replay. ${pad?'A':'Space'} pauses and ${pad?'Y':'C'} changes cameras. In Settings, choose Air show for Invasion, Flypast or Off.</p>
+    <p>Press ${pad?'Y':'V'} on a result screen to watch the replay. ${pad?'A':'Space'} pauses and ${pad?'Y':'C'} changes cameras. Press ${pad?'LB':'X'} to follow the aircraft. In Settings, choose Air show for Invasion, Flypast or Off.</p>
     <p>Open Challenges ${pad?'on the map':'with Z'} for speed traps and drift zones. Approach either end and race through both gates. New stars pay up to 1,400 kr per site.</p></div>`:''}
     <div class="action-list">
       ${forward('back',help?'Back':'Resume')}
@@ -293,39 +299,62 @@ export function pause(d:Drive,pad:boolean,help=false){
 }
 const switcher=(label:string,key:string,value:string,sub='')=>`<div class="setting"><div><b>${label}</b>${sub?'<small>'+sub+'</small>':''}</div>
   <div class="arrows">${tool(key+'Prev','left','Previous '+label)}<strong>${value}</strong>${tool(key+'Next','right','Next '+label)}</div></div>`
-const slider=(label:string,key:string,value:number)=>`<label class="setting"><b>${label}</b><input type="range" min="0" max="100" value="${Math.round(value*100)}" data-slider="${key}"></label>`
-export function settings(d:Drive,backend:string,qualityInfo:string,clock:IslandClock){
+const slider=(label:string,key:string,value:number)=>`<label class="setting"><b>${label}</b><span class="meter">
+  <span>${Math.round(value*100)}%</span><input type="range" min="0" max="100" aria-label="${label}" value="${Math.round(value*100)}" data-slider="${key}"></span></label>`
+const trackInfo=(id:number,failed:boolean)=>failed?'Audio unavailable':id?broadcast[id].film+' · F2 next':'Press F2 to play'
+export function trackLabel(id:number,failed:boolean){
+  const badge=document.querySelector<HTMLElement>('.radio-button span')
+  if(badge)badge.textContent=failed?'Unavailable':id?broadcast[id].name:'Radio'
+  const node=document.getElementById('radio-line')
+  if(!node)return
+  node.querySelector('strong')!.textContent=broadcast[id].name
+  node.querySelector('small')!.textContent=trackInfo(id,failed)
+}
+export function settings(d:Drive,backend:string,qualityInfo:string,clock:IslandClock,failed=false){
   const c=d.career,o=c.options
   return `<div class="veil"></div><div class="dialog settings-sheet">
     <div class="pane-title">${back()}<div class="shortcuts">${d.session||d.trial?'':button('saves','Career save','save','','bare')}${button('credits','Credits','info','','bare')}</div></div>
+    <div class="options-heading">
+      <h2>Settings</h2>
+      <div class="settings-data">
+        ${stats(optDistance(c.data.mileage,c),'Driven')}
+        ${stats(optSpeed(c.data.topSpeed,c)+' '+o.units,'Top speed')}
+      </div>
+    </div>
     <div class="options-cols">
-      <div>
-        ${title('Settings','Bornholm Rundt ’76')}
+      <section>
+        <h3>${icon('cameraView')}Display</h3>
         ${switcher('Graphics','quality',qualityNames[o.quality],backend+' · '+qualityInfo)}
         ${switcher('Resolution','resolution',scaleNames[o.resolution])}
-        ${timing(clock.live,clock.locked?'Race forecast':'Time & weather',clock.locked)}
         ${slider('Lamp bloom','bloom',o.bloom)}
         ${slider('Camera motion','motion',o.motion)}
         ${switcher('Camera','view',cameraNames[o.view])}
-        ${switcher('Racing line','guide',o.racingLine?'On':'Off')}
         ${switcher('Speed units','units',o.units)}
-        ${switcher('Race cues','spotter',o.spotter?'On':'Off','Blind spots and slipstream')}
-      </div>
-      <div>
-        ${rivals(c,!!d.session)}
+      </section>
+      <section>
+        <h3>${icon('wheel')}Driving</h3>
         ${switcher('Handling','assist',handlingModes[o.handling].name,handlingModes[o.handling].tip)}
         ${switcher('Steering','steering',steeringModes[o.steering].name,steeringModes[o.steering].tip)}
         ${switcher('Gearbox','gearbox',o.manual?'Manual':'Auto',o.manual?'Q / E or D-pad ↓ / ↑ · Auto clutch':'')}
+        ${switcher('Racing line','guide',o.racingLine?'On':'Off')}
+        ${switcher('Race cues','spotter',o.spotter?'On':'Off','Blind spots and slipstream')}
+        ${rivals(c,!!d.session)}
+      </section>
+      <section>
+        <h3>${icon('sound')}Island & sound</h3>
+        ${timing(clock.live,clock.locked?'Race forecast':'Time & weather',clock.locked)}
+        ${switcher('Air show','air',airModes[o.air],['Quiet skies','Jets and ships','Aerial battles and ground patrols'][o.air])}
         ${switcher('Audio','sound',o.muted?'Muted':'On')}
         ${slider('Volume','volume',o.volume)}
-        ${switcher('Air show','air',airModes[o.air],['Quiet skies','Jets and ships','Aerial battles and ground patrols'][o.air])}
-        <div class="specs settings-data">
-          ${stats(optDistance(c.data.mileage,c),'Driven')}
-          ${stats(optSpeed(c.data.topSpeed,c)+' '+o.units,'Top speed')}
-        </div>
-        ${button('controls','How to play','info','','secondary')}
-      </div>
-    </div></div>`
+        <div id="radio-line">${switcher('Radio','radio',broadcast[o.radio].name,trackInfo(o.radio,failed))}</div>
+        ${o.radio?slider('Music level','music',o.music):''}
+      </section>
+    </div>
+    <div class="options-footer">
+      <div class="kicker">${bars} Bornholm Rundt ’76</div>
+      ${button('controls','How to play','info','','bare')}
+    </div>
+  </div>`
 }
 export const creditsView=()=>`<div class="veil"></div><div class="dialog credits-sheet">${back()}
   ${title('Credits','Bornholm Rundt ’76')}
@@ -335,4 +364,4 @@ export const creditsView=()=>`<div class="veil"></div><div class="dialog credits
   <p>Elevation produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.</p>
   <p>Land cover adapted from ESA WorldCover 2021 v200, CC BY 4.0. Scans and skies from Poly Haven, CC0. Montserrat by Julieta Ulanovsky and contributors.</p>
   <a class="source-link" href="./credits.html" target="_blank" rel="noopener">Full sources and licences ${icon('arrow')}</a></div>`
-export const photo=(clock:IslandClock)=>`<div class="photo-tools">${back()}<span>Drag to orbit &nbsp; · &nbsp; Scroll to zoom</span>${button('forecast',skySummary(clock.shown),weatherMark(clock.shown),'J','secondary')}${tool('photoOut','minus','Zoom out')}${tool('photoIn','plus','Zoom in')}${button('capture','Save photo','camera','Enter','primary')}</div>`
+export const photo=(clock:IslandClock,target?:string)=>`<div class="photo-tools">${back()}<span>Drag to orbit &nbsp; · &nbsp; Scroll to zoom</span>${target?button('camera',target,target==='Car'?'car':'aircraft','C','secondary subject','Photo subject · '+target+' (C)'):''}${button('forecast',skySummary(clock.shown),weatherMark(clock.shown),'J','secondary')}${tool('photoOut','minus','Zoom out')}${tool('photoIn','plus','Zoom in')}${button('capture','Save photo','camera','Enter','primary')}</div>`

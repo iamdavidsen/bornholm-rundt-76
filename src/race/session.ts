@@ -3,6 +3,7 @@ import {sample,project} from './line'
 import {Car,collideCars,FIXED_DT,type DriveInput} from '../drive/physics'
 import {chassisHeightGap} from '../drive/collision'
 import {updateTow} from '../drive/slipstream'
+import {setupSpec} from '../drive/setups'
 import type {Body} from '../drive/spec'
 import {angle,clamp,distance,random,shuffled} from '../math'
 import {VEHICLES} from '../render/vehicles'
@@ -117,7 +118,11 @@ export class Session {
       const s=3+(event.field-i-1)*3.94
       const offset=event.field===1?0:event.field===2?1.95:1.75
       const p=sample(event.line,s,(i%2===0?-1:1)*offset)
-      const car=new Car(VEHICLES[id].body).reset(p.x,p.z,p.heading,island.ground)
+      const body=VEHICLES[id].body
+      // The time-trial leaderboard always uses the factory chassis.
+      const spec=id===career.data.current&&event.special?.kind!=='solo'?
+        setupSpec(body,career.data.setups?.[body]??'factory'):undefined
+      const car=new Car(body,spec).reset(p.x,p.z,p.heading,island.ground)
       const pace=id===career.data.current?undefined:new Driver(event.line,i,dif,island.ground,id,id===rival)
       return {id,s,car,pace,next:0,finish:0,timeLost:0,resets:0,hiddenFor:0,gateTimes:[]}
     })

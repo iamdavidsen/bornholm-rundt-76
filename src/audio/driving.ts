@@ -215,17 +215,19 @@ export class Road {
       this.nextBump = at + .19
       const hard = sat((touchdown - 1.4) / 8.2)
       const amp = (.166 + hard * .64)*(car.spec.mass/1160)**.22
-      const side = clamp(car.rollRate*.19, -.46, .46)
-      shot(this.wheels, this.banks, hard>.52 ? 'land0' : 'land1', at, amp, casing*(1.08 - .19*hard), side)
+      const side = along*clamp(car.rollRate*.19, -.46, .46)
+      shot(this.wheels, this.banks, hard>.52 ? 'land0' : 'land1', at, amp, casing*(1.08 - .19*hard), side+.32*across)
       shot(this.wheels, this.banks, 'bump1', at+car.spec.wheelbase/Math.max(14,car.speed),
-        amp*.51, .87+this.rand()*.23, -side)
+        amp*.51, .87+this.rand()*.23, -side-.32*across)
     }
     this.lastLanding = touchdown
 
     // Stones and double axle strikes follow terrain and wheelbase, never the render fps.
     if (at >= this.nextChip && contact.gravel > .031 && car.speed + skid*10 > 2.2) {
       const strength = Math.sqrt(contact.gravel) * (travel + skid*.72)
-      const side = clamp(contact.stonePan + (this.rand()-.5)*1.12,-.97,.97)
+      // Discrete gravel strikes follow the same wheel as the rolling
+      // bed, even with the driver looking backwards.
+      const side = along*clamp(contact.stonePan + (this.rand()-.5)*1.12,-.97,.97)
       const key = chips[Math.floor(chips.length * this.rand())]
       shot(this.wheels, this.banks, key, at, strength*(.045 + .131 * this.rand()), .85 + .8*this.rand(), side)
       this.nextChip = at + (.046 + .146*this.rand()) / Math.max(.116,strength)
@@ -237,9 +239,9 @@ export class Road {
       const key = bumps[Math.floor(bumps.length*this.rand())]
       const level = Math.max(compression ? .064 + .17*sat((contact.bump-3)/7) : 0,
         (.038 + .041*town + .095*soil + .047*fast*contact.paved) * (.47 + this.rand()*.5) * travel)
-      const side = this.rand()-.5
-      shot(this.wheels, this.banks, key, at, level, casing*(.88 + this.rand()*.34), side)
-      if (seam) shot(this.wheels, this.banks, key, at+car.spec.wheelbase/car.speed, level*.63, 1.17*casing, side*.77)
+      const side = along*(this.rand()-.5)
+      shot(this.wheels, this.banks, key, at, level, casing*(.88 + this.rand()*.34), side+.32*across)
+      if (seam) shot(this.wheels, this.banks, key, at+car.spec.wheelbase/car.speed, level*.63, 1.17*casing, side*.77-.32*across)
       this.nextBump = at+.114
       const patch = this.rand()
       this.texture = 2*patch - 1
@@ -263,7 +265,7 @@ export class Road {
     // centred engine. A closed window rolls its upper band down. Yaw and
     // sideslip move the pressure towards the exposed side of the car.
     const broadside = clamp(car.sideSpeed/19 + .18*car.yawRate, -1, 1)
-    move(this.windowSide.pan, .38*broadside, at, .074)
+    move(this.windowSide.pan, .38*broadside*along, at, .074)
     move(this.wake.frequency, (680 + 750*fast)*(1-.29*this.blend)*exposure, at, .079)
     const stream=fast*(.724-.11*this.blend)*(1-.13*rain+.11*Math.abs(broadside))
     x.stream.set(at, stream*(exposure**3+2.6*this.buffeting),
@@ -434,7 +436,7 @@ export class DrivingMix {
     if (this.road) {
       let wet=0, rain=0
       for (const w of player.wheels) {wet+=w.damp*.25;rain+=w.rain*.25}
-      this.road.update(at,player,view,wet,0,.2,wet?wet*sprayOnGlass(player,others):0,rain)
+      this.road.update(at,player,view,wet,0,.2,wet?wet*sprayOnGlass(player,others):0,rain,0,0,0,ear.heading)
     }
     for (const motor of this.field.values()) motor.update(at,ear,ear.heading,cabin,rate)
   }

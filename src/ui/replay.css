@@ -2,6 +2,19 @@
 .tc-caption{position:absolute;left:var(--safe-l);top:var(--safe-t);display:flex;align-items:center;gap:1rem;text-transform:uppercase;letter-spacing:.055em;font-size:.81rem;font-weight:800;text-shadow:0 2px 6px #030e19b8}
 .tc-caption b{display:flex;gap:.78em;align-items:center;background:var(--ink);padding:.68em 1.15em .68em 1em;color:var(--paper)}
 .tc-caption span{max-width:45vw;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.tc-caption button{gap:.52rem;background:#081d2dd9;height:2.46rem;color:var(--paper);padding:0 .84rem;font-size:.81rem}
+.tc-caption button em{font-style:normal;text-transform:uppercase}
+.tc-caption button svg{color:#83dad2;transform:rotate(33deg)}
+.tc-caption button[aria-pressed=true]{color:var(--ink);background:#83dad2}
+.tc-caption button[aria-pressed=true] svg{color:inherit}
+.tc-caption button:hover{background:#ffdf91;color:var(--ink)}
+.tc-caption button:hover svg{color:inherit}
+@media(max-width:940px){.tc-caption:has(button:not([hidden])) span{max-width:29vw}}
+@media(max-width:720px){.tc-caption:has(button:not([hidden])) span,.tc-caption button kbd{display:none}}
+@media(max-width:460px){
+ .tc-caption{gap:.5rem}
+ .tc-caption:has(button:not([hidden])) b{display:none}
+}
 .tc-exit{position:absolute;top:var(--safe-t);right:var(--safe-r);background:#081d2dd9;padding:0 1.13rem;height:2.46rem}
 .tc-footer{position:absolute;left:var(--safe-l);right:var(--safe-r);bottom:var(--safe-b);font-variant-numeric:tabular-nums}
 .tc-meta,.tc-score,.tc-controls{display:flex;align-items:center}

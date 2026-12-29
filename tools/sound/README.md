@@ -1,6 +1,6 @@
 # Bornholm Rundt ’76 · interactive sound
 
-The Web Audio mix has stereo output. The three driving banks in `public/sound` use about 15.8 MB. Two PCM banks hold game edits of original OpenAI Sound performances from the film. A stereo Opus bank contains the rain and breakaway impacts made for the game. A further 279 KB of mono Opus clips in `venues.ogg` covers harbours, church towers and race gates. These edits also come from the film session. The optional aircraft mix has a separate bank in `public/audio/flight`.
+The Web Audio mix has stereo output. The three driving banks in `public/sound` use about 15.8 MB. Two PCM banks hold game edits of original OpenAI Sound performances from the film. A stereo Opus bank contains the rain and breakaway impacts made for the game. A further 279 KB of mono Opus clips in `venues.ogg` covers harbours, church towers and race gates. These edits also come from the film session. The optional aircraft mix has a separate bank in `public/audio/flight`. `public/radio` contains four stereo Opus tracks. They are never decoded into the driving banks.
 
 ## Wiring
 
@@ -37,7 +37,7 @@ Update once per rendered frame. Pass the other audible drivers, including roamin
 
 The race cues are `count`, `go`, `gate`, `return` and `finish`. The menu cues are `click`, `back`, `confirm`, `photo`, `rewind` and `error`. Call `cue('rewind')` once when the retake panel opens. The reel and transport clicks play through the interface bus even during pause. Muting or turning the master volume to zero releases the active driving voices and silences the interface. Call `dispose()` on permanent teardown.
 
-For instant replay, call `replay(player, rivals, mic, rate, cut)` in place of `update`. The microphone carries world position, heading and velocity in metres per race second. Set `tripodHeading` to the fixed viewing direction across the road for a panning tripod shot. Set `cockpit` for the driver's perspective. Mark a discontinuity with `cut`, and call `setPaused(true)` when the clock stops. Follow either driving or replay with `flight(air, listener, heading, cockpit)`. Pass a null airspace to clear the previous shot's aircraft.
+For instant replay, call `replay(player, rivals, mic, rate, cut)` in place of `update`. The microphone carries world position, heading and velocity in metres per race second. Set `tripodHeading` to the fixed viewing direction across the road for a panning tripod shot. Set `cockpit` for the driver's perspective. Use `true` as the sixth argument when the camera is aboard a flight, so the flight volume stays independent of the distance from the racing car. Mark a discontinuity with `cut`, and call `setPaused(true)` when the clock stops. Follow either driving or replay with `flight(air, listener, heading, cockpit)`. Pass a null airspace to clear the previous shot's aircraft.
 
 ## Signal path
 
@@ -48,7 +48,14 @@ For instant replay, call `replay(player, rivals, mic, rate, cut)` in place of `u
 - Roadside pressure pulses follow the positions of actual signs and posts. Shelter in another car's slipstream softens the moving air. Pulling out produces brief buffeting while tyre and engine levels stay steady.
 - The optional venue bank loads near a town or at a race with rivals. The ferry, rigging and church bells have fixed world positions and travel time. Bells fall quiet at night. Start flags, camera winding and lap-line shutters are keyed to the session, so pausing or rewinding cannot re-trigger the same start.
 - Three asynchronous rain beds give the outside wash, hollow roof and close windscreen impacts different distances. Entering the cockpit filters the outdoor wash and brings out the roof. Forward motion and other cars’ wakes increase the amount of water intercepted by the front glass. Drop pitch stays fixed. Rolling tyres continue to displace water after the rain stops. Browsers without Opus use a subdued PCM spray bed.
-- The master has input headroom, linked compression and a soft ceiling. Driving foregrounds the motors and grip cues. There is no music stem running during play.
+- Recovery flashing affects visual poses only. A rival stays in the audible list until the sound selector fades the car out. Impact and scrape locations follow the contact point relative to the camera, including rear view.
+- The master has input headroom, linked compression and a soft ceiling. Driving foregrounds the motors and grip cues.
+
+## Radio
+
+The radio is off by default. It streams up to two tracks at once through the same master. Use `sound.radio.configure(id, volume, running, driving)` when the selected track, volume, focus or game mode changes. Track zero turns it off. A manual change uses a short crossfade. At the end of a song the next stream opens about seven seconds before the end and overlaps for up to two seconds at equal power. Braking, shifting and tyre slip briefly lower the music.
+
+Sprint ’76 draws on the Bornholm instrumental score. Signal Fire uses the front pair of the Third Light score. Vortex uses the Inversion score. Still Air combines music from Third Light and Inversion. These game edits total 6 minutes 28 seconds before overlaps, at −16 LUFS integrated per track. The four files occupy 6.48 MB in total. They can be regenerated with `.venv-bornholm/bin/python -B game/tools/sound/radio.py` from the project root using the original private music session. See the script for the edits, duration, codec and measured peaks.
 
 ## Checks
 
@@ -68,6 +75,7 @@ Add `--listen` to the paddock bench to save uncompressed stereo files to a print
 Additional mix checks use an existing Vite server on port 5173.
 
 ```sh
+node tests/radio.mjs
 node tests/sound.mjs
 node tests/sound.mjs gt-rain gt-shower gt-rain-44100-120 gt-rain-32000-30
 node tests/sound.mjs gt-drive-44100-30 gt-grip gt-harbour rally-vang wedge-rundt

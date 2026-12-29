@@ -6,6 +6,7 @@
 @import './challenges.css';
 @import './forecast.css';
 @import './pin.css';
+@import './workshop.css';
 @font-face{font-family:Montserrat;src:url('/fonts/Medium.woff') format('woff');font-weight:500;font-display:swap}
 @font-face{font-family:Montserrat;src:url('/fonts/Bold.woff') format('woff');font-weight:700;font-display:swap}
 @font-face{font-family:Montserrat;src:url('/fonts/ExtraBold.woff') format('woff');font-weight:800;font-display:swap}
@@ -98,11 +99,19 @@ h3{font-size:2.28rem}
 .home-actions{position:absolute;top:var(--safe-t);right:var(--safe-r);display:flex;gap:.4rem}
 .home-actions .tool{background:#071823bc;min-width:3rem}
 .home-actions .tool:hover{background:#061a27}
+.radio-button span{font-size:.76rem;white-space:nowrap}
+.radio-button svg{color:var(--gold)}
+.radio-button span{padding:0 .25em}
+@media(max-width:500px){
+ .radio-button kbd{display:none}
+ .home-actions .tool{padding:0 .62rem;min-width:2.6rem}
+}
+@media(max-width:350px){.radio-button span{display:none}}
 .home-bottom,.topbar{position:absolute;display:flex;justify-content:space-between;align-items:center;left:var(--safe-l);right:var(--safe-r)}
 .home-bottom{bottom:var(--safe-b)}
 .footer-link{font-size:.81rem;opacity:.83}
 .footer-link svg{width:1.4em}
-.caption{text-align:right;gap:1rem;text-shadow:0 1px 6px #000b}
+.caption{text-align:right;gap:1rem;padding-right:.22rem;text-shadow:0 1px 6px #000b}
 .caption b,.entry b{display:block;font-size:1.54rem}
 .caption small,.entry small{display:block;font-size:.68rem;letter-spacing:.16em;margin-bottom:.3rem}
 .roundel{display:grid!important;place-items:center;width:2.1em;min-height:1.39em;background:linear-gradient(110deg,var(--paint) 5%,var(--paint) 20%,var(--paper) 21%);color:var(--ink);text-shadow:none!important;font:var(--heavy);font-size:1.28rem;letter-spacing:-.04em;border-radius:1px;transform:skewX(-12deg)}

@@ -71,7 +71,7 @@ class Track {
   next=0
   finish=0
   constructor(row:Competitor){
-    this.pose={id:row.id,car:new Car(row.car.body),s:0,next:0,finish:0,timeLost:0,resets:0,hiddenFor:0,gateTimes:[]}
+    this.pose={id:row.id,car:new Car(row.car.body,row.car.spec),s:0,next:0,finish:0,timeLost:0,resets:0,hiddenFor:0,gateTimes:[]}
   }
   capture(row:Competitor){
     this.resets=row.resets

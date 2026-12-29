@@ -1,6 +1,8 @@
+import {broadcast} from './audio/radio'
 import {challengeDefs,starsFor,type ChallengeDef} from './race/challenges'
 import {finishRound,readBook,type SeasonBook} from './race/championship'
 import type {Body} from './drive/spec'
+import {setups,type Setup} from './drive/setups'
 import type {Event as RaceEvent} from './race/events'
 import {VEHICLES} from './render/vehicles'
 import {clamp,sat} from './math'
@@ -49,13 +51,14 @@ export const steeringModes=[
 export const airModes=['Off','Flypast','Invasion'] as const
 export const cameraNames=['Chase','Low chase','Bonnet','Cockpit']
 export interface Preferences {
-  volume:number; muted:boolean; quality:number; resolution:number; light:number; wet:boolean; difficulty:number; view:number; racingLine:boolean; spotter:boolean; handling:number; steering:number; manual:boolean; units:'km/h'|'mph'; motion:number; bloom:number; air:0|1|2
+  volume:number; muted:boolean; radio:number; music:number; quality:number; resolution:number; light:number; wet:boolean; difficulty:number; view:number; racingLine:boolean; spotter:boolean; handling:number; steering:number; manual:boolean; units:'km/h'|'mph'; motion:number; bloom:number; air:0|1|2
 }
 export interface RecordEntry {place:number;time:number;runs:number;earned:number;car:number}
 export interface Location {x:number;z:number;heading:number}
 export interface Progress {
   cash:number
   owned:Body[]
+  setups:Partial<Record<Body,Setup>>
   current:number
   mileage:number
   topSpeed:number
@@ -76,9 +79,9 @@ export interface Winnings {
   bonus:number;base:number;total:number;balance:number;best:number
 }
 export function fresh():Progress{
-  return {cash:3500,owned:['gt'],current:0,mileage:0,topSpeed:0,total:0,
+  return {cash:3500,owned:['gt'],setups:{},current:0,mileage:0,topSpeed:0,total:0,
     visited:['fyr'],spots:[],challenges:{},season:{},records:{},jumps:{},position:null,sky:worldPlan(),skies:{},options:{
-      volume:.84,muted:false,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,spotter:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65,air:2
+      volume:.84,muted:false,radio:0,music:.5,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,spotter:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65,air:2
     }}
 }
 function num(v:unknown,base=0){return typeof v==='number'&&Number.isFinite(v)?v:base}
@@ -103,6 +106,8 @@ export function restore(raw:string):Progress{
   }
   s.season=readBook(data.season,s.owned)
   for(const body of s.owned){
+    const setup=data.setups?.[body]
+    if(setups.includes(setup)&&setup!=='factory')s.setups[body]=setup
     const metres=num(data.jumps?.[body])
     if(metres>0&&metres<1000)s.jumps[body]=metres
   }
@@ -116,6 +121,7 @@ export function restore(raw:string):Progress{
   }
   const opts=data.options??{}
   s.options={
+    radio:clamp(num(opts.radio)|0,0,broadcast.length-1),music:sat(num(opts.music,.5)),
     volume:sat(num(opts.volume,.84)),muted:opts.muted===true,quality:clamp(num(opts.quality)|0,0,qualityNames.length-1),resolution:clamp(num(opts.resolution)|0,0,scaleNames.length-1),
     difficulty:clamp(num(opts.difficulty)|0,0,difficulty.length-1),view:clamp(num(opts.view)|0,0,cameraNames.length-1),
     steering:clamp(num(opts.steering,1)|0,0,steeringModes.length-1),
@@ -183,9 +189,10 @@ export class Career {
     return this.data.skies[id]?{...this.data.skies[id]}:eventPlan(id)
   }
   get options(){return this.data.options}
-  select(id:number){
+  tune(body=this.car.body){return this.data.setups[body]??'factory'}
+  select(id:number,setup?:Setup){
     const car=VEHICLES[id]
-    if(!Number.isInteger(id)||!car)return false
+    if(!Number.isInteger(id)||!car||setup!==undefined&&!setups.includes(setup))return false
     const owned=this.data.owned.includes(car.body)
     const price=owned?0:catalog[car.body].price
     if(this.data.cash<price)return false
@@ -194,6 +201,8 @@ export class Career {
       this.data.owned.push(car.body)
     }
     this.data.current=id
+    if(setup==='factory')delete this.data.setups[car.body]
+    else if(setup)this.data.setups[car.body]=setup
     this.save()
     return true
   }

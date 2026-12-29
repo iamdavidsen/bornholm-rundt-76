@@ -52,6 +52,16 @@ export function bearing(listener: Pose | CameraEar, car: Pose, heading: number) 
   return { distance, right, front, receding, factor }
 }
 
+/** A nearby strike is heard across the width of the car. A centre
+ * impulse or an old world-space contact carries no direction. */
+export function impactPan(car: Car, heading: number, cabin: boolean) {
+  const x = car.impactX - car.x, z = car.impactZ - car.z
+  const distance = Math.hypot(x, z)
+  if (!car.impactStamp || distance < .3 || distance > car.contactRadius + 2) return
+  const across = x * Math.cos(heading) + z * Math.sin(heading)
+  return (cabin ? .48 : .62) * clamp(across / Math.max(car.spec.width * .5, distance * .7), -1, 1)
+}
+
 function flywheel(bus: AudioNode, at: number, hz: number) {
   const amp = gain(bus, 0), osc = bus.context.createOscillator()
   osc.frequency.value = hz
@@ -170,7 +180,7 @@ export class Motor {
     }
   }
 
-  private mechanical(at: number, dt: number, n: number, doppler: number, cabin: boolean, speed: number) {
+  private mechanical(at: number, dt: number, n: number, doppler: number, cabin: boolean, speed: number, heading: number) {
     const car = this.car
     const change = car.gear !== this.prevGear
     const hot = n > .48 && car.gear > 0
@@ -218,9 +228,12 @@ export class Motor {
       this.lastKnock = at
       const level = .057 + .80 * sat((hit - .8) / 18) ** .68
       const sound = hit > 11 ? 'crash' : hit > 3.8 ? 'bang' : 'bump1'
-      this.fx(sound, at, level * (this.hero ? 1 : .82), doppler * (1.08 - .17 * this.random()))
+      // The player's stereo outlets bypass the mono crank path. Rivals
+      // and trackside cameras already pan the whole car at its bearing.
+      const side = this.outlets ? impactPan(car, heading, cabin) : undefined
+      this.fx(sound, at, level * (this.hero ? 1 : .82), doppler * (1.08 - .17 * this.random()), side)
       if (hit > 6 && car.speed > 5)
-        this.fx('scrape', at + .037, level * .28, doppler * (.91 + this.random() * .37))
+        this.fx('scrape', at + .037, level * .28, doppler * (.91 + this.random() * .37), side)
     }
     this.liftPeak = Math.max(car.throttle, this.liftPeak * Math.exp(-dt * 2.8))
     this.prevGear = car.gear
@@ -332,7 +345,7 @@ export class Motor {
       this.spread=Math.cos(car.heading-heading)*(cabin?.15:.46)
       this.rear=Math.sin(heading-car.heading)*(cabin?.18:.56)
     }
-    this.mechanical(at,elapsedRace,n,doppler,cabin,speed)
+    this.mechanical(at,elapsedRace,n,doppler,cabin,speed,heading)
     // Let the intake close as the plates synchronise. The truck has
     // a longer shift, a racing box takes up load much earlier.
     const shift=(car.spec.setup?.shift??.168)*(this.downshift?.8:1)

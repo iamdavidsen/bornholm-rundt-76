@@ -4,6 +4,7 @@ from argparse import ArgumentParser
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import mimetypes
+import re
 from pathlib import Path
 from shutil import copyfileobj
 from urllib.parse import unquote, urlsplit
@@ -17,7 +18,19 @@ HOST = "127.0.0.1"
 TYPES = {".glb": "model/gltf-binary", ".gz": "application/gzip",
          ".webp": "image/webp", ".woff": "font/woff", ".svg": "image/svg+xml",
          ".js": "text/javascript", ".css": "text/css", ".html": "text/html;charset=utf-8",
-         ".json": "application/json", ".bin": "application/octet-stream"}
+         ".json": "application/json", ".bin": "application/octet-stream",
+         ".ogg": "audio/ogg", ".wav": "audio/wav"}
+
+
+def interval(header, size):
+    """Single inclusive byte range for a streaming player, or None for a full response."""
+    match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", header.strip())
+    if not match:
+        return None
+    start, stop = match.groups()
+    if not start:
+        return (max(0, size - int(stop)), size - 1) if stop else None
+    return int(start), min(int(stop), size - 1) if stop else size - 1
 
 
 def same_game(port):
@@ -47,9 +60,23 @@ class LocalGame(BaseHTTPRequestHandler):
         if path is None:
             return self.send_error(404)
         kind = TYPES.get(path.suffix) or mimetypes.guess_type(str(path))[0]
-        self.send_response(200)
+        size = path.stat().st_size
+        media = path.suffix == ".ogg"
+        seek = interval(self.headers.get("Range", ""), size) if media and body else None
+        first, last = seek or (0, size - 1)
+        if seek and first > last:
+            self.send_response(416)
+            self.send_header("Content-Range", "bytes */%d" % size)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(206 if seek else 200)
+        if media:
+            self.send_header("Accept-Ranges", "bytes")
+        if seek:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (first, last, size))
         self.send_header("Content-Type", kind or "application/octet-stream")
-        self.send_header("Content-Length", str(path.stat().st_size))
+        self.send_header("Content-Length", str(last - first + 1))
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
@@ -57,7 +84,17 @@ class LocalGame(BaseHTTPRequestHandler):
         if body:
             try:
                 with path.open("rb") as source:
-                    copyfileobj(source, self.wfile, length=262144)
+                    if not seek:
+                        copyfileobj(source, self.wfile, length=262144)
+                    else:
+                        source.seek(first)
+                        remaining = last - first + 1
+                        while remaining:
+                            chunk = source.read(min(remaining, 262144))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            remaining -= len(chunk)
             except (BrokenPipeError, ConnectionResetError):
                 pass
 

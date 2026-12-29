@@ -77,3 +77,32 @@ test('Østermarie gully roots conform to both banks and stay within the batch bu
   assert.ok(roots>40000)
 })
 
+test('High aerial cuts skip only below-frame grass and restore it on zoom, pitch or descent',async t=>{
+  const island=Object.assign(field(1),{elevation:new Int16Array(STRIDE*220).fill(12000)})
+  t.mock.method(T.TextureLoader.prototype,'loadAsync',async()=>new T.DataTexture(new Uint8Array(4),1,1))
+  const meadow=await makeMeadow(island,obstacles)
+  const camera=new T.PerspectiveCamera(38,16/9)
+  const cards=()=>meadow.batches.some(m=>m.visible&&m.count)
+  const view=(y:number,pitch=0,fov=38)=>{
+    camera.position.set(182,y,172)
+    camera.rotation.set(pitch,0,0,'YXZ')
+    camera.fov=fov
+    camera.updateProjectionMatrix()
+    meadow.update(camera,0,1.15)
+    return cards()
+  }
+  assert.ok(view(62))
+  const before=meadow.batches.map(m=>m.count)
+  assert.equal(view(195),false)
+  assert.ok(meadow.near.group.children.some(m=>m.visible&&m.castShadow))
+  assert.ok(view(195,0,112))
+  assert.ok(view(195,-1.4))
+  assert.equal(view(195),false)
+  // A single high terrain vertex in the footprint prevents rejection.
+  island.elevation[62*STRIDE+91]=32000
+  assert.ok(view(195))
+  island.elevation[62*STRIDE+91]=12000
+  assert.equal(view(240),false)
+  assert.ok(view(62))
+  assert.deepEqual(meadow.batches.map(m=>m.count),before)
+})

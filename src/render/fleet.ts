@@ -11,8 +11,12 @@ export type Entry={id:number,car:Car,hiddenFor?:number,finish?:number}
 export class Fleet {
   readonly visible:{car:Car,rig:VehicleVisual}[]=[]
   readonly cars:Car[]=[]
+  /** The picture flashes a recovering rival. Its engine keeps running. */
+  readonly audible:Car[]=[]
   private rivals=new Map<number,VehicleVisual>()
   private loading=new Map<number,Promise<VehicleVisual>>()
+  private presented?:VehicleVisual
+  private retiring?:VehicleVisual
   private change=0
   private era=0
   lights=true
@@ -29,7 +33,14 @@ export class Fleet {
     const previous=this.hero
     this.hero=next
     this.scene.add(next.root)
-    previous.dispose()
+    // Detach immediately. Keep the last displayed material alive until
+    // its replacement has drawn once, so Three can reuse the program.
+    // Skipped selections never reach the renderer and can go at once.
+    previous.root.removeFromParent()
+    if(this.presented===previous){
+      this.retiring?.dispose()
+      this.retiring=previous
+    }else previous.dispose()
     return true
   }
   clear(){
@@ -37,7 +48,7 @@ export class Fleet {
     this.loading.clear()
     for(const rig of this.rivals.values())rig.dispose()
     this.rivals.clear()
-    this.cars.length=this.visible.length=0
+    this.cars.length=this.visible.length=this.audible.length=0
   }
   async prepare(ids:number[]){
     const era=this.era
@@ -66,26 +77,36 @@ export class Fleet {
     this.visible.push({car:c,rig})
   }
   update(player:Car,runners:readonly Entry[],t:number,show=false,poses?:RenderPoses,run?:Timing){
-    this.visible.length=this.cars.length=0
-    this.pose(poses?poses.view(player,this.hero.spec):player,this.hero,5,show||this.lights)
+    if(this.retiring&&this.presented===this.hero){
+      this.retiring.dispose()
+      this.retiring=undefined
+    }
+    this.presented=this.hero
+    this.visible.length=this.cars.length=this.audible.length=0
+    const hero=poses?poses.view(player,this.hero.spec):player
+    this.audible.push(hero)
+    this.pose(hero,this.hero,5,show||this.lights)
     for(const rig of this.rivals.values())rig.root.visible=false
     for(const ent of runners){
       const car=ent.car
       if(car===player)continue
-      const d=distance(car,player)
-      if(d>470||((ent.hiddenFor??0)>0&&Math.floor(t*13)%2===0))continue
+      let d=distance(car,player)
+      if(d>470)continue
       const rig=this.rivals.get(ent.id)
       if(!rig)continue
+      let runner:Car,opacity=1
       if(ent.finish){
         if(!run)continue
         const after=this.runout?.sample(car,rig.spec,run,ent.finish)
         if(!after)continue
-        rig.fraction(after.opacity)
-        this.pose(after.car,rig,distance(after.car,player),true)
-      }else{
-        rig.fraction(1)
-        this.pose(poses?poses.view(car,rig.spec):car,rig,d,true)
-      }
+        runner=after.car
+        opacity=after.opacity
+        d=distance(runner,player)
+      }else runner=poses?poses.view(car,rig.spec):car
+      this.audible.push(runner)
+      if((ent.hiddenFor??0)>0&&Math.floor(t*13)%2===0)continue
+      rig.fraction(opacity)
+      this.pose(runner,rig,d,true)
     }
   }
 }

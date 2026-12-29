@@ -3,6 +3,7 @@ import {Vector3} from 'three/webgpu'
 import {type Drive,testAreas} from '../race/drive'
 import {signed} from '../race/ghost'
 import type {Entry} from '../render/fleet'
+import {VEHICLES} from '../render/vehicles'
 import type {Car} from '../drive/physics'
 import type {Controls} from '../input'
 import {categories} from '../race/events'
@@ -17,7 +18,7 @@ import {airfield} from '../world/airfield'
 import {Dynamics} from './dynamics'
 import {pacePlan} from '../race/pace'
 import {sat,clamp,formatTime,credits,distance,TAU} from '../math'
-import {$,el,setText,kbd,bars,icon,jumpDistance,optDistance,optSpeed,tool} from './elements'
+import {$,el,setText,kbd,bars,roundel,icon,jumpDistance,optDistance,optSpeed,tool} from './elements'
 
 class Tach {
   private cache=document.createElement('canvas')
@@ -75,6 +76,7 @@ export class Hud {
   private vector=new Vector3()
   private node:Record<string,HTMLElement>={}
   private promptId=''
+  rival?:number
   private clock=0
   private lastRadar=-1
   private lastTach=-1
@@ -155,6 +157,8 @@ export class Hud {
     }
     if(!this.intro&&d.career.data.mileage<550)this.intro=this.clock+.001
     this.promptId=''
+    this.rival=undefined
+    this.node.invitation.hidden=true
     this.node.units.textContent=d.career.options.units
     this.root.hidden=false
   }
@@ -263,7 +267,8 @@ export class Hud {
     button.dataset.at=key
     button.innerHTML=icon(shape)+'<span>'+tick+'</span>'+kbd('J')
   }
-  update(dt:number,camera:PerspectiveCamera,runners:readonly Entry[]){
+  update(dt:number,camera:PerspectiveCamera,runners:readonly Entry[],rival?:number){
+    this.rival=rival
     this.clock+=dt
     const d=this.drive,r=d.session,c=d.car,n=this.node
     const pad=this.controls.gamepad
@@ -328,9 +333,16 @@ export class Hud {
       this.text('roadname',d.trial?Math.floor(Math.ceil(d.trial.time)/60)+':'+String(Math.ceil(d.trial.time)%60).padStart(2,'0')+'   /   '+(pad?'View    Next area':'K    Next area'):d.atAirfield?(d.atJumps?'Dirt jumps':distance(c,airfield.pad)<156?'Skidpad':'Runway 11 / 29'):d.snap.distance>d.snap.road.width*.5+4?'Off road':d.snap.road.name)
       this.text('cash',credits(d.career.data.cash)+' kr')
       const e=d.nearby
-      n.invitation.hidden=!e||c.speed>19.5
-      const key=e?.id+up
-      if(e&&key!==this.promptId){
+      const foe=rival===undefined?undefined:VEHICLES[rival]
+      n.invitation.hidden=foe?false:!e||c.speed>19.5
+      const key=(foe?'foe-'+rival:e?.id)+up
+      if(foe&&key!==this.promptId){
+        this.promptId=key
+        n.invitation.classList.add('duel')
+        n.invitation.style.setProperty('--cat','#91e4d7')
+        n.invitation.innerHTML=`${roundel(foe)}<div><small>Head to head</small><b>${foe.driver}</b></div>${kbd(up)}<em>Challenge</em>`
+      }else if(e&&key!==this.promptId){
+        n.invitation.classList.remove('duel')
         this.promptId=key
         const category=categories[e.kind]
         n.invitation.style.setProperty('--cat',category.color)

@@ -39,6 +39,11 @@ Try any car free for two minutes with X. K changes test areas and Esc returns.
 A test drive leaves your balance, route, position and records untouched.
 Confirm a purchase twice. Owning a car unlocks every team colour for that car.
 
+Press T or controller Y in the garage for the workshop. Use left and right
+to compare Factory, Tarmac, Gravel and Slide. X tests the selected setup.
+Enter fits it to your car for free. Each model remembers its own setup.
+Time trials always use Factory. Your setup returns when you leave.
+
 Choose Runway to time a standing 400 m sprint. Brake after the chequered line.
 R resets the car and the clock. The skidpad counts sustained donuts and
 shows your peak slide angle.
@@ -69,7 +74,14 @@ Try the runway near Hangar 01 at Rønne or look west from Hammershus
 toward Carrier 87. Choose O and Air show to switch to a peaceful Flypast
 or turn it Off. The battle cannot harm your car or change a race result.
 
+Press V while driving, then C in Photo mode to photograph a live jet,
+an alien ship or the Eclipse. Drag to orbit and press Enter to save.
+
 QUICK RACE AND REWIND
+
+Pull up behind a driver on the same road. When you see their number, press
+Enter or A for a head-to-head sprint. The race follows your direction of
+travel. A nearby event flag takes priority. Esc declines the invitation.
 
 Press M and then X for a Quick race. Click the map to pick a finish or use
 the arrows to cycle towns. Choose a quick or scenic route and a grid size.
@@ -91,7 +103,8 @@ Z offers eight speed traps and drift zones. Enter from either side.
 From a race result, press V for a replay and C to switch cameras.
 Space pauses and resumes. Left and right jump five seconds. Up and down
 change speed. R restarts playback. L jumps to the final eight seconds.
-V hides or restores controls. Esc goes back to the result.
+X or LB switches to the recorded air show where available. Press it again
+to return to the race. V hides controls. Esc goes back to the result.
 Replays stay available until you leave the event or start a new race.
 On long races, the recording keeps the last few minutes.
 
@@ -106,6 +119,7 @@ E or Enter   Enter race at flags. In manual use Enter for races and Q / E to shi
 M            Map     L   Landmarks     K   Airfield     G   Garage
 J            Time and weather     I   Time preset     H   Lamps
 O            Settings     N   Mute     F   Full screen     F3   Graphics stats
+F2           Radio on, next track, off. O sets the music volume.
 V            Photo mode. Drag to orbit, scroll to zoom, Enter to save a PNG.
 Esc          Back / pause / return a test car
 

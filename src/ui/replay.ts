@@ -21,6 +21,8 @@ export class Playback {
   private silent=false
   private slider?:HTMLInputElement
   private lastIcon=''
+  private wingButton?:HTMLButtonElement
+  wing=false
   mode=0
   get rate(){return this.paused||this.seeking?0:rates[this.speed]}
   constructor(private tape:RaceTape,private event:Session['event'],private career:Career){
@@ -30,6 +32,7 @@ export class Playback {
     return `<section class="telecast" aria-label="Race replay">
       <div class="tc-caption">
         <b>${bars}Replay</b><span>${this.event.name}</span>
+        <button data-action="wing" aria-label="Air show (X)" aria-pressed="false" hidden>${icon('aircraft')}<em>Air show</em><kbd>X</kbd></button>
       </div>
       ${button('back','Results','exit','Esc','back tc-exit')}
       <div class="tc-footer">
@@ -54,6 +57,7 @@ export class Playback {
     <button class="tc-restore" hidden data-action="photo" aria-label="Show controls"></button>`
   }
   bind(root:HTMLElement){
+    this.wingButton=root.querySelector<HTMLButtonElement>('[data-action=wing]')!
     this.lastIcon=''
     const slider=this.slider=root.querySelector<HTMLInputElement>('#tc-slider')!
     slider.onpointerdown=e=>{
@@ -74,6 +78,15 @@ export class Playback {
     this.paused=true
     this.refresh()
   }
+  flight(available:boolean,label=''){
+    const b=this.wingButton
+    if(!b)return
+    if(b.hidden===available)b.hidden=!available
+    if(!available){this.wing=false;return}
+    const pressed=String(this.wing)
+    if(b.getAttribute('aria-pressed')!==pressed)b.setAttribute('aria-pressed',pressed)
+    setText(b.querySelector('em')!,this.wing?label:'Air show')
+  }
   action(key:string){
     switch(key){
       case 'confirm':case 'pause':case 'space':
@@ -84,8 +97,13 @@ export class Playback {
       case 'line':case 'explore':this.seek(this.tape.end-8);this.paused=false;break
       case 'rate':case 'up':case 'down':
         this.speed=mod(this.speed+(key==='down'?-1:1),rates.length);break
+      case 'wing':case 'tryCar':case 'garage':
+        if(this.wingButton&&!this.wingButton.hidden){this.wing=!this.wing;this.reframed=true}
+        break
       case 'camera':
-        this.mode=(this.mode+1)%angles.length;this.reframed=true;break
+        if(this.wing)this.wing=false
+        else this.mode=(this.mode+1)%angles.length
+        this.reframed=true;break
       case 'photo':case 'lights':
         this.silent=!this.silent;break
     }

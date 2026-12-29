@@ -92,7 +92,7 @@ function anchors(net:Network,arcs:Arc[],snap:Snap,finish:boolean){
   return list
 }
 
-function search(net:Network,src:Snap,dst:Snap,yaw:number|undefined,used?:Set<Road>,penalty=1){
+function search(net:Network,src:Snap,dst:Snap,yaw:number|undefined,duel:boolean,used?:Set<Road>,penalty=1){
   const arcs=graph(net)
   const prices=(e:Road)=>used?scenicCost[e.kind]*(used.has(e)?penalty:1):quickCost[e.kind]
   const targets=anchors(net,arcs,dst,true)
@@ -115,6 +115,9 @@ function search(net:Network,src:Snap,dst:Snap,yaw:number|undefined,used?:Set<Roa
   }
   for(const {arc,s,extra} of anchors(net,arcs,src,false)){
     const align=yaw===undefined?0:14*(1-Math.cos(heading(arc,s)-yaw))
+    // A map pin can legitimately point back down the road. An invitation
+    // to race a car you're following must launch in the same direction.
+    if(duel&&(align>6||extra>18))continue
     offer(arc,s,extra*2+align+(arc.road.length-s)*prices(arc.road))
   }
   while(open.size){
@@ -187,15 +190,20 @@ function finishAt(line:RouteSample[],path:Path,dst:Snap,island:Island,obstacles:
   }
 }
 
-function gridAt(line:RouteSample[],path:Path,src:Snap,end:number,island:Island,obstacles:Obstacles){
+function gridAt(line:RouteSample[],path:Path,src:Snap,end:number,island:Island,obstacles:Obstacles,duel:boolean){
   let best=Infinity,begin=0,maxField:PinField=2
+  // A roadside challenge only needs two slots. Keep the driver's slot as
+  // close as possible to the spot where they accepted the challenge.
+  const offset=duel?3:10
+  const approach=duel?heading(path.legs[0],path.begin):0
   for(let i=0;i<=48;i++){
-    // The usual six-car grid seats the human 11 m beyond the marker.
-    const s=path.begin-10+Math.ceil(i*.5)*(i%2?4:-4)
+    const s=path.begin-offset+Math.ceil(i*.5)*(i%2?4:-4)
     if(s<8||end-s<500||distance(sample(line,s),src)>98)continue
     const start=sample(line,s)
+    if(duel&&Math.cos(approach-start.heading)<.62)continue
     let side=0
     for(const field of grids){
+      if(duel&&field>2)break
       if(field===20&&(end-s<2400||path.narrowest<9.3||path.sharpest>1.55||start.width<10.1))break
       if(field===10&&(end-s<1050||path.sharpest>1.81||start.width<9.2))break
       if(field===6&&start.width<7.9)break
@@ -212,7 +220,7 @@ function gridAt(line:RouteSample[],path:Path,src:Snap,end:number,island:Island,o
         }
       }
       if(!clear||!gantry(island,obstacles,sample(line,s+arch)))break
-      const cost=Math.abs(s+10-path.begin)+(field===2?110:field===6?42:field===10?22:0)
+      const cost=Math.abs(s+offset-path.begin)+(duel?0:field===2?110:field===6?42:field===10?22:0)
       if(cost<best){best=cost;begin=s;maxField=field}
     }
     if(best===0)break
@@ -229,7 +237,7 @@ function shoulder(line:RouteSample[],centre:number){
   }
 }
 
-function build(net:Network,island:Island,obstacles:Obstacles,src:Snap,dst:Snap,path:Path,style:PinStyle):PinRoute|undefined{
+function build(net:Network,island:Island,obstacles:Obstacles,src:Snap,dst:Snap,path:Path,style:PinStyle,duel=false):PinRoute|undefined{
   const road=join(path)
   let end=finishAt(road,path,dst,island,obstacles)
   if(end===undefined){
@@ -237,10 +245,10 @@ function build(net:Network,island:Island,obstacles:Obstacles,src:Snap,dst:Snap,p
     end=finishAt(road,path,dst,island,obstacles)
   }
   if(end===undefined)return
-  let grid=gridAt(road,path,src,end,island,obstacles)
-  if(!grid){
+  let grid=gridAt(road,path,src,end,island,obstacles,duel)
+  if(!grid||duel&&Math.abs(grid.begin-path.begin)>32){
     shoulder(road,path.begin+45)
-    grid=gridAt(road,path,src,end,island,obstacles)
+    grid=gridAt(road,path,src,end,island,obstacles,duel)
   }
   if(!grid)return
   const line=subline(road,grid.begin,end)
@@ -259,21 +267,22 @@ function build(net:Network,island:Island,obstacles:Obstacles,src:Snap,dst:Snap,p
 
 /** Plan on demand, independent of the career, current weather or random state. */
 export function pinRoutes(net:Network,island:Island,obstacles:Obstacles,
-                          origin:XZ & {heading?:number},target:XZ):PinRoutes{
+                          origin:XZ & {heading?:number},target:XZ,mode:'all'|'duel'='all'):PinRoutes{
   if(![origin.x,origin.z,target.x,target.z].every(Number.isFinite))return {reason:'unsafe'}
   const src=net.nearest(origin.x,origin.z),dst=net.nearest(target.x,target.z)
   if(distance(src,dst)<240)return {reason:'near'}
-  const routes=search(net,src,dst,origin.heading)
+  const routes=search(net,src,dst,origin.heading,mode==='duel')
   if(routes.length&&routes[0].length<500)return {reason:'near'}
   for(const path of routes){
-    const quick=build(net,island,obstacles,src,dst,path,'quick')
+    const quick=build(net,island,obstacles,src,dst,path,'quick',mode==='duel')
     if(!quick)continue
+    if(mode==='duel')return {quick}
     // Price roads used by the direct course higher for a second search.
     // A real alternative must replace a substantial stretch in both directions.
     const used=new Set(path.legs.map(l=>l.road))
     const seen=new Set<string>()
     for(const penalty of [1.75,2.4,4]){
-      for(const alt of search(net,src,dst,origin.heading,used,penalty)){
+      for(const alt of search(net,src,dst,origin.heading,false,used,penalty)){
         if(alt.length<path.length*.95||alt.length>Math.min(path.length*2.35,path.length*1.72+650))continue
         const ids=alt.legs.map(l=>l.road.id).join(',')
         if(seen.has(ids))continue
