@@ -6,9 +6,10 @@ import {binary,compressedSite} from '../assets'
 import * as THREE from 'three/webgpu'
 import {wetness,twilight,sunDirection} from './lighting'
 import {rollingWheel,wheelProfiles,axleSample} from './rolling'
+import {brakeDrum,wishbones} from './wishbones'
 import {StopLamp} from './stopLamp'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
-import { abs, attribute, clamp, dot, cameraViewMatrix, faceDirection, float, floor, fract, fwidth, mix, modelViewMatrix, screenCoordinate,
+import { abs, attribute, clamp, dot, cameraViewMatrix, faceDirection, float, floor, Fn, fract, fwidth, mix, modelViewMatrix, positionPrevious, screenCoordinate,
   normalLocal, normalView, normalViewGeometry, positionLocal, positionViewDirection, reference,
   smoothstep, step, texture, uv, vec2, vec3, vec4 } from 'three/tsl'
 
@@ -323,10 +324,15 @@ class BodyLibrary {
     geometry.setAttribute('uv1', new THREE.BufferAttribute(slots, 2, true))
     if(surface)geometry.setAttribute('surface',new THREE.BufferAttribute(surface,4,true))
     geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(triangles.buffer), 1))
+    const {body,glass,wheel}=this.info.lods[0]
+    if(this.info.kind==='dune'||this.info.kind==='pickup'){
+      const spec=VEHICLES[this.info.base]
+      if(index===body)wishbones(geometry,this.info.keys,spec)
+      if(index===wheel)brakeDrum(geometry,this.info.keys,spec.radius)
+    }
     geometry.computeBoundingBox()
     geometry.computeBoundingSphere()
     this.meshes.set(index, geometry)
-    const {body,glass}=this.info.lods[0]
     if(index===body||index===glass){
       const shell=this.meshes.get(body),pane=this.meshes.get(glass)
       if(shell&&pane)rearHeater(this.info,shell,pane)
@@ -949,6 +955,7 @@ export class VehicleVisual {
   private readonly glazing: THREE.MeshPhysicalMaterial
   private readonly race:{lamps:Lamps,paint:THREE.Texture,table:THREE.Texture,coating:THREE.Vector4,cutoff:number,wheel:THREE.Material['userData']}
   private readonly coating=new THREE.Vector4()
+  private travelRig?:{stroke:THREE.Vector4,previous:THREE.Vector4}
   private readonly enamel=new THREE.Vector4(0,0,0,0)
   private readonly finish?: Finish
   private readonly rolling: ReturnType<typeof rollingWheel>
@@ -1085,6 +1092,16 @@ export class VehicleVisual {
         part==='optics' ? show.optics : part==='body' ? show.trim : show.cabin :
         part==='glass' ? this.glazing : this.material
       const mesh=new THREE.Mesh(geometry,finish)
+      if(show&&part==='body'&&geometry.hasAttribute('stroke')){
+        // Lift with the same corner samples in the main, shadow and velocity passes.
+        mesh.userData.links=this.travelRig={stroke:new THREE.Vector4(0,0,0,0),previous:new THREE.Vector4(0,0,0,0)}
+        const weight=attribute('stroke','vec4')
+        const point=(key:string)=>positionLocal.add(vec3(0,dot(weight,reference('userData.links.'+key,'vec4',null)),0))
+        show.trim.positionNode=Fn(()=>{
+          positionPrevious.assign(point('previous'))
+          return point('stroke')
+        })()
+      }
       mesh.name=part
       mesh.userData.race=this.race
       mesh.userData.enamel=this.enamel
@@ -1201,6 +1218,7 @@ export class VehicleVisual {
     this.body.rotation.z=pose.roll??this.body.rotation.z
     this.bulbs.update(this.lights,this.brake,pose.time,corners)
     if (this.current<2) {
+      if(this.travelRig)this.travelRig.previous.copy(this.travelRig.stroke)
       const set=this.wheelSets.get(this.current)!
       for (let i=0;i<4;i++) {
         const {steer,axle}=this.wheels[i]
@@ -1208,6 +1226,7 @@ export class VehicleVisual {
         // Suspension extends along the local strut, never along world Y.
         // Leave the two axle coordinates at the original surveyed pivots.
         steer.position.y=this.spec.wheels[i][1]+(q?.offset??0)
+        this.travelRig?.stroke.setComponent(i,q?.offset??0)
         steer.rotation.y=-(q?.steer??(i<2?this.steer:0))
         const spin=q?.spin??(-this.travel/this.spec.radius)
         axleSample(set[i].userData.roll,i%2?1:-1,spin-axle.rotation.x,q?.omega??0)

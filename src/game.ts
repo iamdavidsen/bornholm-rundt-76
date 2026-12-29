@@ -5,6 +5,7 @@ import {setupName,suggestedSetup,workshop} from './ui/workshop'
 import {broadcast} from './audio/radio'
 import type {Stage} from './render/stage'
 import {Quality} from './render/quality'
+import {Rumble} from './rumble'
 import {FinishCamera} from './render/finishCamera'
 import {Director} from './render/camera'
 import {Attract} from './render/attract'
@@ -39,7 +40,7 @@ import type {Event as RaceEvent} from './race/events'
 import {Car,FIXED_DT,type DriveInput} from './drive/physics'
 import type {Body} from './drive/spec'
 import {Controls,type Action} from './input'
-import {Career,catalog,showroom,difficulty,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames} from './profile'
+import {Career,catalog,showroom,difficulty,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames,padFeedback} from './profile'
 import {roadShutter} from './render/film'
 import {championships,register,finished,roundEvent} from './race/championship'
 import {cupHub,cupResult} from './ui/championship'
@@ -70,6 +71,7 @@ export class Game {
   readonly clock:IslandClock
   readonly cruise:Cruise
   readonly controls:Controls
+  private readonly rumble=new Rumble()
   readonly camera:Director
   readonly fleet:Fleet
   readonly quality:Quality
@@ -132,7 +134,7 @@ export class Game {
   private inputOverride:((d:Drive)=>DriveInput)|null=null
   constructor(readonly stage:Stage,readonly island:Island,readonly net:Network,readonly career:Career,
     readonly audio:GameAudio,hero:VehicleVisual,fail:(e:unknown)=>void){
-    this.onError=fail
+    this.onError=error=>{this.rumble.stop();fail(error)}
     this.poses=new RenderPoses(island)
     this.clock=new IslandClock(career)
     island.setConditions(this.clock.frame)
@@ -165,6 +167,7 @@ export class Game {
     }
     document.addEventListener('visibilitychange',()=>this.syncAudio())
     this.syncAudio()
+    this.controls.onPadStop=()=>this.rumble.stop()
     this.controls.onAction=(key,pad)=>this.action(key,pad)
     this.controls.onTouch=()=>document.documentElement.classList.add('touch')
     if(this.controls.touch)this.controls.onTouch()
@@ -173,6 +176,7 @@ export class Game {
       void this.audio.resume()
     }
     this.controls.onBlur=()=>{
+      this.rumble.stop()
       if(this.screen==='play')this.action('pause',false)
       if(this.screen==='replay'){this.playback?.blur();this.syncAudio()}
       this.drive.save()
@@ -211,7 +215,7 @@ export class Game {
       if(this.screen==='garage')this.centreCar()
       if(this.screen==='results'&&this.inspecting)this.drawDuel()
     })
-    window.addEventListener('pagehide',()=>this.drive.save())
+    window.addEventListener('pagehide',()=>{this.rumble.stop();this.drive.save()})
     window.addEventListener('pointermove',()=>{
       if(this.screen==='home')this.attract.wake()
       if(this.focused>=0){this.root.querySelector('.focus-ring')?.classList.remove('focus-ring');this.focused=-1}
@@ -401,6 +405,7 @@ export class Game {
       this.career.options.motion&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
       this.makoFinish=new MakoFinish(this.drive.session!.event,this.recording.mako.route.finish,this.island,this.net)
     }
+    if(screen!=='play')this.rumble.stop()
     if(this.screen!==screen)this.capturing=false
     this.screen=screen
     this.controls.setPointer(['garage','photo','play'].includes(screen))
@@ -647,10 +652,7 @@ export class Game {
     if(this.screen!=='garage'||this.inProgress)return
     const id=this.shopping
     void this.withCar(id,()=>{
-      const car=VEHICLES[id].body
-      const start=this.tune==='slide'?0:this.tune==='gravel'?2:this.tune==='tarmac'?1:(car==='dune'||car==='pickup')&&testAreas.length>2?2:
-        car==='arrow'||car==='wedge'||car==='estate'?1:0
-      if(!this.drive.tryVehicle(id,start,this.tune))return
+      if(!this.drive.tryVehicle(id,undefined,this.tune))return
       this.traffic()
       this.buying=false
       this.trialBack=this.mode
@@ -705,6 +707,7 @@ export class Game {
       case 'spotter':o.spotter=!o.spotter;break
       case 'skills':o.skills=!o.skills;if(!o.skills)this.drive.chain.clear();break
       case 'gearbox':o.manual=!o.manual;break
+      case 'rumble':o.rumble=mod(o.rumble+delta,padFeedback.length);this.rumble.stop();break
       case 'air':o.air=mod(o.air+delta,3) as 0|1|2;break
       case 'assist':o.handling=mod(o.handling+delta,handlingModes.length);break
       case 'steering':o.steering=mod(o.steering+delta,steeringModes.length);break
@@ -823,6 +826,7 @@ export class Game {
     if(play&&d.trial){
       if(['cancel','pause','garage','tryCar'].includes(key)){this.returnCar();return}
       if(['practice','map','nextZone','confirm'].includes(key)){
+        this.rumble.stop()
         d.testStart((d.trial.area+1)%testAreas.length)
         this.traffic()
         return
@@ -1039,7 +1043,7 @@ export class Game {
           c.options.view=mod(c.options.view+1,cameraNames.length)
           c.save()
           d.message(cameraNames[c.options.view],'',1.35);break
-        case 'reset':d.reset();this.camera.reset();this.effects.clear();break
+        case 'reset':this.rumble.stop();d.reset();this.camera.reset();this.effects.clear();break
         case 'pause':case 'cancel':this.screenTo('pause');break
         case 'settings':this.screenTo('options');break
         case 'map':case 'garage':if(!r)this.screenTo(key);break
@@ -1222,7 +1226,7 @@ export class Game {
     for(;this.accumulator>=FIXED_DT;this.accumulator-=FIXED_DT){
       if(this.accumulator<2*FIXED_DT)this.poses.remember(d.car,d.session?.entrants??this.cruise.entrants,d.playerChanged)
       this.island.setConditions(this.clock.tick(FIXED_DT))
-      const motion=this.inputOverride?.(d)??command
+      const before=d.playerChanged,motion=this.inputOverride?.(d)??command
       const prize=d.jumps.bonus||d.challenges.bonus,notice=d.notice
       d.tick(motion)
       if(d.notice!==notice&&d.notice?.visit)this.audio.cue(d.trip?'gate':'record')
@@ -1233,8 +1237,10 @@ export class Game {
         else if(!prize&&(d.jumps.bonus||d.challenges.bonus))this.audio.cue('gate')
       }else for(const event of d.session.signals.splice(0)){
         this.audio.cue(event==='finish'&&d.session.result?.place===1&&(d.session.event.field>1||d.session.mako)?'victory':event)
-        if(event==='return'){this.effects.clear();this.camera.reset()}
+        if(event==='return'){this.rumble.stop();this.effects.clear();this.camera.reset()}
       }
+      if(before!==d.playerChanged)this.rumble.stop()
+      else if(this.career.options.rumble&&this.controls.drivingPad&&!this.inputOverride)this.rumble.sample(d.car)
       if(d.trial?.time===0){this.returnCar();break}
       if(d.session?.result){
         // Seal both recordings once at the official finish time. Results and
@@ -1402,6 +1408,8 @@ export class Game {
   private frame=(now:number)=>{
     try{
       const input=this.controls.sample()
+      const pad=this.controls.drivingPad,gain=padFeedback[this.career.options.rumble].gain
+      if(!pad||!gain||this.inputOverride||document.hidden)this.rumble.stop()
       if(document.hidden){this.lastTime=0;this.pacer.reset();requestAnimationFrame(this.frame);return}
       const real=this.lastTime?(now-this.lastTime)*.001:1/60
       const playing=this.screen==='play'
@@ -1409,7 +1417,12 @@ export class Game {
       if(!this.pacer.draw(now,live)){requestAnimationFrame(this.frame);return}
       this.lastTime=now
       const dt=clamp(real,0,.17)
-      if(playing)this.simulation(dt,input)
+      if(playing){
+        this.simulation(dt,input)
+        if(this.screen==='play'&&pad&&gain&&!this.inputOverride){
+          this.rumble.flush(pad,gain,now,!!(input.throttle||input.brake||input.steer||input.handbrake))
+        }
+      }
       if(this.screen!=='map'&&this.screen!=='wait')this.render(dt)
       this.quality.check(real,playing)
       this.frameCounter++

@@ -7,6 +7,7 @@ const bindings:Record<string,Action>={
   ArrowLeft:'previous',ArrowRight:'next'
 }
 const activeCodes=new Set([...Object.keys(bindings),'KeyS','KeyA','KeyD','Space','ShiftLeft','ShiftRight'])
+const driveKeys=new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyQ','KeyE','Space'])
 const deadzone=(v:number,threshold:number)=>Math.sign(v)*sat((Math.abs(v)-threshold)/(1-threshold))
 type TouchControl='throttle'|'brake'|'handbrake'|'back'
 
@@ -14,6 +15,9 @@ export class Controls {
   readonly held=new Set<string>()
   private fingers=new Map<number,TouchControl>()
   private padButtons:boolean[]=[]
+  private padBlocked=false
+  drivingPad?:Gamepad
+  onPadStop:()=>void=()=>{}
   private steeringFinger=-1
   private steeringOrigin=0
   private steeringRange=1
@@ -40,6 +44,7 @@ export class Controls {
       if(e.target instanceof HTMLButtonElement && (e.code==='Enter'||e.code==='Space')&&e.target.matches(':focus-visible'))return
       e.preventDefault()
       this.held.add(e.code)
+      if(driveKeys.has(e.code))this.takeOver()
       if(!e.repeat){
         this.onWake()
         const action=bindings[e.code]
@@ -47,6 +52,9 @@ export class Controls {
       }
     })
     window.addEventListener('keyup',e=>this.held.delete(e.code))
+    window.addEventListener('gamepaddisconnected',e=>{
+      if(this.drivingPad?.index===e.gamepad.index)this.takeOver()
+    })
     window.addEventListener('blur',()=>{this.clear();this.onBlur()})
     document.addEventListener('visibilitychange',()=>{
       if(document.hidden){this.clear();this.onBlur()}
@@ -80,9 +88,16 @@ export class Controls {
     }
     for(const ev of ['pointerup','pointercancel','lostpointercapture'] as const)window.addEventListener(ev,reset)
   }
+  private takeOver(){
+    this.gamepad=false
+    if(!this.drivingPad)return
+    this.drivingPad=undefined
+    this.onPadStop()
+  }
   get looking(){return this.lookFinger!==-1}
   setPointer(allow:boolean){this.allowPointer=allow}
   clear(){
+    this.takeOver()
     this.held.clear();this.fingers.clear()
     this.steeringFinger=this.lookFinger=-1
     this.touchTurn=this.lookX=this.lookY=this.stickX=this.stickY=0
@@ -93,6 +108,7 @@ export class Controls {
     for(const b of root.querySelectorAll<HTMLElement>('[data-pedal]')){
       b.onpointerdown=e=>{
         e.preventDefault()
+        this.takeOver()
         this.fingers.set(e.pointerId,b.dataset.pedal as TouchControl)
         b.setPointerCapture(e.pointerId)
         b.classList.add('engaged')
@@ -108,6 +124,7 @@ export class Controls {
     turn.onpointerdown=e=>{
       e.preventDefault()
       const rect=turn.getBoundingClientRect()
+      this.takeOver()
       this.steeringOrigin=rect.x+rect.width*.5
       this.steeringRange=rect.width*.33
       this.steeringFinger=e.pointerId
@@ -121,7 +138,13 @@ export class Controls {
     return false
   }
   sample():DriveInput{
-    const pad=navigator.getGamepads?.().find(x=>x?.connected&&x.mapping==='standard')
+    let pad:Gamepad|undefined
+    if(!this.padBlocked)try{
+      pad=navigator.getGamepads?.().find((p):p is Gamepad=>!!p?.connected&&p.mapping==='standard')
+    }catch(e){
+      // Embeds can disallow gamepads while leaving keyboard and touch intact.
+      this.padBlocked=e instanceof DOMException&&e.name==='SecurityError'
+    }
     if(pad){
       const events:Record<number,Action>={0:'confirm',1:'cancel',2:'reset',3:'camera',4:'garage',5:'rightBumper',8:'map',9:'pause',12:'up',13:'down',14:'previous',15:'next'}
       for(let j=0;j<pad.buttons.length;j++){
@@ -147,6 +170,14 @@ export class Controls {
     const throttle=key('KeyW','ArrowUp')||this.finger('throttle')?1:deadzone(pad?.buttons[7]?.value||0,.04)
     const brake=key('KeyS','ArrowDown')||this.finger('brake')?1:deadzone(pad?.buttons[6]?.value||0,.04)
     const handbrake=this.held.has('Space')||this.finger('handbrake')||!!pad?.buttons[5]?.pressed
+    // The camera stick, gamepad button hints and a connected controller
+    // are not evidence of who is steering. Keep keyboard play silent.
+    this.drivingPad=pad&&!this.fingers.size&&this.steeringFinger===-1?pad:undefined
+    if(this.drivingPad&&this.held.size)for(const k of this.held)if(driveKeys.has(k)){
+      this.drivingPad=undefined
+      break
+    }
+    if(this.drivingPad&&(steer||throttle||brake||handbrake))this.gamepad=true
     return {steer,throttle,brake,handbrake}
   }
 }

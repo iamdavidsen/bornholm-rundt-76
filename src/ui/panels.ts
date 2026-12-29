@@ -12,7 +12,7 @@ import {timing,skySummary,weatherMark} from './forecast'
 import type {IslandClock} from '../race/sky'
 import {categories,type Event as RaceEvent} from '../race/events'
 import type {Career} from '../profile'
-import {jumpTargets,difficulty,catalog,showroom,airModes,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames} from '../profile'
+import {jumpTargets,difficulty,catalog,showroom,airModes,cameraNames,handlingModes,steeringModes,qualityNames,scaleNames,padFeedback} from '../profile'
 import {VEHICLES} from '../render/vehicles'
 import {SPECS} from '../drive/spec'
 import {distance,formatTime,credits} from '../math'
@@ -356,6 +356,7 @@ export function settings(d:Drive,backend:string,qualityInfo:string,clock:IslandC
         <h3>${icon('wheel')}Driving</h3>
         ${switcher('Handling','assist',handlingModes[o.handling].name,handlingModes[o.handling].tip)}
         ${switcher('Steering','steering',steeringModes[o.steering].name,steeringModes[o.steering].tip)}
+        ${switcher('Pad rumble','rumble',padFeedback[o.rumble].name)}
         ${switcher('Gearbox','gearbox',o.manual?'Manual':'Auto',o.manual?'Q / E or D-pad ↓ / ↑ · Auto clutch':'')}
         ${switcher('Racing line','guide',o.racingLine?'On':'Off')}
         ${switcher('Skill chains','skills',o.skills?'On':'Off',skillSummary(c))}

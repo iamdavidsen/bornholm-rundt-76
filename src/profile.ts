@@ -38,6 +38,9 @@ export const difficulty=[
   {name:'Club',value:.49,reward:1.2,tip:'Faster rivals will fight for the racing line.'},
   {name:'Pro',value:1,reward:1.45,tip:'A fast field with very little room for mistakes.'}
 ]
+export const padFeedback=[
+  {name:'Off',gain:0},{name:'Light',gain:.43},{name:'Normal',gain:.7},{name:'Strong',gain:1}
+] as const
 export const qualityNames=['Auto','Low','Medium','High','Ultra']
 export const lightNames=moments.map(m=>m.label)
 export const scaleNames=['Adaptive','Native','83%','67%','50%']
@@ -54,7 +57,7 @@ export const steeringModes=[
 export const airModes=['Off','Flypast','Invasion'] as const
 export const cameraNames=['Chase','Low chase','Bonnet','Cockpit']
 export interface Preferences {
-  volume:number; muted:boolean; radio:number; music:number; quality:number; resolution:number; light:number; wet:boolean; difficulty:number; view:number; racingLine:boolean; spotter:boolean; skills:boolean; handling:number; steering:number; manual:boolean; units:'km/h'|'mph'; motion:number; bloom:number; air:0|1|2
+  volume:number; muted:boolean; rumble:number; radio:number; music:number; quality:number; resolution:number; light:number; wet:boolean; difficulty:number; view:number; racingLine:boolean; spotter:boolean; skills:boolean; handling:number; steering:number; manual:boolean; units:'km/h'|'mph'; motion:number; bloom:number; air:0|1|2
 }
 export interface RecordEntry {place:number;time:number;runs:number;earned:number;car:number}
 export interface Location {x:number;z:number;heading:number}
@@ -94,7 +97,7 @@ export interface Winnings {
 export function fresh():Progress{
   return {cash:3500,owned:['gt'],setups:{},paint:{},current:0,mileage:0,topSpeed:0,total:0,
     visited:['fyr'],spots:[],trips:{},chainBest:0,challenges:{},season:{},records:{},jumps:{},mako:{},eclipse:{},crossring:{},position:null,sky:worldPlan(),skies:{},options:{
-      volume:.84,muted:false,radio:0,music:.5,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,spotter:true,skills:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65,air:2
+      volume:.84,muted:false,rumble:0,radio:0,music:.5,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,spotter:true,skills:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65,air:2
     }}
 }
 function num(v:unknown,base=0){return typeof v==='number'&&Number.isFinite(v)?v:base}
@@ -148,6 +151,7 @@ export function restore(raw:string):Progress{
   }
   const opts=data.options??{}
   s.options={
+    rumble:Number.isInteger(opts.rumble)&&padFeedback[opts.rumble]?opts.rumble:0,
     radio:clamp(num(opts.radio)|0,0,broadcast.length-1),music:sat(num(opts.music,.5)),
     volume:sat(num(opts.volume,.84)),muted:opts.muted===true,quality:clamp(num(opts.quality)|0,0,qualityNames.length-1),resolution:clamp(num(opts.resolution)|0,0,scaleNames.length-1),
     difficulty:clamp(num(opts.difficulty)|0,0,difficulty.length-1),view:clamp(num(opts.view)|0,0,cameraNames.length-1),

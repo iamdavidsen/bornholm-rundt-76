@@ -80,6 +80,11 @@ Press O and choose Steering. Direct is the default. Quick turns in faster.
 Smooth retains the original response. Handling controls driving assists
 separately. Set Camera motion to zero to disable speed zoom and blur.
 
+O → Pad rumble is off by default. On standard controllers with dual
+rumble, try Light, Normal or Strong for short pulses on shifts, slides,
+rough ground, jumps and impacts. Support depends on your browser and pad.
+Switching to keyboard or touch driving stops the pulses.
+
 SKILL CHAINS
 
 In free roam, link a close pass, power slide, jump, fast straight or broken

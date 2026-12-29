@@ -16,11 +16,44 @@ import {Directions} from '../race/directions'
 import {timeText,type SkyPlan} from '../world/conditions'
 import {weatherMark} from './forecast'
 import {airfield} from '../world/airfield'
+import {playgroundSpawn} from '../world/playground'
 import {Dynamics} from './dynamics'
 import {pacePlan} from '../race/pace'
 import {BrakeGuide} from '../race/brakeGuide'
 import {sat,clamp,formatTime,credits,distance,TAU} from '../math'
 import {$,el,setText,kbd,bars,roundel,icon,jumpDistance,optDistance,optSpeed,tool} from './elements'
+
+export function driverHint(d:Drive,pad:boolean,touch:boolean){
+  const c=d.car,o=d.career.options
+  if(d.trial){
+    if(touch)return 'Garage to return'
+    if(!d.notice||!c.controls.parked)return pad?'B    Return to garage     /     X    Reset':'Esc   Return to garage     /     R   Reset'
+  }
+  if(!touch&&c.speed<3){
+    // The race returns to the opposite straight, facing away from the ramps.
+    if(d.atJumps&&distance(c,playgroundSpawn)<12&&Math.cos(c.heading-playgroundSpawn.heading)>.85)
+      return pad?'RT   Launch    /    Left for the high jump':'W   Launch    /    Left for the high jump'
+    if(d.trial){
+      if(d.trial.area===1){
+        if(o.manual)return pad?'RT   Launch    /    D-pad ↑   Shift up':'W   Launch    /    E   Shift up'
+        const m=airfield.sprint.length
+        return (pad?'Hold RT':'Hold W')+'    /    Timed '+(o.units==='mph'?Math.floor(m/.9144)+' yd':m+' m')
+      }
+      if(d.trial.area===0){
+        if(o.handling===2)return pad?'Hold the turn for corner braking':'Hold A or D for corner braking'
+        if(c.spec.drive==='FWD')return pad?'Turn, tap RB, then accelerate out':'Turn, tap Space, then W to pull out'
+        if(c.spec.drive==='AWD'||o.handling===0)return pad?'Turn in first, then squeeze RT':'Turn in first, then press W'
+        if(d.trial.setup==='tarmac')return pad?'Power slide   ·   Steer and squeeze RT':'Power slide   ·   Hold W + A or D'
+      }
+    }
+    if(d.atAirfield&&c.spec.drive==='RWD'&&o.handling===1&&distance(c,airfield.pad)<156)
+      return pad?'Donut    ·    Hold RT and steer hard':'Donut   ·   Hold W + A or D     /     T  Telemetry'
+    if(d.atAirfield)return pad?'X   Restart':'R  Restart     ·     T  Telemetry'
+  }
+  if(d.snap.distance<=19||c.speed>=1.6||touch)return ''
+  // Rewind is a race control. Free roam can only reset to the road.
+  return pad?'X to reset':'R to reset'
+}
 
 class Tach {
   private cache=document.createElement('canvas')
@@ -406,7 +439,7 @@ export class Hud {
         n.hints.innerHTML=pad?'RT &nbsp; Gas &nbsp; • &nbsp; LT &nbsp; Brake / reverse &nbsp; • &nbsp; RB &nbsp; Handbrake':
           `${kbd('W')} Gas ${kbd('S')} Brake / reverse ${kbd('A D')} Steer ${kbd('Space')} Handbrake`
       }
-      this.text('instruction',d.atJumps&&c.speed<3&&!this.controls.touch?(pad?'RT    Launch     /     Left for the high jump':'W   Launch     /     Take the left split for height'):d.trial?(this.controls.touch?'Garage to return':pad?'B    Return to garage     /     X    Reset':'Esc   Return to garage     /     R   Reset'):d.atAirfield&&c.speed<3&&!this.controls.touch?(c.spec.drive==='RWD'&&d.career.options.handling===1&&distance(c,airfield.pad)<156?(pad?'Donut    ·    Hold RT and steer hard':'Donut   ·   Hold W + A or D     /     T  Telemetry'):(pad?'X   Restart':'R  Restart     ·     T  Telemetry')):d.snap.distance>19&&c.speed<1.6&&!this.controls.touch?(d.watch?(pad?'X to reset':'R to reset'):pad?'LB to rewind     /     X to reset':this.controls.touch?'Rewind or reset':'Backspace to rewind     /     R to reset'):'')
+      this.text('instruction',driverHint(d,pad,this.controls.touch))
     }
     this.target(camera)
     if((this.positionTick+=dt)>.1){this.arrows();this.positionTick=0}

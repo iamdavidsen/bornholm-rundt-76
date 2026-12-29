@@ -1,3 +1,4 @@
+import {StoneWake,rattle} from './gravel'
 import type { Strike } from '../world/breakaway'
 import type { Car } from '../drive/physics'
 import type { Session } from '../race/session'
@@ -162,6 +163,8 @@ export class Road {
   private lastLanding = 0
   private lastLoad = 1
   private nextLanding = 0
+  private readonly grit=new StoneWake()
+  private readonly scatter=random(1932)
   private nextChip = 0
   private nextBird = 0
   private nextBump = 0
@@ -215,7 +218,7 @@ export class Road {
   }
 
   update(at: number, car: Car, view: string, wet: number, coast: number, town: number, plume: number,
-         rain=0, wind=0, night=0, wiperPhase=0, heading=car.heading, street?:Street) {
+         rain=0, wind=0, night=0, wiperPhase=0, heading=car.heading, street?:Street, others?:readonly Car[], rate=1) {
     const cabin = view==='cockpit'
     const dt = clamp(at-this.previous, .001, .14)
     this.previous = at
@@ -282,6 +285,14 @@ export class Road {
     }
     this.lastLanding = touchdown
     this.airborne = car.grounded ? 0 : Math.max(this.airborne,car.airTime)
+
+    if(others){
+      this.grit.read(at,car,others,rate)
+      if(this.grit.level>0){
+        const side=clamp(along*this.grit.side+.58*across,-.92,.92)
+        rattle(this.wheels,this.banks[0],at,side,this.grit.level,this.scatter)
+      }
+    }
 
     // Stones and double axle strikes follow terrain and wheelbase, never the render fps.
     if (at >= this.nextChip && contact.stone > .031 && car.speed + skid*10 > 2.2) {
@@ -494,7 +505,7 @@ export class DrivingMix {
     for (const motor of this.field.values()) motor.update(at,player,heading,cabin,0,this.fieldGain)
     const damp=amount(options.wet)
     this.road!.update(at, player, view, damp, amount(options.coast), town, damp?damp*sprayOnGlass(player,others):0,
-      amount(options.rain), amount(options.wind), amount(options.night), options.wiperPhase??0,heading,street)
+      amount(options.rain), amount(options.wind), amount(options.night), options.wiperPhase??0,heading,street,others)
   }
 
   /** Reuse the same decoded engine bank and five-voice field budget in
@@ -520,7 +531,7 @@ export class DrivingMix {
     if (this.road) {
       let wet=0, rain=0
       for (const w of player.wheels) {wet+=w.damp*.25;rain+=w.rain*.25}
-      this.road.update(at,player,view,wet,0,.2,wet?wet*sprayOnGlass(player,others):0,rain,0,0,0,ear.heading,street)
+      this.road.update(at,player,view,wet,0,.2,wet?wet*sprayOnGlass(player,others):0,rain,0,0,0,ear.heading,street,others,rate)
     }
     for (const motor of this.field.values()) motor.update(at,ear,ear.heading,cabin,rate)
   }

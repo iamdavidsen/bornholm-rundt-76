@@ -29,6 +29,7 @@ export const testAreas=[
 ]
 interface Trial {
   id:number
+  setup:Setup
   area:number
   time:number
   roadCar:Car
@@ -288,18 +289,22 @@ export class Drive {
   }
   /** A test drive never changes the purchased car, saved position or
    * personal records. Restore the exact free-roam car on return. */
-  tryVehicle(id:number,area=0,setup?:Setup){
-    if(this.session||this.trial||!VEHICLES[id]||!testAreas[area]||setup!==undefined&&!setups.includes(setup))return false
-    this.trial={id,area,time:120,guide:this.guide,roadCar:this.car,damage:this.obstacles.breakables.down.length}
-    const body=VEHICLES[id].body
-    this.car=new Car(body,setupSpec(body,setup??this.career.tune(body)))
+  tryVehicle(id:number,area?:number,setup?:Setup){
+    if(this.session||this.trial||!VEHICLES[id]||setup!==undefined&&!setups.includes(setup))return false
+    const body=VEHICLES[id].body,tune=setup??this.career.tune(body)
+    // The garage and workshop both start at the area for the kit actually fitted.
+    area??=tune==='slide'?0:tune==='gravel'?2:tune==='tarmac'?1:body==='dune'||body==='pickup'?2:
+      body==='arrow'||body==='wedge'||body==='estate'?1:0
+    if(!testAreas[area])return false
+    this.trial={id,area,setup:tune,time:120,guide:this.guide,roadCar:this.car,damage:this.obstacles.breakables.down.length}
+    this.car=new Car(body,setupSpec(body,tune))
     this.guide=null
     this.testStart(area)
     return true
   }
   testStart(area:number){
     if(!this.trial||!testAreas[area])return
-    const {name,pose:p}=testAreas[area]
+    const {pose:p}=testAreas[area]
     this.trial.area=area
     this.obstacles.breakables.restore(this.trial.damage)
     this.car.reset(p.x,p.z,p.heading,this.island.ground)
@@ -308,7 +313,8 @@ export class Drive {
     this.clearMeters()
     this.playerChanged++
     this.checkSurroundings(false)
-    this.message(VEHICLES[this.trial.id].model,area===1?'Runway 11   /   Timed 400 m':name+'   /   Free test drive',2)
+    const kit=this.trial.setup
+    this.message(VEHICLES[this.trial.id].model,this.car.spec.drive+'   /   '+kit[0].toUpperCase()+kit.slice(1)+' setup',2.6)
   }
   returnVehicle(){
     if(!this.trial)return
