@@ -24,6 +24,8 @@ export interface Listening {
   wind?: number
   night?: number
   coast?: number | boolean
+  /** Shared animation clock for world-space sound sources, in seconds. */
+  sceneTime?: number
   town?: number | boolean
   strikes?: readonly Strike[]
 }

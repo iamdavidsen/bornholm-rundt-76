@@ -112,6 +112,14 @@ export class VenueMix {
     this.active.push(new Voice(this.stage.world,this.bank,p,at,amount))
     this.follow=0
   }
+  /** A loose line at a new berth. Keep these taps out of the way
+   * of an existing ferry, bell, start or finish signal. */
+  rigging(at:number,p:XZ,amount:number,pitch:number){
+    if(this.active.length)return false
+    const metal=amount>.67||pitch>1.01
+    this.play(at,{x:p.x,z:p.z,clip:metal?'mast':'berth',pitch},amount*(metal ? .62 : 1))
+    return true
+  }
   private local(at:number,car:Car,night:number,wind:number){
     if(this.check>at)return
     this.check=at+.094

@@ -8,7 +8,7 @@ const width=+(process.env.WIDTH||1920),height=+(process.env.HEIGHT||1080)
 const film=process.env.FILM||''
 const {page,browser,errors}=await openBrowser({width,height,backend:process.env.BACKEND||'vulkan'})
 try{
-  await page.goto('http://127.0.0.1:5173/?test&'+film)
+  await page.goto('http://127.0.0.1:'+(process.env.PORT||5173)+'/?test&'+film)
   await page.locator('#loading').waitFor({state:'hidden',timeout:45000})
   await page.keyboard.press('Enter')
   const rows=await page.evaluate(async()=>{

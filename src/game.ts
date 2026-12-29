@@ -164,6 +164,7 @@ export class Game {
     this.event=this.drive.nearby??this.drive.closest
     this.preview=new Car()
     this.audio.setRoadside(stage.roadside.survey,stage.obstacles)
+    this.audio.setHarbours(stage.towns,stage.obstacles)
     this.audio.radio.onChange=id=>{
       career.options.radio=id
       if(this.screen==='options'||this.screen==='home')panels.trackLabel(id,this.audio.radio.failed)
@@ -1424,7 +1425,7 @@ export class Game {
     if(this.capturing)this.saveImage()
     if(playing){
       const land=this.island.land(car.x,car.z)
-      this.audio.update(car,this.fleet.audible,{race:d.session,view:cameraNames[opt.view],heading:this.camera.heading,
+      this.audio.update(car,this.fleet.audible,{race:d.session,sceneTime:time,view:cameraNames[opt.view],heading:this.camera.heading,
         strikes:d.obstacles.breakables.active,wet:sky.damp,rain:sky.rain,wind:sky.wind,night:sky.night,wiperPhase:this.effects.wiperPhase,town:land==='town'?.9:.05,coast:sat((8-car.y)/6)})
       this.audio.flight(star??this.airshow.air,car,this.camera.heading,hero.cockpit)
       const rival=d.challenges.phase==='idle'?duelRival(d,this.cruise,this.hud.rival):undefined

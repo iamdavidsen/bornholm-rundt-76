@@ -1,4 +1,5 @@
 import { IslandRadio } from './radio'
+import { Quays, type TownSurvey } from './harbour'
 import { Intercom, loadPace, type PacePhrase } from './intercom'
 import { tap, type ReplayAudio } from './recording'
 import type { Car } from '../drive/physics'
@@ -41,6 +42,7 @@ export class GameAudio {
   private mix?: DrivingMix
   private finishSound?: GainNode
   private venues?: VenueMix
+  private quays?: Quays
   private venuesAfter = 0
   private wing?: FlightMix
   private flightTrim = 1
@@ -197,6 +199,12 @@ export class GameAudio {
     this.roadside.set(survey,obstacles)
   }
 
+  /** Use the same moorings and cutter route as the scene. */
+  setHarbours(towns:TownSurvey, obstacles:Reflectors) {
+    if (this.ctx) this.quays?.clear(this.ctx.currentTime)
+    this.quays=new Quays(towns,obstacles)
+  }
+
   setVolume(level: number) {
     if (!Number.isFinite(level) || this.volume === sat(level)) return
     this.volume = sat(level)
@@ -227,6 +235,7 @@ export class GameAudio {
     const now=this.ctx.currentTime
     this.mix?.frame(now, player, others, options)
     this.radio.mix(player.brake,Math.abs(player.slip)+player.skid,player.shiftTime>0)
+    if(this.quays&&this.stage&&this.mix)this.quays.frame(now,this.stage.world,this.mix.banks,player,options,this.venues)
     if(this.venues)this.venues.frame(now,player,options)
     else if(this.stage && this.mix?.banks[2] && now>=this.venuesAfter){
       // The decoded rain bank confirms Opus support. Leave distant
@@ -250,6 +259,7 @@ export class GameAudio {
     this.stopPace()
     this.podium=false
     const now=this.ctx.currentTime
+    if (this.quays?.busy) this.quays.clear(now)
     if (this.venues?.busy) this.venues.clear(now)
     if (cut) {
       // Repeated seeks from dragging a playhead should never instantiate
@@ -328,6 +338,7 @@ export class GameAudio {
     this.lastCut = this.scrubUntil = -Infinity
     if (!this.ctx) return
     this.finishSound = this.mix?.clear(this.ctx.currentTime, pausing)
+    this.quays?.clear(this.ctx.currentTime)
     this.venues?.clear(this.ctx.currentTime)
     this.wing?.clear(this.ctx.currentTime)
   }
@@ -341,7 +352,7 @@ export class GameAudio {
       this.clear()
       void this.ctx.close().catch(() => undefined)
     }
-    this.intercom = undefined
+    this.quays = this.intercom = undefined
     this.stage = this.mix = this.venues = this.wing = this.ctx = this.files = this.warmed = undefined
   }
 }

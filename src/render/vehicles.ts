@@ -4,13 +4,13 @@
  */
 import {binary,compressedSite} from '../assets'
 import * as THREE from 'three/webgpu'
-import {wetness,twilight,sunDirection} from './lighting'
+import {wetness,twilight,sunDirection,rainfall} from './lighting'
 import {rollingWheel,wheelProfiles,axleSample} from './rolling'
 import {brakeDrum,wishbones} from './wishbones'
 import {StopLamp} from './stopLamp'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { abs, attribute, clamp, dot, cameraViewMatrix, faceDirection, float, floor, Fn, fract, fwidth, mix, modelViewMatrix, positionPrevious, screenCoordinate,
-  normalLocal, normalView, normalViewGeometry, positionLocal, positionViewDirection, reference,
+  normalLocal, normalView, normalViewGeometry, cameraWorldMatrix, reflect, positionLocal, positionViewDirection, reference,
   smoothstep, step, texture, uv, vec2, vec3, vec4 } from 'three/tsl'
 
 import {coachworks,coachOrder} from './coach'
@@ -245,6 +245,50 @@ function rearHeater(info:FileInfo,trim:THREE.BufferGeometry,glass:THREE.BufferGe
   trim.setIndex(new THREE.BufferAttribute(indices.subarray(0,indices.length-(to-from)),1))
 }
 
+// The nine punched holes in a wheel spoke are shallow black cylinders
+// in the film. Fold the side walls into a narrow countersink around each
+// dark centre. Reuse their split cap vertices, indices and original print.
+function drilledSpokes(g:THREE.BufferGeometry,info:FileInfo){
+  const black=info.keys.indexOf('black'),lip=info.keys.indexOf('instrumenttrim')
+  if(black<0||lip<0||!info.pivots.steering?.axis)return
+  const p=g.getAttribute('position'),n=g.getAttribute('normal'),ink=g.getAttribute('uv')
+  const slots=g.getAttribute('uv1').array,tint=g.getAttribute('color')
+  const axis=new THREE.Vector3().fromArray(info.pivots.steering.axis).normalize().negate()
+  const cap=new Map<string,number>(),sides:number[]=[]
+  const point=(i:number)=>p.getX(i)+','+p.getY(i)+','+p.getZ(i)
+  const axial=(i:number)=>n.getX(i)*axis.x+n.getY(i)*axis.y+n.getZ(i)*axis.z
+  for(let i=0;i<p.count;i++){
+    if((slots[i*2]>>13)+(slots[i*2+1]>>13)*8!==black)continue
+    const radius=Math.hypot(p.getX(i),p.getY(i),p.getZ(i))
+    if(radius<.053||radius>.146)continue
+    const facing=Math.abs(axial(i))
+    if(facing>.97)cap.set(point(i),i)
+    if(facing<.12)sides.push(i)
+  }
+  // Smooth rim, shaft and gloves have no matching split. Leave a new
+  // wheel untouched unless both caps of every 12-sided hole are present.
+  const rings=sides.filter(i=>cap.has(point(i)))
+  if(rings.length!==9*12*2||rings.filter(i=>axial(cap.get(point(i))!)>0).length!==9*12)return
+  const a=new THREE.Vector3(),v=new THREE.Vector3()
+  for(const i of rings){
+    const j=cap.get(point(i))!,front=axial(j)>0
+    a.fromBufferAttribute(n,i)
+    // Tuck the rear disk inside the dark centre, behind the new lip.
+    v.fromBufferAttribute(p,i).addScaledVector(a,front?-.00069:-.00247)
+    if(!front)v.addScaledVector(axis,.003)
+    p.setXYZ(j,v.x,v.y,v.z)
+    if(!front)v.fromBufferAttribute(p,i).addScaledVector(a,.00051).addScaledVector(axis,.00484)
+    p.setXYZ(i,v.x,v.y,v.z)
+    v.copy(axis).addScaledVector(a,front?-1.17:-.24).normalize()
+    n.setXYZ(i,v.x,v.y,v.z)
+    const value=front?.098:.394
+    tint.setXYZ(i,value,value,value)
+    ink.setXY(i,(1568+64*(lip%8))/2048,(1568+64*(lip>>3))/2048)
+    slots[i*2]=8192*(lip%8)+4096
+    slots[i*2+1]=8192*(lip>>3)+4096
+  }
+}
+
 /** Read the narrow GLB profile written by tools/vehicle/compile.mjs.
  * No general-purpose scene loader or second Three renderer is needed. Only
  * the requested detail level is unpacked, shared by every matching car.
@@ -325,6 +369,7 @@ class BodyLibrary {
     if(surface)geometry.setAttribute('surface',new THREE.BufferAttribute(surface,4,true))
     geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(triangles.buffer), 1))
     const {body,glass,wheel}=this.info.lods[0]
+    if(index===this.info.lods[0].steering)drilledSpokes(geometry,this.info)
     if(this.info.kind==='dune'||this.info.kind==='pickup'){
       const spec=VEHICLES[this.info.base]
       if(index===body)wishbones(geometry,this.info.keys,spec)
@@ -807,24 +852,58 @@ function finishMaterials(fields:Fields,road:Coating) {
   const hide=masks.x, twill=masks.y, dials=masks.z, markings=masks.w
   const weave=cloth.b.sub(.485).mul(hide).add(cloth.r.sub(.49).mul(twill))
   const detail=uv().mul(2048).sub(vec2(4,1540)).div(vec2(1016,504))
-  const dial=texture(fields.gauges,vec2(fract(detail.x.mul(2)),detail.y.mul(2).sub(1)))
+  const face=vec2(fract(detail.x.mul(2)),detail.y.mul(2).sub(1))
+  const dial=texture(fields.gauges,face)
   const metalDial=step(.51,detail.y).mul(dials)
   const ring=dial.r.sub(.47).mul(metalDial)
   const fabric=ink.rgb.mul(weave.mul(.57).add(ring.mul(.81)).add(.98))
   // Daylight reaches the upper rear cross-brace through the hatch.
   // Its low baked visibility should not blacken the alloy twice.
   const brace=table.a.oneMinus().mul(smoothstep(.16,.53,p.z)).mul(smoothstep(.34,.61,p.y))
-  cabin.colorNode=fabric.mul(mix(ao.mul(.76).add(.24),ao.mul(.64).add(2.12),brace))
-  cabin.aoNode=mix(ao.mul(.68).add(.32),ao.mul(.39).add(.61),brace)
+  // At eye level the cavity bake on a deeply inset spoke can be .14.
+  // Don't multiply the window fill by that same dark value twice.
+  const inside=reference('userData.race.cockpit','float',null)
+  const lining=inside.mul(markings.oneMinus())
+  const alloy=step(.6,table.b).mul(table.a)
+  const surface=ao.oneMinus().mul(lining).mul(hide.mul(.26).add(twill.mul(.15)).add(alloy.mul(.44)))
+  cabin.colorNode=fabric.mul(mix(ao.mul(.76).add(.24),ao.mul(.64).add(2.12),brace).add(surface))
+  cabin.aoNode=mix(ao.mul(.68).add(.32),ao.mul(.39).add(.61),brace).add(surface.mul(.79))
   cabin.metalnessNode=table.b
   cabin.roughnessNode=clamp(table.g.sub(weave.mul(.26)).add(ring.mul(.18)).add(cloth.a.sub(.5).mul(.064)),.113,.87)
-  cabin.clearcoatNode=table.r.mul(.807)
+  cabin.clearcoatNode=table.r.mul(.807).add(hide.mul(lining).mul(.124)).add(metalDial.mul(inside).mul(.19))
   cabin.clearcoatRoughnessNode=peel.a.mul(.081).add(.118)
   const wrinkle=modelViewMatrix.mul(vec4(weave,cloth.g.sub(.5).mul(twill).sub(weave.mul(.82)),0,0)).xyz
   cabin.normalNode=normalView.add(wrinkle.mul(.247)).normalize()
   const hot=ink.r.mul(.9).add(.12).mul(dials)
   const bounce=hide.mul(.108).add(twill.mul(.044)).add(markings.mul(.137)).add(hot.mul(.21))
-  cabin.emissiveNode=bulb.mul(3.96).add(fabric.mul(vec3(1,.928,.754)).mul(bounce))
+  // A soft horizon seen in curved chrome and a grazing return on the
+  // grain of the driving gloves. Work in world axes so turning the head
+  // doesn't rotate the light source. Rain scatters the direct component.
+  const day=twilight.oneMinus()
+  const ray=cameraWorldMatrix.mul(vec4(reflect(positionViewDirection.negate(),normalView),0)).xyz
+  const slit=smoothstep(.02,.23,ray.y).mul(smoothstep(.51,.89,ray.y).oneMinus())
+  const gleam=smoothstep(.87,.997,dot(ray,sunDirection)).mul(day).mul(rainfall.x.oneMinus())
+  const shade=mix(vec3(.074,.131,.233),vec3(.76,.802,.865),day)
+  const returned=shade.mul(slit.add(.208)).add(vec3(1,.771,.493).mul(gleam))
+  const sheen=hide.mul(edge.mul(.065).add(.015)).add(twill.mul(.009)).add(alloy.mul(.216))
+  const sideLight=returned.mul(sheen).add(fabric.mul(shade).mul(hide.mul(.16).add(twill.mul(.051))))
+    .mul(ao.mul(.66).add(.34)).mul(lining)
+
+  // Switch on the original silk screen, leaving the dial plate black.
+  // Blue in the film's detail texture stores the bulb falloff behind the scale.
+  const panelLight=reference('userData.race.lamps.plate','float',null).mul(twilight.mul(.82).add(.18))
+  const glow=vec3(1,.591,.282).mul(panelLight)
+  const spill=glow.mul(hide.mul(.005).add(alloy.mul(.041))).mul(lining).mul(twilight)
+  const print=ink.rgb.mul(glow).mul(.37).mul(dials)
+  const halo=glow.mul(dial.b).mul(.126)
+  // Glancing sky behind the spun bezel, held below the printed divisions.
+  const domeX=face.x.sub(.34)
+  const lensBand=smoothstep(.205,.452,face.y.add(domeX.mul(domeX).mul(.46))).oneMinus()
+  const cover=shade.mul(lensBand.mul(.026).add(dial.g.mul(.026)))
+  const scale=cover.add(halo).mul(metalDial).mul(ink.r.oneMinus())
+  const emission=bulb.mul(3.96).mul(inside.mul(dials).oneMinus())
+  cabin.emissiveNode=emission.add(fabric.mul(vec3(1,.928,.754)).mul(bounce))
+    .add(sideLight).add(spill).add(print.add(scale).mul(inside))
   return {enamel,trim,optics,glass,cabin}
 }
 
@@ -953,7 +1032,7 @@ export class VehicleVisual {
   private readonly wheelSets=new Map<number,THREE.Mesh[]>()
   private readonly material: THREE.MeshPhysicalNodeMaterial
   private readonly glazing: THREE.MeshPhysicalMaterial
-  private readonly race:{lamps:Lamps,paint:THREE.Texture,table:THREE.Texture,coating:THREE.Vector4,cutoff:number,wheel:THREE.Material['userData']}
+  private readonly race:{cockpit:number,lamps:Lamps,paint:THREE.Texture,table:THREE.Texture,coating:THREE.Vector4,cutoff:number,wheel:THREE.Material['userData']}
   private readonly coating=new THREE.Vector4()
   private travelRig?:{stroke:THREE.Vector4,previous:THREE.Vector4}
   private readonly enamel=new THREE.Vector4(0,0,0,0)
@@ -989,7 +1068,7 @@ export class VehicleVisual {
     this.coating.set(0,0,spec.wheelbase*.5,spec.length*.5)
     if(fields)this.finish=heroFinish(fields,tile)
     this.rolling=rollingWheel(spec.body,lib.info.keys,profiles,this.finish?.trim)
-    this.race={lamps:this.bulbs,paint:this.livery,table:this.orm,coating:this.coating,cutoff:0,wheel:this.rolling.userData}
+    this.race={cockpit:0,lamps:this.bulbs,paint:this.livery,table:this.orm,coating:this.coating,cutoff:0,wheel:this.rolling.userData}
     this.material=new THREE.MeshPhysicalNodeMaterial({
       name:this.root.name+' / paint and trim',clearcoat:1,metalness:1,roughness:1,
       emissive:0xffffff,emissiveMap:this.bulbs.texture,emissiveIntensity:4.15,
@@ -1144,6 +1223,7 @@ export class VehicleVisual {
   setCockpit(enabled:boolean) {
     if (this.inside===enabled) return
     this.inside=enabled
+    this.race.cockpit=enabled?1:0
     this.choose()
     if (this.mirror) this.mirror.visible=enabled
     this.dashboard?.camera(enabled)

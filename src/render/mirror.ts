@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import {attribute,cameraPosition,mix,positionWorld,smoothstep,texture,uniform,vec3} from 'three/tsl'
 import type {VehicleVisual} from './vehicles'
-import type {ArchitecturePlacement} from './architecture'
+import {architectureSize,type ArchitecturePlacement,type Passage} from './architecture'
 import type {Flora} from '../world/flora'
 import {followLight,lakeLight,twilight,wetness} from './lighting'
 import {tiltedTree} from './grove'
@@ -178,6 +178,7 @@ class RearScene{
   }
   private readonly huts=new Map<string,T.InstancedMesh>()
   private readonly sites=new Map<number,Roof[]>()
+  private readonly traffic:{roof:Roof;path:Passage;size:T.Vector3}[]=[]
   private readonly rivals=new Map<VehicleVisual,Rival>()
   private readonly frustum=new T.Frustum()
   private readonly view=new T.Matrix4()
@@ -210,19 +211,30 @@ class RearScene{
       this.scene.add(model)
     }
     for(const p of source.places){
-      const model=this.huts.get(p.name)
+      const model=this.huts.get(p.frontage??p.name)
       if(!model)continue
       if(!model.geometry.boundingSphere)model.geometry.computeBoundingSphere()
-      const matrix=new T.Matrix4().makeRotationY(p.yaw??0).scale(new T.Vector3().setScalar(p.scale??1))
+      const lot=architectureSize[p.name],shape=architectureSize[p.frontage??p.name],scale=p.scale??1
+      const size=new T.Vector3(scale*lot[0]/shape[0],scale,scale*lot[1]/shape[1])
+      const matrix=new T.Matrix4().makeRotationY(p.yaw??0).scale(size)
         .setPosition(p.x,p.y,p.z)
       const bounds=model.geometry.boundingSphere!.clone().applyMatrix4(matrix)
+      const roof={model,bounds,matrix,tint:new T.Color(p.tint??0xffffff)}
+      if(p.passage){this.traffic.push({roof,path:p.passage,size});continue}
       const bin=(p.x>>6)+(p.z>>6)*128
       const rows=this.sites.get(bin)??[]
-      rows.push({model,bounds,matrix,tint:new T.Color(p.tint??0xffffff)})
+      rows.push(roof)
       this.sites.set(bin,rows)
     }
   }
-  private landscape(){
+  private place(h:Roof){
+    const m=h.model
+    if(m.count<m.instanceMatrix.count&&this.frustum.intersectsSphere(h.bounds)){
+      m.setMatrixAt(m.count,h.matrix)
+      m.setColorAt(m.count++,h.tint)
+    }
+  }
+  private landscape(time:number){
     const eye=this.camera.position
     this.water.position.set(eye.x,0,eye.z)
     this.groundTiles.clear()
@@ -242,13 +254,15 @@ class RearScene{
     for(let i=ix-4;i<=ix+4;i++)for(let j=iz-4;j<=iz+4;j++){
       const sites=this.sites.get(i+j*128)
       if(!sites)continue
-      for(const h of sites){
-        const m=h.model
-        if(m.count<m.instanceMatrix.count&&this.frustum.intersectsSphere(h.bounds)){
-          m.setMatrixAt(m.count,h.matrix)
-          m.setColorAt(m.count++,h.tint)
-        }
-      }
+      for(const h of sites)this.place(h)
+    }
+    // A fishing boat crosses several bins. Sample the shared route at
+    // the same scene time as the windscreen, including during a rewind.
+    for(const {roof,path,size} of this.traffic){
+      const p=path.sample(time)
+      roof.matrix.makeRotationY(p.yaw).scale(size).setPosition(p.x,0,p.z)
+      roof.bounds.copy(roof.model.geometry.boundingSphere!).applyMatrix4(roof.matrix)
+      this.place(roof)
     }
     for(const m of this.huts.values()){
       m.visible=!!m.count
@@ -301,7 +315,7 @@ class RearScene{
       this.cars++
     }
   }
-  draw(hero:VehicleVisual,vehicles:readonly Entry[],tier:number){
+  draw(hero:VehicleVisual,vehicles:readonly Entry[],tier:number,time=0){
     if(followLight(this.scene,this.key,this.hemi,'mirror',this.water.material.color)){
       const sky=lakeLight.value
       this.trees.mesh.material.color.setRGB(.026+.974*sky.x,.038+.962*sky.y,.056+.944*sky.z)
@@ -315,7 +329,7 @@ class RearScene{
     cam.updateMatrixWorld()
     this.view.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse)
     this.frustum.setFromProjectionMatrix(this.view,cam.coordinateSystem,cam.reversedDepth)
-    this.landscape()
+    this.landscape(time)
     this.opponents(hero,vehicles)
     const previous=renderer.getRenderTarget(),mrt=renderer.getMRT()
     const face=renderer.getActiveCubeFace(),mip=renderer.getActiveMipmapLevel()
@@ -360,6 +374,7 @@ export class RearMirror{
   private vehicles:readonly Entry[]=[]
   private tier=0
   private stamp=-1
+  private time=0
   private next=0
   private pending=false
   frames=0
@@ -371,7 +386,9 @@ export class RearMirror{
       this.opening=false
       // Compile the small road, building and crown shaders once behind
       // the opening loading screen. Nothing is bound to the driver yet.
-      if(this.source&&!playing&&!hero.cockpit&&tier>=3){
+      // The first loading frame already counts as playing so that a
+      // saved cockpit view can draw. A chase view needs the warmup too.
+      if(this.source&&!hero.cockpit&&tier>=3){
         this.warming=hero
         this.tier=tier
       }
@@ -393,6 +410,7 @@ export class RearMirror{
     this.hero=hero
     this.tier=tier
     this.stamp=stamp
+    this.time=time
     this.vehicles=cars
     this.pending=true
     const period=1/(tier>=4?30:20)
@@ -408,7 +426,7 @@ export class RearMirror{
     if(!this.pending||!this.hero)return
     this.pending=false
     this.rear??=new RearScene(this.source)
-    this.rear.draw(this.hero,this.vehicles,this.tier)
+    this.rear.draw(this.hero,this.vehicles,this.tier,this.time)
     this.hero.setMirror(this.rear.target.texture)
     this.frames++
   }

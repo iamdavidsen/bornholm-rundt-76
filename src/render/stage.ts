@@ -96,7 +96,7 @@ export async function createStage(canvas:HTMLCanvasElement,island:Island,net:Net
   const headlights=new Headlights(scene,island,streets.lanterns,film.cinematic,ports)
   const probe=new Reflection(renderer,scene,island,towns,obstacles)
   probe.enabled=backend==='WebGPU'&&!new URLSearchParams(location.search).has('noprobe')
-  const mirror=new RearMirror(backend==='WebGPU'&&!new URLSearchParams(location.search).has('nomirror')?{
+  const mirror=new RearMirror(!new URLSearchParams(location.search).has('nomirror')?{
     renderer,scene,terrain:terrain.group,architecture:architecture.group,places:towns.placements,
     flora,trees:grove.group,canopy:await map('canopy'),weather:await map('weather'),shadows:shadows.mesh
   }:undefined)

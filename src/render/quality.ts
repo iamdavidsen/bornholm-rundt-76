@@ -19,6 +19,9 @@ export class Quality {
     this.apply()
     window.addEventListener('resize',()=>this.apply())
   }
+  // Auto has a different ceiling on the lighter fallback path. Keep
+  // upgrades symmetric with cold starts, including after a heavy grid.
+  private get ceiling(){return this.stage.film.cinematic?4:3}
   get nativePixels(){return innerWidth*innerHeight*devicePixelRatio**2}
   get label(){
     const {renderer}=this.stage
@@ -29,7 +32,7 @@ export class Quality {
     const {film,renderer}=this.stage
     const choice=this.career.options
     if(restart){
-      this.tier=choice.quality||(film.cinematic?4:3)
+      this.tier=choice.quality||this.ceiling
       this.scale=[1,1,.8333,.6667,.5][choice.resolution]||1
       this.lastChange=0;this.spare=0
     }
@@ -92,7 +95,7 @@ export class Quality {
       if(this.spare>=(big?10:6)&&this.scale<.988&&!resolution){
         this.scale=Math.min(1,this.scale+.067)
         change=true
-      }else if(this.spare>=12&&this.tier<4&&!quality&&this.stage.film.cinematic){
+      }else if(this.spare>=12&&this.tier<this.ceiling&&!quality){
         this.tier++;change=true
       }
     }else this.spare=0

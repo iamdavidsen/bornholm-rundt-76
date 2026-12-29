@@ -72,14 +72,12 @@ try{
   })
   console.log('Mirror',JSON.stringify(result))
   assert.equal(result.backend,webgl?'WebGL 2':'WebGPU')
-  assert.equal(result.live,!webgl)
-  if(!webgl){
-    assert.ok(result.opponents>0&&result.samples>6)
-    assert.ok(result.fps>0&&result.fps<31)
-    assert.ok(result.change>900,'Removing the rear opponents must change their image')
-    assert.ok(result.replay<result.change*.05,'No previous frame should bleed into the rear feed')
-    assert.deepEqual(result.size,[480,128])
-  }
+  assert.equal(result.live,true)
+  assert.ok(result.opponents>0&&result.samples>6)
+  assert.ok(result.fps>0&&result.fps<31)
+  assert.ok(result.change>900,'Removing the rear opponents must change their image')
+  assert.ok(result.replay<result.change*.05,'No previous frame should bleed into the rear feed')
+  assert.deepEqual(result.size,[480,128])
   for(const [tier,view,label] of [[3,3,'high'],[2,3,'static'],[4,3,'ultra'],[4,0,'chase']]){
     const state=await page.evaluate(async({tier,view})=>{
       const g=window.game
@@ -89,7 +87,7 @@ try{
       for(let i=0;i<16;i++)await new Promise(requestAnimationFrame)
       return [m.frames-start,m.active,g.fleet.hero.body.getObjectsByProperty('name','Live rear view').length,m.rear?.target.width]
     },{tier,view})
-    const enabled=!webgl&&tier>2&&view===3
+    const enabled=tier>2&&view===3
     assert.equal(state[1],enabled,label)
     assert.equal(state[2],enabled?1:0)
     if(enabled){

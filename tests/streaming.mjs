@@ -75,7 +75,7 @@ try{
       assert.ok(report.held>100&&report.terrain>0&&report.listeners>0)
       assert.equal(report.detached,0)
       assert.deepEqual(report.stale,{})
-      if(backend==='WebGPU'&&+VIEW===3)assert.ok(report.mirror>=+STEPS)
+      if(+VIEW===3&&!FILM.includes('nomirror'))assert.ok(report.mirror>=+STEPS)
     }
     const first=reports[0],last=reports.at(-1)
     assert.ok(last.held<first.held*1.1+100,'Draws should plateau across repeated trips')

@@ -3,8 +3,9 @@ import {test} from 'node:test'
 import * as T from 'three/webgpu'
 import {RearMirror} from '../src/render/mirror'
 import type {VehicleVisual} from '../src/render/vehicles'
+import type {ArchitecturePlacement} from '../src/render/architecture'
 
-function setup(){
+function setup(architecture=new T.Group(),places:ArchitecturePlacement[]=[]){
   const scene=new T.Scene(),terrain=new T.Group()
   let reflection:T.Scene|undefined
   const original=new T.RenderTarget(4,4)
@@ -49,7 +50,7 @@ function setup(){
   const hero=car(100),behind=car(108),ahead=car(84)
   const mirror=new RearMirror({
     renderer:gl as unknown as T.WebGPURenderer,scene,terrain,
-    architecture:new T.Group(),places:[],flora:new Map(),trees:new T.Group(),
+    architecture,places,flora:new Map(),trees:new T.Group(),
     canopy:new T.Texture(),weather:new T.Texture(),shadows:new T.Mesh()
   })
   function draw(time:number,tier:number,play=true,stamp=0){
@@ -131,7 +132,7 @@ test('camera and quality transitions release the lens and restore the caller’s
   assert.equal(mirror.active,false)
 })
 
-test('without a WebGPU scene the static film lenses incur no rear draw',()=>{
+test('with the live feed disabled the static film lenses incur no rear draw',()=>{
   const {hero}=setup()
   const mirror=new RearMirror()
   mirror.watch(hero,[{rig:hero}],0,4,true,0)
@@ -143,7 +144,9 @@ test('without a WebGPU scene the static film lenses incur no rear draw',()=>{
 test('the opening screen prepares an inactive feed once, then leaves other views alone',()=>{
   const {draw,restored,mirror,hero,live}=setup()
   hero.setCockpit(false)
-  for(let i=0;i<60;i++)draw(i/60,4,false)
+  // Game.run renders 'wait' as a live frame under the loading screen.
+  assert.equal(draw(0,4,true),1)
+  for(let i=1;i<60;i++)draw(i/60,4,false)
   assert.equal(draw(1,4),1)
   assert.equal(mirror.frames,0)
   assert.equal(live(),0)
@@ -152,5 +155,34 @@ test('the opening screen prepares an inactive feed once, then leaves other views
   assert.equal(draw(2,4),2)
   assert.equal(mirror.frames,1)
   assert.equal(live(),1)
+  mirror.dispose()
+})
+
+test('the moving cutter follows scene time across bins, pauses and replay cuts',()=>{
+  const architecture=new T.Group()
+  const vessel=new T.InstancedMesh(new T.BoxGeometry(3,3,7),new T.MeshLambertMaterial(),4)
+  vessel.name='cutter2 • far'
+  architecture.add(vessel)
+  const {draw,reflection,mirror}=setup(architecture,[
+    {name:'cutter2',x:0,y:0,z:1000,passage:{period:60,radius:1000,speed:1,
+      sample:t=>({x:t>10?800:105,z:143+t,yaw:.61})}}
+  ])
+  draw(0,4)
+  const boat=reflection().getObjectByName(vessel.name) as T.InstancedMesh
+  const pose=new T.Matrix4()
+  assert.equal(boat.count,1)
+  boat.getMatrixAt(0,pose)
+  assert.equal(pose.elements[14],143)
+  draw(4,4)
+  boat.getMatrixAt(0,pose)
+  assert.equal(pose.elements[14],147)
+  draw(19,4,false)
+  assert.equal(boat.count,1)
+  draw(19,4,true)
+  assert.equal(boat.count,0)
+  draw(2,4,true,2)
+  assert.equal(boat.count,1)
+  boat.getMatrixAt(0,pose)
+  assert.equal(pose.elements[14],145)
   mirror.dispose()
 })

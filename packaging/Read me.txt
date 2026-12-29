@@ -226,6 +226,10 @@ starts at native resolution and can reduce GPU cost to target 60 FPS. Frames
 can slow during first loads, rapid changes of area or heavy weather. Lower
 Graphics or Resolution in O if needed. Camera motion can be set to zero.
 
+Press C to cycle to the cockpit. High and Ultra have live mirrors on both
+renderers. Lower presets use static reflections. Auto can return to High on
+WebGL 2 and Ultra on WebGPU when the frame rate stays stable.
+
 Original fictional teams, cars and drivers. Bornholm is compressed and
 reshaped for racing. For maps, footage references, assets and licences, open
 Settings → Credits → Full sources and licences, or read www/credits.html.
