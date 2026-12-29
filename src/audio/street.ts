@@ -13,6 +13,7 @@ export interface Reflectors {
 export class Street {
   private readonly normal={x:0,z:0}
   side=0
+  windbreak=0
   airLeft=0
   airRight=0
 
@@ -64,6 +65,9 @@ export class Street {
     }
     this.airLeft=left
     this.airRight=right
+    // The prevailing air moves east and slightly north, as in Rain.
+    // A tall frontage can shelter the listener. A rail gives only rush.
+    this.windbreak=sat(.92*west+.4*south)
     const total=east+west+south+north
     this.side=((east-west)*Math.cos(heading)+(south-north)*Math.sin(heading))/(.22+total)
     return .05+Math.min(1.36,1.08*total)

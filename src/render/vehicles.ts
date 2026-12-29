@@ -7,6 +7,7 @@ import * as THREE from 'three/webgpu'
 import {wetness,twilight,sunDirection,rainfall} from './lighting'
 import {rollingWheel,wheelProfiles,axleSample} from './rolling'
 import {brakeDrum,wishbones} from './wishbones'
+import {crests,faces,clocking,instrumentPrint,sweep,wheelTrim} from './faces'
 import {StopLamp} from './stopLamp'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { abs, attribute, clamp, dot, cameraViewMatrix, faceDirection, float, floor, Fn, fract, fwidth, mix, modelViewMatrix, positionPrevious, screenCoordinate,
@@ -245,6 +246,92 @@ function rearHeater(info:FileInfo,trim:THREE.BufferGeometry,glass:THREE.BufferGe
   trim.setIndex(new THREE.BufferAttribute(indices.subarray(0,indices.length-(to-from)),1))
 }
 
+// Position the original raised lettering of the steering-wheel boss.
+// Keep cap sharpness and thickness by moving whole cross sections.
+function monogram(g:THREE.BufferGeometry,info:FileInfo){
+  const mark=crests[info.kind]
+  if(!mark||!info.pivots.steering?.axis)return
+  const key=info.keys.indexOf('ivory')
+  const bars=mark.length===6
+  const s=bars?[[-15,-12],[-7,12],[-4,-12],[4,12],[7,-12],[15,12]]:
+    [[12,12],[-9,12],[-14,6],[-9,1],[9,-1],[13,-6],[8,-12],[-12,-12]]
+  const p=g.getAttribute('position'),n=g.getAttribute('normal'),slots=g.getAttribute('uv1').array
+  const axis=new THREE.Vector3().fromArray(info.pivots.steering.axis).normalize()
+  const up=new THREE.Vector3(1,0,0).cross(axis),v=new THREE.Vector3()
+  const direction=(path:number[][],j:number)=>{
+    const a=path[bars?j-j%2:Math.max(0,j-1)]
+    const b=path[bars?j-j%2+1:Math.min(7,j+1)]
+    return Math.atan2(b[1]-a[1],b[0]-a[0])
+  }
+  const rings:number[][]=s.map(()=>[])
+  for(let i=0;i<p.count;i++){
+    if((slots[2*i]>>13)+(slots[2*i+1]>>13)*8!==key)continue
+    v.fromBufferAttribute(p,i)
+    if(v.lengthSq()>.033**2)continue
+    let best=4.4,k=-1
+    for(let j=0;j<s.length;j++){
+      const d=Math.hypot(v.x*1000-s[j][0],v.dot(up)*1000-s[j][1])
+      if(d<best){best=d;k=j}
+    }
+    if(k>=0)rings[k].push(i)
+  }
+  // Unrecognised logos retain their original mesh and normals.
+  const sides=(j:number)=>bars?21:(j===0||j===7?14:7)
+  if(rings.some((r,j)=>r.length!==sides(j)))return
+  const at=(xy:number[])=>up.clone().multiplyScalar(xy[1]*.001).setX(xy[0]*.001)
+  for(const [j,ring] of rings.entries()){
+    const angle=direction(s,j)-direction(mark,j),a=at(s[j]),b=at(mark[j])
+    if(bars){
+      a.setScalar(0)
+      for(const i of ring)a.add(v.fromBufferAttribute(p,i))
+      a.divideScalar(ring.length).projectOnPlane(axis)
+    }
+    for(const i of ring){
+      v.fromBufferAttribute(p,i).sub(a).applyAxisAngle(axis,angle).add(b)
+      p.setXYZ(i,v.x,v.y,v.z)
+      v.fromBufferAttribute(n,i).applyAxisAngle(axis,angle)
+      n.setXYZ(i,v.x,v.y,v.z)
+    }
+  }
+}
+
+// The rim, cuff, marker tape and column can share the same film colour.
+// Offset only the steering assembly's UVs, retaining each team's own inks,
+// stitching, irregular wear, warm and cold metals from the original atlas.
+function dressWheel(g:THREE.BufferGeometry,info:FileInfo){
+  const dress=wheelTrim[info.kind]
+  if(!dress||!info.pivots.steering?.axis)return
+  const p=g.getAttribute('position'),ink=g.getAttribute('uv'),slots=g.getAttribute('uv1').array
+  const axis=new THREE.Vector3().fromArray(info.pivots.steering.axis).normalize()
+  const v=new THREE.Vector3()
+  const [grip,spoke,button,marker]=dress.map(k=>info.keys.indexOf(k))
+  const metal=info.keys.indexOf('alloy')
+  for(let i=0;i<p.count;i++){
+    const slot=(slots[2*i]>>13)+(slots[2*i+1]>>13)*8
+    const name=info.keys[slot]
+    let variant=-1
+    if(name==='leather'||name==='hide'||name==='alloy'||name==='graphite'){
+      v.fromBufferAttribute(p,i)
+      const depth=Math.abs(axis.dot(v))
+      const radialSq=v.lengthSq()-depth*depth
+      if(depth<.034&&radialSq>.032**2){
+        if(name==='alloy'||name==='graphite')variant=spoke
+        else if(radialSq>.13**2)variant=grip
+      }
+    }else if(name==='blue'||name==='red')variant=button
+    else if(name==='belt')variant=marker
+    if(variant<0)continue
+    ink.setXY(i,(1568+64*(variant%8))/2048,(1568+64*(variant>>3))/2048)
+    // Keep enamel clearcoat on the badge and cloth on the index tape.
+    if(name!=='belt'&&name!=='red'&&name!=='blue'){
+      // Anodised black uses the same brushed substrate as bright metal.
+      if(variant===spoke&&dress[1]==='graphite'&&metal>=0)variant=metal
+      slots[i*2]=8192*(variant%8)+4096
+      slots[i*2+1]=8192*(variant>>3)+4096
+    }
+  }
+}
+
 // The nine punched holes in a wheel spoke are shallow black cylinders
 // in the film. Fold the side walls into a narrow countersink around each
 // dark centre. Reuse their split cap vertices, indices and original print.
@@ -359,6 +446,19 @@ class BodyLibrary {
         surface[4*i+3]=stream[row+15]
       }
     }
+    const {body,glass,wheel,tach,speedo,steering}=this.info.lods[0]
+    if(index===tach||index===speedo){
+      // A film needle can reduce to a triangle with just the left corner
+      // of the tip. Centre that corner on the spindle and leave quads alone.
+      const hot=this.info.keys.indexOf('hot')
+      let marked=0,tip=-1
+      for(let i=0;i<count;i++){
+        if((slots[2*i]>>13)+(slots[2*i+1]>>13)*8!==hot)continue
+        marked++
+        if(positions[3*i+1]>.05)tip=i
+      }
+      if(marked===3&&tip>=0)positions[3*tip]=0
+    }
     const geometry = new THREE.BufferGeometry()
     geometry.name = this.info.kind + '/' + source.name
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
@@ -368,8 +468,11 @@ class BodyLibrary {
     geometry.setAttribute('uv1', new THREE.BufferAttribute(slots, 2, true))
     if(surface)geometry.setAttribute('surface',new THREE.BufferAttribute(surface,4,true))
     geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(triangles.buffer), 1))
-    const {body,glass,wheel}=this.info.lods[0]
-    if(index===this.info.lods[0].steering)drilledSpokes(geometry,this.info)
+    if(index===steering){
+      drilledSpokes(geometry,this.info)
+      monogram(geometry,this.info)
+      dressWheel(geometry,this.info)
+    }
     if(this.info.kind==='dune'||this.info.kind==='pickup'){
       const spec=VEHICLES[this.info.base]
       if(index===body)wishbones(geometry,this.info.keys,spec)
@@ -854,15 +957,17 @@ function finishMaterials(fields:Fields,road:Coating) {
   const detail=uv().mul(2048).sub(vec2(4,1540)).div(vec2(1016,504))
   const face=vec2(fract(detail.x.mul(2)),detail.y.mul(2).sub(1))
   const dial=texture(fields.gauges,face)
-  const metalDial=step(.51,detail.y).mul(dials)
+  const metalDial=step(.5,detail.y).mul(dials)
+  const inside=reference('userData.race.cockpit','float',null)
+  const printInk=reference('userData.race.instruments','texture',null) as unknown as THREE.Node<'vec4'>
+  const lettering=mix(ink.rgb,printInk.rgb,metalDial.mul(inside))
   const ring=dial.r.sub(.47).mul(metalDial)
-  const fabric=ink.rgb.mul(weave.mul(.57).add(ring.mul(.81)).add(.98))
+  const fabric=lettering.mul(weave.mul(.57).add(ring.mul(.81)).add(.98))
   // Daylight reaches the upper rear cross-brace through the hatch.
   // Its low baked visibility should not blacken the alloy twice.
   const brace=table.a.oneMinus().mul(smoothstep(.16,.53,p.z)).mul(smoothstep(.34,.61,p.y))
   // At eye level the cavity bake on a deeply inset spoke can be .14.
   // Don't multiply the window fill by that same dark value twice.
-  const inside=reference('userData.race.cockpit','float',null)
   const lining=inside.mul(markings.oneMinus())
   const alloy=step(.6,table.b).mul(table.a)
   const surface=ao.oneMinus().mul(lining).mul(hide.mul(.26).add(twill.mul(.15)).add(alloy.mul(.44)))
@@ -874,7 +979,7 @@ function finishMaterials(fields:Fields,road:Coating) {
   cabin.clearcoatRoughnessNode=peel.a.mul(.081).add(.118)
   const wrinkle=modelViewMatrix.mul(vec4(weave,cloth.g.sub(.5).mul(twill).sub(weave.mul(.82)),0,0)).xyz
   cabin.normalNode=normalView.add(wrinkle.mul(.247)).normalize()
-  const hot=ink.r.mul(.9).add(.12).mul(dials)
+  const hot=lettering.r.mul(.9).add(.12).mul(dials)
   const bounce=hide.mul(.108).add(twill.mul(.044)).add(markings.mul(.137)).add(hot.mul(.21))
   // A soft horizon seen in curved chrome and a grazing return on the
   // grain of the driving gloves. Work in world axes so turning the head
@@ -889,18 +994,18 @@ function finishMaterials(fields:Fields,road:Coating) {
   const sideLight=returned.mul(sheen).add(fabric.mul(shade).mul(hide.mul(.16).add(twill.mul(.051))))
     .mul(ao.mul(.66).add(.34)).mul(lining)
 
-  // Switch on the original silk screen, leaving the dial plate black.
+  // The bulbs sit behind the silk-screened numbers on the dial.
   // Blue in the film's detail texture stores the bulb falloff behind the scale.
   const panelLight=reference('userData.race.lamps.plate','float',null).mul(twilight.mul(.82).add(.18))
-  const glow=vec3(1,.591,.282).mul(panelLight)
+  const glow=reference('userData.race.dialLight','vec3',null).mul(panelLight)
   const spill=glow.mul(hide.mul(.005).add(alloy.mul(.041))).mul(lining).mul(twilight)
-  const print=ink.rgb.mul(glow).mul(.37).mul(dials)
+  const print=lettering.mul(glow).mul(.37).mul(dials)
   const halo=glow.mul(dial.b).mul(.126)
   // Glancing sky behind the spun bezel, held below the printed divisions.
   const domeX=face.x.sub(.34)
   const lensBand=smoothstep(.205,.452,face.y.add(domeX.mul(domeX).mul(.46))).oneMinus()
   const cover=shade.mul(lensBand.mul(.026).add(dial.g.mul(.026)))
-  const scale=cover.add(halo).mul(metalDial).mul(ink.r.oneMinus())
+  const scale=cover.add(halo).mul(metalDial).mul(lettering.r.oneMinus())
   const emission=bulb.mul(3.96).mul(inside.mul(dials).oneMinus())
   cabin.emissiveNode=emission.add(fabric.mul(vec3(1,.928,.754)).mul(bounce))
     .add(sideLight).add(spill).add(print.add(scale).mul(inside))
@@ -992,6 +1097,8 @@ class Sleeve {
 }
 
 class Dashboard {
+  range={rpm:10000,kmh:300}
+  clock=0
   private readonly center: THREE.Vector3
   private readonly steeringAxis: THREE.Vector3
   private readonly dialAxis: THREE.Vector3
@@ -1013,9 +1120,8 @@ class Dashboard {
     q.setFromAxisAngle(this.steeringAxis,Math.atan(steer*10.4)*.68)
     for (const sleeve of this.sleeves) sleeve.update(this.center,q)
     this.parts.helmet.rotation.set(.05*brake,-.64*steer,-.075*steer,'YXZ')
-    const arc=1.5*Math.PI
-    this.parts.tach.quaternion.setFromAxisAngle(this.dialAxis,(THREE.MathUtils.clamp(rpm/10000,0,1)-.5)*arc)
-    this.parts.speedo.quaternion.setFromAxisAngle(this.dialAxis,(THREE.MathUtils.clamp(Math.abs(speed)*.012,0,1)-.5)*arc)
+    this.parts.tach.quaternion.setFromAxisAngle(this.dialAxis,(THREE.MathUtils.clamp(rpm/this.range.rpm,0,1)-.5)*sweep+this.clock)
+    this.parts.speedo.quaternion.setFromAxisAngle(this.dialAxis,(THREE.MathUtils.clamp(Math.abs(speed)*3.6/this.range.kmh,0,1)-.5)*sweep)
   }
 }
 
@@ -1032,7 +1138,10 @@ export class VehicleVisual {
   private readonly wheelSets=new Map<number,THREE.Mesh[]>()
   private readonly material: THREE.MeshPhysicalNodeMaterial
   private readonly glazing: THREE.MeshPhysicalMaterial
-  private readonly race:{cockpit:number,lamps:Lamps,paint:THREE.Texture,table:THREE.Texture,coating:THREE.Vector4,cutoff:number,wheel:THREE.Material['userData']}
+  private readonly race:{
+    cockpit:number,dialLight:THREE.Vector3,instruments:THREE.Texture,lamps:Lamps,
+    paint:THREE.Texture,table:THREE.Texture,coating:THREE.Vector4,cutoff:number,wheel:THREE.Material['userData']
+  }
   private readonly coating=new THREE.Vector4()
   private travelRig?:{stroke:THREE.Vector4,previous:THREE.Vector4}
   private readonly enamel=new THREE.Vector4(0,0,0,0)
@@ -1068,7 +1177,10 @@ export class VehicleVisual {
     this.coating.set(0,0,spec.wheelbase*.5,spec.length*.5)
     if(fields)this.finish=heroFinish(fields,tile)
     this.rolling=rollingWheel(spec.body,lib.info.keys,profiles,this.finish?.trim)
-    this.race={cockpit:0,lamps:this.bulbs,paint:this.livery,table:this.orm,coating:this.coating,cutoff:0,wheel:this.rolling.userData}
+    this.race={
+      cockpit:0,dialLight:faces[spec.body].lamp,instruments:this.livery,lamps:this.bulbs,
+      paint:this.livery,table:this.orm,coating:this.coating,cutoff:0,wheel:this.rolling.userData
+    }
     this.material=new THREE.MeshPhysicalNodeMaterial({
       name:this.root.name+' / paint and trim',clearcoat:1,metalness:1,roughness:1,
       emissive:0xffffff,emissiveMap:this.bulbs.texture,emissiveIntensity:4.15,
@@ -1226,6 +1338,14 @@ export class VehicleVisual {
     this.race.cockpit=enabled?1:0
     this.choose()
     if (this.mirror) this.mirror.visible=enabled
+    if(enabled&&this.finish&&this.dashboard&&this.race.instruments===this.livery){
+      const texture=instrumentPrint(this.spec)
+      if(texture){
+        this.race.instruments=texture
+        this.dashboard.range=faces[this.spec.body]
+        this.dashboard.clock=clocking(this.spec.body)
+      }
+    }
     this.dashboard?.camera(enabled)
     this.dashboard?.update(this.steer,this.brake,this.rpm,this.speed)
   }
@@ -1327,6 +1447,7 @@ export class VehicleVisual {
     this.glazing.dispose()
     this.rolling.dispose()
     if(this.finish) for(const material of Object.values(this.finish))material.dispose()
+    if(this.race.instruments!==this.livery)this.race.instruments.dispose()
     this.bulbs.texture.dispose()
     this.orm.dispose()
     release(this.paint)

@@ -1,3 +1,4 @@
+import {fountains} from '../src/world/markets'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Quays, dockScreen, type TownSurvey } from '../src/audio/harbour'
@@ -184,4 +185,74 @@ test('a live harbour is released on pause, mute, zero volume, replay and replace
     if(action==='replace')api.setHarbours(r.towns,r.field)
     assert.ok(r.starts.every(s=>s.stopAt!<=1.12))
   }
+})
+
+test('market water is absent at racing speed, outside the square, during races and without a scene clock',()=>{
+  const r=rig(),p=fountains[1]
+  Object.assign(r.ear,{x:p.x,y:2.4,z:p.z-22})
+  r.run(0,1.5)
+  r.ear.z=p.z-5
+  r.ear.speed=16
+  r.run(1.5,1.5)
+  r.ear.speed=0
+  r.run(3,1.5,{race:{} as NonNullable<Listening['race']>})
+  r.run(4.5,1.5,{sceneTime:undefined})
+  assert.equal(r.clips.length,0)
+  assert.equal(r.starts.length,0)
+  assert.equal(r.q.busy,false)
+})
+
+test('the two basins share one bounded loop and follow the ear, speed and weather',()=>{
+  for(const fps of [30,60,120]){
+    const r=rig(),p=fountains[0]
+    Object.assign(r.ear,{x:p.x-5,y:7.4,z:p.z})
+    r.run(0,2,{},fps)
+    assert.equal(r.starts.length,1)
+    assert.equal(r.clips.length,1)
+    assert.ok(r.clips[0].byteLength<512_000)
+    assert.ok(r.clips[0].every(v=>Number.isFinite(v)&&Math.abs(v)<.95))
+    assert.ok(r.q.busy&&r.pan[0]>.6)
+    const jet=r.starts[0],gain=jet.level!.value
+    assert.ok(gain>.2&&gain<.6)
+    r.run(2,.2,{heading:Math.PI,view:'cockpit'},fps)
+    assert.ok(r.pan[0]<-.6&&jet.level!.value<gain*.5)
+    r.run(2.2,.2,{rain:1},fps)
+    assert.ok(jet.level!.value<gain*.21)
+    r.ear.speed=11
+    r.run(2.4,.2,{},fps)
+    assert.equal(jet.level!.value,0)
+    r.ear.speed=14
+    r.run(2.6,.2,{},fps)
+    assert.ok(!r.q.busy&&jet.stopAt!<2.67)
+    const next=fountains[1]
+    Object.assign(r.ear,{x:next.x,y:2.4,z:next.z-5,speed:0})
+    r.run(2.8,.2,{},fps)
+    assert.equal(r.clips.length,1)
+    assert.equal(r.starts.length,2)
+    assert.ok(r.starts[1].playbackRate.value>jet.playbackRate.value)
+    r.q.clear(3)
+    assert.ok(!r.q.busy&&r.starts[1].stopAt!<3.06)
+  }
+})
+
+test('a cutter can leave Nexø without restarting the nearby fountain',()=>{
+  const r=rig(),p=fountains[1]
+  Object.assign(r.ear,{x:p.x,y:2.4,z:p.z-5})
+  const path:Passage={speed:3,period:160,radius:36,sample(t){
+    return {x:p.x+101+4*t,z:p.z,yaw:0}
+  }}
+  const q=new Quays({placements:[{x:p.x+100,y:0,z:p.z,name:'cutter2',passage:path}],boats:[]},r.field)
+  let playing=0
+  for(let i=0;i<60*9;i++){
+    r.ctx.currentTime=i/60
+    q.frame(i/60,r.world,r.banks,r.ear,{sceneTime:i/60})
+    if(i===120)playing=r.starts.length
+  }
+  assert.equal(r.clips.length,2)
+  assert.ok(playing>=3)
+  assert.equal(r.starts.length,playing)
+  assert.equal(r.starts.filter(s=>s.stopAt===undefined).length,1)
+  assert.ok(q.busy)
+  q.clear(9)
+  assert.equal(r.starts.filter(s=>s.stopAt===undefined).length,0)
 })

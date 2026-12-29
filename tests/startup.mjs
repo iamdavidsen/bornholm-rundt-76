@@ -94,7 +94,7 @@ try{
   console.log('Grid',grid,grid-start,'ms wait',volume(all),'MB',all.length,'requests',stats)
   assert.ok(!files.some(s=>s.includes('/radio/')),'radio fetched while off')
   if(!env.BASELINE){
-    for(const f of ['paddock.flac','island.flac','blocks.bin.gz','gt.glb.gz','stone.bin.gz','trees.bin.gz','terrain.bin.gz']){
+    for(const f of ['paddock.flac','island.flac','blocks.bin.gz','gt.glb.gz','stone.bin.gz','copse.bin.gz','relief.bin.gz']){
       const n=files.filter(u=>u.endsWith('/'+f)).length
       assert.equal(n,1,'expected one request for '+f)
     }

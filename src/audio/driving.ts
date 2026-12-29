@@ -113,6 +113,25 @@ export function roadPressure(speed: number) {
   return pace + (pressure - pace) * ease((speed - 9) / 20)
 }
 
+/** Relative airflow in metres per second. Same prevailing wind, clock
+ * and drift as Rain.fall. Looking over a shoulder only turns the ears. */
+export function movingAir(car:Pick<Car,'speed'|'vx'|'vz'>,heading:number,t:number,wind:number,screen:number) {
+  if(!wind)return {local:0,speed:car.speed,across:0,buffeting:0}
+  const local = wind * (1-.86*ease((screen-.035)/.52))
+  const gust = local * (.87+.13*Math.cos(t*1.72))
+  const x = gust*6.28, z = gust*(-2.73+1.01*Math.sin(.82*t))
+  // Relative headwind changes travelling pressure. At a standstill the
+  // weather bed alone supplies the breeze, with no speed cue from gusts.
+  const head = -(car.vx*x+car.vz*z)/Math.max(car.speed,1)
+  const speed = car.speed + head*ease((car.speed-6)/13)
+  const across = -(x*Math.cos(heading)+z*Math.sin(heading))
+  // Lateral air spilling around the windward mirror follows the path
+  // of the car. Only its bearing changes when the camera turns.
+  const cross = Math.abs(car.vz*x-car.vx*z)/Math.max(1,car.speed)
+  const buffeting = ease(cross/5.2)*ease((car.speed-9)/20)
+  return {local,speed,across,buffeting}
+}
+
 /** Match the physics model's drag reduction. The travelling air softens
  * in a tow while the tyre contact, engine and weather stay independent. */
 export function airExposure(speed:number,tow:number){
@@ -220,7 +239,7 @@ export class Road {
   }
 
   update(at: number, car: Car, view: string, wet: number, coast: number, town: number, plume: number,
-         rain=0, wind=0, night=0, wiperPhase=0, heading=car.heading, street?:Street, others?:readonly Car[], rate=1) {
+         rain=0, wind=0, night=0, wiperPhase=0, heading=car.heading, street?:Street, others?:readonly Car[], rate=1, sceneTime=at) {
     const cabin = view==='cockpit'
     const dt = clamp(at-this.previous, .001, .14)
     this.previous = at
@@ -338,8 +357,11 @@ export class Road {
     // Its strength follows the actual loss of shelter, with no fixed cue.
     this.buffeting=this.buffeting*Math.exp(-dt*7)+Math.max(0,this.shelter-shelter)
     this.shelter=shelter
+    const flow=movingAir(car,heading,sceneTime,wind,street?.windbreak??0)
     const rush=pressure*exposure*exposure
-    const breeze = (.197*rush**1.53 + .074*rush + .099*wind**1.65*gust) * outside
+    const exposed=roadPressure(flow.speed)*exposure*exposure
+    const breeze = ((.197*exposed**1.53 + .074*exposed)*(1+.12*flow.buffeting)
+      + .099*flow.local**1.65*gust) * outside
     x.wind.set(at, breeze, .82 + rush*.39 + wind*.09 + .078*fast*(gust-.81), shelter>.01?.065:.134)
     // The wake spreads across both ears under acceleration, outside the
     // centred engine. A closed window rolls its upper band down. Yaw and
@@ -353,14 +375,16 @@ export class Road {
     const onset=Math.max(0,near-this.lastFace)
     this.lastFace+=(near-this.lastFace)*(1-Math.exp(-dt*8))
     const pressureSide=along*(right-left)*.69*(1-.37*this.blend)
-    move(this.windowSide.pan, clamp(.38*broadside*along+pressureSide,-.83,.83), at, near>.01?.033:.074)
+    const crosswind=clamp(flow.across*.13,-.55,.55)*(1-.39*this.blend)*exposure
+    move(this.windowSide.pan, clamp(.38*broadside*along+pressureSide+crosswind,-.83,.83), at, near>.01?.033:.074)
     move(this.wake.frequency, (680 + 750*fast)*(1-.29*this.blend)*exposure, at, .079)
-    const stream=fast*(.724-.11*this.blend)*(1-.13*rain+.11*Math.abs(broadside))
+    const stream=ease((flow.speed-14)/57)*(.724-.11*this.blend)
+      *(1-.13*rain+.11*Math.abs(broadside)+.44*flow.buffeting)
     const reflected=(near*.378+.78*onset)*ease((car.speed-11)/30)
       *(.95+.05*fast)*(1-.46*this.blend)*exposure**2
     x.stream.set(at, stream*(exposure**3+2.6*this.buffeting)+reflected,
       1.21 + .69*rush + .08*gust, this.buffeting>.01||onset>.02?.031:.081, .074)
-    x.cabin.set(at, (.039 + .113*rush + .026*fast + .05*car.throttle) * this.blend,
+    x.cabin.set(at, (.039 + .113*rush + .048*(exposed-rush) + .026*fast + .05*car.throttle) * this.blend,
       .92 + rush*.23 + .064*fast*(gust-.81), .102)
     const levels = rainLevels(rain,car.forwardSpeed,this.blend,view==='bonnet'||view==='hood',plume)
     // The closed cabin filters the outdoor wash, leaving taps on the body
@@ -507,7 +531,7 @@ export class DrivingMix {
     for (const motor of this.field.values()) motor.update(at,player,heading,cabin,0,this.fieldGain)
     const damp=amount(options.wet)
     this.road!.update(at, player, view, damp, amount(options.coast), town, damp?damp*sprayOnGlass(player,others):0,
-      amount(options.rain), amount(options.wind), amount(options.night), options.wiperPhase??0,heading,street,others)
+      amount(options.rain), amount(options.wind), amount(options.night), options.wiperPhase??0,heading,street,others,1,options.sceneTime)
   }
 
   /** Reuse the same decoded engine bank and five-voice field budget in

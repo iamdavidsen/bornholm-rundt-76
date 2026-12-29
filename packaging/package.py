@@ -14,12 +14,13 @@ START = ("Play.command", "Play.py", "Play.bat", "Read me.txt")
 RUNTIME = ("index.html", "credits.html", "licenses/Three.txt", "licenses/Meshoptimizer.txt",
            "architecture/blocks.bin.gz", "sound/paddock.flac", "sound/island.flac",
            "sound/navigator.flac", "sound/navigator.wav",
-           "world/routes.json", "world/terrain.bin.gz", "world/trees.bin.gz", "world/stone.bin.gz",
+           "world/routes.json", "world/relief.bin.gz", "world/copse.bin.gz", "world/stone.bin.gz",
            "sound/paddock.wav", "sound/island.wav", "sound/rain.ogg", "sound/venues.ogg", "audio/flight/intercept.wav",
            "radio/sprint.ogg", "radio/signal.ogg", "radio/vortex.ogg", "radio/still.ogg",
            "flight/squadron.bin.gz", "flight/liveries.webp", "flight/plumes.webp",
            "defence/patrol.bin.gz", "defence/felt.webp", "flotilla/hulls.bin.gz", "flotilla/deck.webp",
            "cars/rolling.webp", "cars/soiling.webp", "world/hedgerow.webp", "world/swell.webp",
+           "season/svaneke.webp", "season/runway.webp", "season/eclipse.webp", "season/crossring.webp",
            "season/coast.webp", "season/stone.webp", "season/wild.webp", "season/gp.webp")
 COMPRESSED = {".flac", ".webp", ".png", ".jpg", ".jpeg", ".gz", ".woff", ".webm", ".ogg", ".pdf", ".glb"}
 CODE = {".md", ".py", ".ts", ".c", ".mjs", ".css", ".sh", ".html", ".json", ".bat", ".command", ".txt", ".bin"}

@@ -40,9 +40,15 @@ for(const name of assets){
     if(!link.startsWith('data:'))verify(link,name)
   }
 }
-for(const data of ['terrain','stone','trees']){
-  const name='world/'+data+'.bin.gz'
-  assert.ok(gunzipSync(readFileSync(resolve(root,name))).length>100000,name)
+for(const [data,source] of [['relief','terrain'],['stone','stone'],['copse','trees']]){
+  const name='world/'+data+'.bin.gz',original='world/'+source+'.bin.gz'
+  const archive=readFileSync(resolve(root,name)),raw=readFileSync(resolve('public',original))
+  assert.equal(gunzipSync(archive).length,gunzipSync(raw).length,name)
+  if(data!==source){
+    assert.ok(archive.length<raw.length,name)
+    assert.ok(!assets.has(original),'Duplicate of '+name)
+    assert.ok(html('index.html').includes('./'+name),'Preload '+name)
+  }
 }
 for(const name of ['world/routes.json','sound/island.wav','sound/paddock.wav','sound/rain.ogg','sound/venues.ogg','world/baltic.hdr'])assert.ok(assets.has(name),name)
 for(const track of ['sprint','signal','vortex','still']){

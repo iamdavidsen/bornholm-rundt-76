@@ -1,4 +1,5 @@
-import {binary} from '../assets'
+import {binary,compressedSite} from '../assets'
+import {restoreFields} from '../fieldData'
 import type {Ground, Surface} from '../drive/spec'
 import {clamp,sat} from '../math'
 import type {SkyFrame} from './conditions'
@@ -48,10 +49,11 @@ export class Island {
   readonly cover:Uint8Array
   readonly road:Int8Array
   readonly dirt:Int8Array
-  constructor(data:ArrayBuffer) {
+  constructor(data:ArrayBuffer,packed=false) {
     if(data.byteLength!==CELLS*5)throw new Error('Incomplete island data. Reload the page to try again.')
     const h=this.elevation=new Int16Array(data,0,CELLS)
-    for(let i=0;i<h.length;i+=STRIDE){
+    if(packed)restoreFields(h,STRIDE)
+    else for(let i=0;i<h.length;i+=STRIDE){
       let step=0
       for(let j=i+1;j<i+STRIDE;j++){
         step+=h[j]
@@ -63,7 +65,8 @@ export class Island {
     this.dirt=new Int8Array(data,CELLS*4,CELLS)
   }
   static async load(){
-    return new Island(await binary('./world/terrain.bin.gz',CELLS*5))
+    const file=compressedSite?'./world/relief.bin.gz':'./world/terrain.bin.gz'
+    return new Island(await binary(file,CELLS*5),compressedSite)
   }
   cell(x:number,z:number){
     return clamp(Math.round(x/PITCH),0,WIDTH/PITCH)+STRIDE*clamp(Math.round(z/PITCH),0,DEPTH/PITCH)

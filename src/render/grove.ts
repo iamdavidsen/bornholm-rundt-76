@@ -1,4 +1,5 @@
-import {binary} from '../assets'
+import {binary,compressedSite} from '../assets'
+import {treeStreams} from '../fieldData'
 import * as T from 'three/webgpu'
 import type {Copse,Flora,Plant} from '../world/flora'
 import type {Island} from '../world/terrain'
@@ -184,10 +185,11 @@ export async function makeGrove(flora:Flora,island?:Island){
   const [materials,metadata,data]=await Promise.all([
     makeTreeMaterials(),
     fetch('./world/grove.json').then(r=>r.json() as Promise<Tree[]>),
-    binary('./world/trees.bin.gz')
+    binary(compressedSite?'./world/copse.bin.gz':'./world/trees.bin.gz')
   ])
   const group=new T.Group()
   group.name='Bøg, fyr og krat'
+  if(compressedSite)treeStreams(data)
   const templates=nearModels(data)
   const near:Batch[]=[],far:Batch[]=[],depth:Batch[]=[]
   const atlasHeight=metadata.reduce((h,tree)=>h+tree.height,0)

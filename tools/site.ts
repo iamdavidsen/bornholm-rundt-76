@@ -1,7 +1,10 @@
 import type {Plugin} from 'vite'
 import {readdirSync,readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
-import {gzipSync} from 'node:zlib'
+import {gzipSync,gunzipSync} from 'node:zlib'
+import {packFields} from './fieldPack.ts'
+import {treeStreams} from '../src/fieldData.ts'
+import {STRIDE} from '../src/world/terrain.ts'
 
 /** Static hosts can't be relied upon to negotiate gzip on binary models.
  * Leave original GLBs intact for artists and dev builds. Compress the exact
@@ -14,7 +17,7 @@ export function gameSite():Plugin{
     apply:'build',
     configResolved(config){dir=config.publicDir},
     buildStart(){
-      const compress=(fileName:string,data:Buffer)=>{
+      const compress=(fileName:string,data:Uint8Array)=>{
         this.emitFile({type:'asset',fileName:fileName+'.gz',source:gzipSync(data,{level:9})})
       }
       const models:Buffer[]=[],table:[string,number][]=[]
@@ -30,6 +33,10 @@ export function gameSite():Plugin{
           if(base==='architecture/'&&fileName.endsWith('.glb')){
             models.push(data)
             table.push([entry.name.slice(0,-4),data.byteLength])
+          }else if(fileName==='world/terrain.bin.gz')compress('world/relief.bin',packFields(gunzipSync(data),STRIDE))
+          else if(fileName==='world/trees.bin.gz'){
+            const block=Uint8Array.from(gunzipSync(data))
+            compress('world/copse.bin',treeStreams(block.buffer,true))
           }else if(fileName==='flotilla/hulls.bin'||base==='cars/'&&fileName.endsWith('.glb'))compress(fileName,data)
           else this.emitFile({type:'asset',fileName,source:data})
         }
@@ -42,11 +49,12 @@ export function gameSite():Plugin{
       head.set(index,8)
       compress('architecture/blocks.bin',Buffer.concat([head,...models]))
     },
-    transformIndexHtml(){
-      return ['architecture/blocks.bin.gz','world/stone.bin.gz','world/trees.bin.gz'].map(file=>({
+    transformIndexHtml(html){
+      const tags=['architecture/blocks.bin.gz','world/stone.bin.gz','world/copse.bin.gz'].map(file=>({
         tag:'link',attrs:{rel:'preload',href:'./'+file,as:'fetch',crossorigin:'anonymous',fetchpriority:'low'},
         injectTo:'head' as const
       }))
+      return {html:html.replace('./world/terrain.bin.gz','./world/relief.bin.gz'),tags}
     }
   }
 }

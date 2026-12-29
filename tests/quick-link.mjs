@@ -51,7 +51,25 @@ try{
   await snap('route')
   await page.goto('about:blank')
   url.hash=link.hash
-  await open(url);await wait('map')
+  if(env.RETRY){
+    // Exercise both links after a real failed terrain request. The
+    // renderer can change, but a friend’s race must survive the retry.
+    for(const action of ['retry','compat']){
+      await page.route(/\/world\/(terrain|relief)\.bin\.gz$/,r=>r.abort(),{times:1})
+      if(action==='retry')await page.goto(url.href,{waitUntil:'domcontentloaded'})
+      else await page.locator('#retry').click()
+      await page.locator('#issue').filter({hasText:'could not'}).waitFor({timeout:20000})
+      const link=new URL(await page.locator('#'+action).evaluate(a=>a.href))
+      assert.equal(link.hash,url.hash)
+      assert.equal(link.searchParams.has('webgl'),action==='retry'?url.searchParams.has('webgl'):!url.searchParams.has('webgl'))
+    }
+    await page.locator('#compat').click()
+    await page.locator('#loading').waitFor({state:'hidden',timeout:180000})
+    assert.equal(new URL(page.url()).hash,url.hash)
+    assert.ok(errors.length>0&&errors.every(s=>/Failed to fetch|Failed to load resource|NetworkError|aborted/i.test(s)),errors.join(' '))
+    errors.length=0
+  }else await open(url)
+  await wait('map')
   assert.equal(await overview(),before)
   await snap('shared')
   await press('Enter');await wait('brief')

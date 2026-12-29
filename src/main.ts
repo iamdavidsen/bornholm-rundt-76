@@ -1,5 +1,6 @@
 import {Game} from './game'
 import {Cruise} from './race/cruise'
+import {readRace} from './race/invitation'
 import {prepareAir} from './render/airshow'
 import {Island} from './world/terrain'
 import {Network} from './world/network'
@@ -25,7 +26,16 @@ function failed(error:unknown){
   const webgl=new URLSearchParams(location.search).has('webgl')
   el('issue').textContent='The island could not be drawn. Check that hardware acceleration is enabled. '+reason.slice(0,188)
   const compat=el('compat') as HTMLAnchorElement
-  if(webgl){compat.textContent='Try WebGPU';compat.href='./'}
+  // A change of renderer should reopen the same race invitation. Retrying
+  // a URL with an unchanged fragment also needs a full document reload.
+  const hash=readRace(location.hash)?location.hash:''
+  const retry=el('retry') as HTMLAnchorElement
+  retry.href=(webgl?'?webgl':'./')+hash
+  retry.onclick=e=>{
+    if(retry.pathname===location.pathname&&retry.search===location.search){e.preventDefault();location.reload()}
+  }
+  compat.href=(webgl?'./':'?webgl')+hash
+  if(webgl)compat.textContent='Try WebGPU'
 }
 const frame=()=>new Promise(requestAnimationFrame)
 async function boot(){
