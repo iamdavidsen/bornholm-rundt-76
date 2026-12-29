@@ -761,7 +761,8 @@ export class VehicleVisual {
 
   /** Use loadVehicle() to acquire the shared mesh and texture data. */
   constructor(readonly spec: VehicleSpec, readonly quality: VehicleQuality, private readonly lib: BodyLibrary,
-    private readonly paint: PaintRef, map: THREE.Texture, profiles: THREE.Texture, tile:THREE.Texture, fields?: Fields) {
+    private readonly paint: PaintRef, readonly livery: THREE.Texture, profiles: THREE.Texture, tile:THREE.Texture, fields?: Fields) {
+    const map=this.livery
     this.nearest=quality==='hero'?0:1
     this.root.name=spec.model+' #'+spec.number+' · '+spec.driver
     this.root.userData.vehicle=spec.id

@@ -32,8 +32,9 @@ export class GhostCar{
     const skin=new T.MeshBasicNodeMaterial({transparent:true,depthWrite:true,side:T.FrontSide})
     skin.name='Time trial · light trace'
     const edge=float(1).sub(abs(normalView.dot(positionViewDirection))).pow(2.2)
-    const surface=rig.root.getObjectByName('body') as T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>
-    const paint=texture(surface.material.map!).rgb.mul(attribute('color','vec3'))
+    // The paint shader owns a TSL node graph. Its legacy material.map
+    // slot is empty even when the actual racing livery is fully loaded.
+    const paint=texture(rig.livery).rgb.mul(attribute('color','vec3'))
     skin.colorNode=mix(paint.mul(.69).add(vec3(.016,.16,.22)),vec3(.26,1.58,2.1),edge.mul(.82).add(.11))
     skin.opacityNode=this.alpha.mul(edge.mul(.35).add(.5))
     rig.root.traverse(node=>{
