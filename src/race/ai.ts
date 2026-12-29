@@ -166,6 +166,7 @@ export class Driver {
   private lateTurn = 0
   private speedLimit = Infinity
   private waiting = false
+  private queueUntil = 0
   private clearBehind = true
   private initial = true
 
@@ -205,6 +206,7 @@ export class Driver {
     this.passSide = 0
     this.initial = true
     this.lastProgress = progress
+    this.queueUntil = 0
     this.stalled = this.lost = this.reverse = this.avoidIn = this.evade = 0
     this.offset = this.lane = this.targetSpeed = 0
     this.speedLimit = Infinity
@@ -411,9 +413,15 @@ export class Driver {
     if (s > this.lastProgress + 2.4) {
       this.lastProgress = s
       this.stalled = 0
+      this.queueUntil = 0
     }
     this.lost = Math.abs(side) > margin + 6 ? this.lost + dt : 0
-    if (this.stalled > (this.waiting ? 12 : 5.8) || this.lost > 2.6) this.needsReset = true
+    // A leader can pull away before the car behind has left reverse
+    // and covered 2.4 m. Keep its queue timeout while it is moving,
+    // allowing a brief pause to change direction. A real jam still expires.
+    const queued = this.waiting || this.elapsed < this.queueUntil
+    if (queued && (this.waiting || speed > .35)) this.queueUntil = this.elapsed + .7
+    if (this.stalled > (queued ? 12 : 5.8) || this.lost > 2.6) this.needsReset = true
 
     // A small pace adjustment at lower difficulty keeps a scattered field in sight.
     const spacing = clamp(cars.length * .5 - this.gridIndex, -10, 10) * 4

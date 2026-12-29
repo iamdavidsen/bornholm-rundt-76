@@ -1,11 +1,32 @@
 import {gust,windPhase} from './wind'
 import * as T from 'three/webgpu'
 import {attribute, cameraViewMatrix, cameraWorldMatrix, diffuseColor, dot, float, floor, fract, mix, normalView, normalWorldGeometry,
+  instanceColor, normalLocal, referenceAttribute, subBuild, transformNormal,
   cameraPosition, positionWorld, positionGeometry, positionLocal, positionViewDirection, screenCoordinate, sin, smoothstep, texture, uniform,
   uv, vec2, vec3, vec4} from 'three/tsl'
 import {map} from './maps'
 import {worldLocked} from './still'
 import {lakeLight,wetness} from './lighting'
+
+/** Vegetation rows are compacted around the camera. The last occupant of
+ * a slot is unrelated to its current one. Use the same current transform,
+ * normal and tint as an InstancedMesh, but let worldLocked reproject the
+ * deformed position without copying entire reserves of old poses every frame. */
+class Rooted extends T.MeshLambertNodeMaterial {
+  override setupPosition(builder:T.NodeBuilder){
+    if(!builder.renderer.getMRT()?.has('velocity')||!(builder.object instanceof T.InstancedMesh)||!this.positionNode){
+      return super.setupPosition(builder)
+    }
+    const pose=referenceAttribute('instanceMatrix','mat4') as unknown as T.Node<'mat4'>
+    positionLocal.assign(pose.mul(positionLocal).xyz)
+    normalLocal.assign(transformNormal(normalLocal,pose))
+    if(builder.object.instanceColor){
+      instanceColor.assign(referenceAttribute('instanceColor','vec3') as unknown as T.Node<'vec3'>)
+    }
+    positionLocal.assign(subBuild(this.positionNode,'POSITION','vec3') as unknown as T.Node<'vec3'>)
+    return positionLocal
+  }
+}
 
 /** Wind bends an entire tuft, but its fine blades face in many directions.
  * The diffuse response is broader than a flat sheet and there is a warm
@@ -25,7 +46,7 @@ class StemLight extends T.PhongLightingModel {
   }
 }
 
-export class LivingGrass extends T.MeshLambertNodeMaterial {
+export class LivingGrass extends Rooted {
   override setupLightingModel(){return new StemLight()}
   override emissiveNode=diffuseColor.rgb.mul(vec3(.084,.102,.127)).mul(lakeLight)
 }
@@ -54,7 +75,7 @@ class LeafLight extends T.PhongLightingModel {
   }
 }
 
-class Foliage extends T.MeshLambertNodeMaterial {
+class Foliage extends Rooted {
   override setupLightingModel(){return new LeafLight()}
 }
 
@@ -75,7 +96,7 @@ class CrownLight extends T.PhongLightingModel {
   }
 }
 
-class Canopy extends T.MeshLambertNodeMaterial {
+class Canopy extends Rooted {
   constructor(private field:T.Node<'vec3'>){super({alphaTest:.412})}
   override setupLightingModel(){return new CrownLight(this.field)}
 }

@@ -5,7 +5,7 @@ import type { FlightFrame } from '../render/makoFrame'
 import { FlightMix, loadFlight } from './flight'
 import { isEclipse,prepareEclipse } from './eclipse'
 import { ease, sat } from '../math'
-import { Stage, decode, loadFiles, playCue, type Files, type Cue } from './voices'
+import { Stage, decode, loadFiles, playCue, type Banks, type FileRequests, type Files, type Cue } from './voices'
 import { DrivingMix, type Listening } from './driving'
 import { micHeading, trackLevel, type CameraEar } from './trackside'
 import { Roadside, type RoadSurvey } from './roadside'
@@ -15,6 +15,17 @@ import { loadVenues, nearVenue, VenueMix } from './venues'
 export type { Cue, Listening }
 export type { RoadSurvey }
 
+// The 48 kHz banks take 71 MB decoded and 11 MB compressed. Only
+// prepare them early on a visible desktop reporting enough memory.
+function canWarm() {
+  if (typeof AudioContext === 'undefined' || typeof document === 'undefined' || document.hidden) return false
+  const device = navigator as Navigator & {
+    deviceMemory?: number, connection?: { saveData?: boolean }, userAgentData?: { mobile?: boolean }
+  }
+  return !device.connection?.saveData && (device.deviceMemory ?? 0) > 4 &&
+    !device.userAgentData?.mobile && !device.maxTouchPoints && !matchMedia('(pointer:coarse)').matches
+}
+
 /**
  * Create once. preload() needs no gesture. Call resume() synchronously inside
  * a click, keydown or touch handler. The engine is silent until the first update.
@@ -22,8 +33,9 @@ export type { RoadSurvey }
 export class GameAudio {
   readonly radio=new IslandRadio()
   private ctx?: AudioContext
-  private files?: Promise<Files | undefined>
+  private files?: FileRequests
   private building?: Promise<void>
+  private warmed?: Banks
   private stage?: Stage
   private mix?: DrivingMix
   private finishSound?: GainNode
@@ -60,15 +72,33 @@ export class GameAudio {
   }
 
   private fetch() {
-    return this.files ??= loadFiles().catch(error => {
+    return loadFiles(this.files ??= {}).catch(error => {
       this.failed(error)
-      this.files = undefined
       return undefined
     })
   }
 
   async preload(): Promise<void> {
-    if (!this.closed && !this.muted && this.volume && !this.mix && !this.building) await this.fetch()
+    if (this.closed || this.muted || !this.volume || this.ctx || this.building) return
+    const files = await this.fetch()
+    if (!files || this.ctx || this.closed || this.muted || !this.volume || !canWarm()) return
+    // Decode at the real output rate while scenery loads. Keep the device
+    // suspended and leave the graph, radio and unlock for a user gesture.
+    let ctx: AudioContext | undefined
+    try {
+      ctx = this.ctx = new AudioContext({ latencyHint: 'interactive' })
+      await ctx.suspend()
+      if (!this.closed && !this.stage && !this.muted && this.volume && !document.hidden &&
+          ctx.state === 'suspended' && ctx.sampleRate <= 48000) await this.build(ctx, files)
+    } catch {
+      // A browser may require the gesture even to create a context.
+      // Let resume() retry normally if this optional preparation failed.
+    } finally {
+      if (ctx && this.ctx === ctx && !this.stage && !this.warmed) {
+        this.ctx = undefined
+        void ctx.close().catch(() => undefined)
+      }
+    }
   }
 
   private requestFlight(ctx: AudioContext, stage: Stage, backoff: number) {
@@ -91,24 +121,35 @@ export class GameAudio {
     return Promise.all([aircraft, prepareEclipse(this.ctx)]).then(() => {})
   }
 
-  private async prepare(ctx: AudioContext, stage: Stage) {
-    const files = await this.fetch()
-    this.files = undefined
+  private build(ctx: AudioContext, files?: Files) {
+    return this.building ??= this.prepare(ctx, files).finally(() => { this.building = undefined })
+  }
+
+  private async prepare(ctx: AudioContext, files?: Files) {
+    files ??= await this.fetch()
     if (!files || this.closed) return
+    this.files = undefined
     const bank = await decode(ctx, files)
-    if (!this.closed) this.mix = new DrivingMix(stage, bank, this.roadside)
+    if (this.closed) return
+    if (this.stage) this.mix = new DrivingMix(this.stage, bank, this.roadside)
+    else this.warmed = bank
   }
 
   async resume(): Promise<void> {
     if (this.closed || typeof AudioContext === 'undefined') return
     try {
+      const warming = this.ctx && !this.stage
       const ctx = this.ctx ??= new AudioContext({ latencyHint: 'interactive' })
-      // Do this before the first await: browsers consume the activation on this task.
-      const unlocked = ctx.state === 'running' ? undefined : ctx.resume()
+      // Resume synchronously on the gesture, even if a pending suspend()
+      // still reports 'running'. Web Audio queues the two calls in order.
+      const unlocked = warming || ctx.state !== 'running' ? ctx.resume() : undefined
       const stage = this.stage ??= new Stage(ctx, this.muted ? 0 : this.volume, this.paused)
       this.radio.attach(ctx,stage.ui)
       if (!this.mix && !this.muted && this.volume) {
-        this.building ??= this.prepare(ctx, stage).finally(() => { this.building = undefined })
+        if (this.warmed) {
+          this.mix = new DrivingMix(stage, this.warmed, this.roadside)
+          this.warmed = undefined
+        } else this.build(ctx)
       }
       await Promise.all([unlocked, this.building])
     } catch (error) {
@@ -271,6 +312,6 @@ export class GameAudio {
       this.clear()
       void this.ctx.close().catch(() => undefined)
     }
-    this.stage = this.mix = this.venues = this.wing = this.ctx = this.files = undefined
+    this.stage = this.mix = this.venues = this.wing = this.ctx = this.files = this.warmed = undefined
   }
 }

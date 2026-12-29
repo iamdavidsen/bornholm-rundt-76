@@ -25,8 +25,27 @@ async function lossless(name: string): Promise<Lossless> {
   }
 }
 
-export async function loadFiles(): Promise<Files> {
-  return Promise.all([lossless('paddock'), lossless('island'), request('rain.ogg').catch(()=>undefined)])
+// Keep successful transfers across a failed request. The player owns
+// this set only until decodeAudioData consumes the underlying buffers.
+export type FileRequests = {
+  paddock?: Promise<Lossless>
+  island?: Promise<Lossless>
+  rain?: Promise<ArrayBuffer | undefined>
+}
+
+export function loadFiles(files: FileRequests = {}): Promise<Files> {
+  function bank(name: 'paddock' | 'island') {
+    return files[name] ??= lossless(name).catch(error => {
+      delete files[name]
+      throw error
+    })
+  }
+  const dry = bank('paddock'), stereo = bank('island')
+  files.rain ??= request('rain.ogg').catch(() => {
+    delete files.rain
+    return undefined
+  })
+  return Promise.all([dry, stereo, files.rain])
 }
 
 // A decoder can return a partial buffer on truncated input. Every marker
