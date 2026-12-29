@@ -24,7 +24,7 @@ const itineraries:Itinerary[]=[
   {id:'east',name:'Smokehouse Road',region:'East coast',
     note:'Follow the harbour chimneys from Svaneke Fyr. Loop inland to Årsdale and take the coastal sweep to Melsted.',
     stops:['svaneke','roegeri','vandtaarn','aarsdale','melsted']},
-  {id:'villages',name:'Mill Hill',region:'Gudhjem',
+  {id:'villages',name:'Windmill to Church',region:'Gudhjem',
     note:'Drop past the windmill to the fishing boats. Climb Brøddegade, then head for the round church and the lanes of Bromme.',
     stops:['gudhjem_moelle','gudhjem_town','osterlars','bromme']},
   {id:'granite',name:'Granite Coast',region:'Hammeren',

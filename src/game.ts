@@ -1,3 +1,5 @@
+import {PaintShop} from './ui/paintShop'
+import {paintFor,type Paint} from './paint'
 import {setups,type Setup} from './drive/setups'
 import {setupName,suggestedSetup,workshop} from './ui/workshop'
 import {broadcast} from './audio/radio'
@@ -84,6 +86,9 @@ export class Game {
   private preview:Car
   private shopping=0
   private tune?:Setup
+  private booth?:PaintShop
+  private painted?:VehicleVisual
+  private applied?:Paint
   private fitting=false
   private readonly trials:Trials
   private readonly ghost:GhostCar
@@ -308,7 +313,11 @@ export class Game {
       case 'trials':html=this.trials.view();break
       case 'season':html=cupHub(d,this.cupIndex,this.cupScores,this.cupRestart);break
       case 'home':html=panels.home(c);break
-      case 'garage':html=this.tune?workshop(c,this.shopping,this.tune,this.buying,this.fitting):panels.garage(c,this.shopping,this.buying);break
+      case 'garage':
+        html=this.booth?this.booth.view(this.controls.gamepad):
+          this.tune?workshop(c,this.shopping,this.tune,this.buying,this.fitting):
+          panels.garage(c,this.shopping,this.buying,this.controls.gamepad)
+        break
       case 'brief':html=this.event.special?.kind==='mako'||this.event.special?.kind==='eclipse'?flightBrief(d,this.event):panels.brief(d,this.event);break
       case 'map':html=panels.mapView(d);break
       case 'photo':html=panels.photo(this.clock,this.subjects.length?this.skyCam.title(this.subject):undefined);break
@@ -388,6 +397,7 @@ export class Game {
       if(screen==='brief'&&!this.drive.session)prepareGrid(entryList(this.event,this.career.data.current),this.career.data.current)
       if(screen==='garage'&&push){
         this.fleet.visit()
+        this.booth=undefined
         this.shopping=this.career.data.current
         this.fitting=fitting
         this.tune=fitting?suggestedSetup(this.event,this.career):undefined
@@ -419,6 +429,7 @@ export class Game {
     if(this.screen==='results'){this.leave();return}
     if(this.screen==='season'&&this.cupRestart){this.cupRestart=false;this.paint();return}
     if(this.screen==='forecast'&&this.clock.draft)this.clock.cancel()
+    if(this.screen==='garage'&&this.booth){this.booth=undefined;this.paint();return}
     if(this.screen==='garage'&&this.buying){this.buying=false;this.paint();return}
     if(this.screen==='garage'&&this.tune){
       this.tune=undefined
@@ -523,6 +534,44 @@ export class Game {
       if(await this.fleet.use(id))ready()
     }catch(e){this.onError(e)}
     finally{this.inProgress=false}
+  }
+  /** A locked colour links to a preview. Leave the parked street car,
+   * guidance and the current race entry intact until the driver commits. */
+  private findPaint(earn:string){
+    void this.withCar(this.career.data.current,()=>{
+      this.booth=undefined
+      this.fleet.depart()
+      this.screenTo(this.mode.pop()??'play',false,false)
+      if(earn==='cup')this.openSeason()
+      else if(earn==='eclipse'||earn==='mako'){
+        this.event=earn==='mako'?this.drive.exhibition:this.drive.eclipse
+        this.screenTo('brief')
+      }else{
+        this.screenTo('map')
+        this.atlas.selectTrip(this.drive.trips.find(t=>t.id===earn)!)
+        this.selectEvent()
+      }
+    })
+  }
+  private enamel(key:string,pad:boolean){
+    const booth=this.booth!
+    if(key==='confirm')key=booth.locked&&booth.canVisit?'findPaint':
+      !booth.owned||booth.locked?'tryCar':'applyPaint'
+    if(key==='back'||key==='cancel'||key==='pause'){
+      this.audio.cue('back')
+      this.closePanel()
+    }else if(key==='tryCar'||pad&&key==='reset')this.tryCar()
+    else if(key==='applyPaint'){
+      if(!this.career.respray(booth.id,booth.choice))return
+      this.audio.cue('confirm')
+      this.closePanel()
+    }else if(key==='findPaint'&&booth.locked&&booth.canVisit){
+      this.audio.cue('click')
+      this.findPaint(booth.locked)
+    }else if(booth.change(key==='camera'||key==='paint'?'sheen':key==='reset'||key==='garage'&&pad?'stock':key)){
+      this.audio.cue('click')
+      this.paint()
+    }
   }
   private tryCar(){
     if(this.screen!=='garage'||this.inProgress)return
@@ -646,7 +695,7 @@ export class Game {
     b.scrollIntoView({block:'nearest'})
   }
   action(key:string,pad=false,clicked=false){
-    if(this.screen==='wait'||this.inProgress)return
+    if(this.screen==='wait'||this.inProgress||key==='paint'&&this.screen!=='garage')return
     if(this.loadingJet){
       // A slow airplane download must not lock the player in the briefing.
       if(key!=='back'&&key!=='cancel'&&key!=='pause')return
@@ -715,6 +764,13 @@ export class Game {
     }
     if(key==='gearUp')key='confirm'
     if(key==='fullscreen'){this.fullscreen();return}
+    if(sc==='garage'&&this.booth&&key!=='mute'){this.enamel(key,pad);return}
+    if(sc==='garage'&&!this.tune&&(key==='paint'||!pad&&key==='camera')){
+      this.buying=false
+      const canVisit=!r&&['home','play','pause'].includes(this.mode.at(-1)??'play')
+      this.booth=new PaintShop(d,this.shopping,canVisit)
+      this.audio.cue('click');this.paint();return
+    }
     if(sc==='replay'){
       if(this.playback!.clips.action(pad&&key==='map'?'clip':key)){this.syncAudio();return}
       if(key==='cancel'||key==='back'){this.screenTo('results',true);return}
@@ -1135,7 +1191,21 @@ export class Game {
     this.stage.film.setWet(sky.damp)
     this.stage.film.setBloom(opt.bloom)
     this.island.setConditions(sky)
-    if(show&&this.fleet.hero.spec.id===this.showId)this.setPreview()
+    const hero=this.fleet.hero,id=hero.spec.id
+    if(show&&id===this.showId)this.setPreview()
+    const preview=this.booth?.id===id&&(show||d.trial?.id===id)
+    const coat=preview?(show&&this.controls.rear?undefined:this.booth!.choice):this.career.data.paint[id]
+    if(hero!==this.painted||coat!==this.applied){
+      // A hard paint change at the same camera pose must not carry a dark
+      // outline from the previous shade through temporal reconstruction.
+      const changed=hero!==this.painted||coat?.colour!==this.applied?.colour||coat?.finish!==this.applied?.finish
+      this.painted=hero
+      this.applied=coat
+      if(changed){
+        hero.setEnamel(paintFor(coat)?.hex,coat?.finish)
+        this.stage.film.cut()
+      }
+    }
     const runs=show?[]:frame?.entrants??d.session?.entrants??this.cruise.entrants
     const {film,camera,shadows,probe}=this.stage
     if(show)this.showroomTime+=dt
@@ -1144,7 +1214,6 @@ export class Game {
     else if(frame)this.fleet.update(frame.car,runs,time,false,undefined,{event:d.session!.event,elapsed:frame.elapsed})
     else this.fleet.update(show?this.preview:d.car,runs,time,show,this.poses,d.session??undefined)
     const car=this.fleet.cars[0]
-    const hero=this.fleet.hero
     if(d.watch&&d.session)this.ghost.show(frame?.elapsed??(d.session.elapsed+this.accumulator-FIXED_DT),car)
     const star=this.recording?.mako?.sample(finale?.elapsed??frame?.elapsed??d.session!.elapsed,car)
     const battle=star??(review?this.recording?.air?.sample(review.frame.elapsed,review.cut)??null:undefined)

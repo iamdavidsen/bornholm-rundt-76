@@ -50,11 +50,34 @@ async function decodeBank(ctx: BaseAudioContext, file: Lossless, channels: numbe
   }
 }
 
-export function decode(ctx: BaseAudioContext, files: Files): Promise<Banks> {
+// Several isolated knocks in the location recording recur as the wind
+// loops. Blend in clean air from the same take, preserving stereo timing.
+function soften(bank: AudioBuffer, start: number, marks: readonly number[], offset: number) {
+  const hz=bank.sampleRate, half=Math.round(hz*.022), step=Math.round(hz*offset)
+  for(let j=0;j<bank.numberOfChannels;j++){
+    const channel=bank.getChannelData(j)
+    for(const time of marks) {
+      const centre=Math.round((start+time)*hz)
+      channel.copyWithin(centre-half,centre-half+step,centre+half+step+1)
+      for(let i=0;i<half;i++){
+        const w=i/half, a=w*w*(3-2*w)
+        const dry=Math.sqrt(1-a), clean=Math.sqrt(a)
+        const left=centre-2*half+i, right=centre+2*half-i
+        channel[left]=channel[left]*dry+channel[left+step]*clean
+        channel[right]=channel[right]*dry+channel[right+step]*clean
+      }
+    }
+  }
+}
+
+export async function decode(ctx: BaseAudioContext, files: Files): Promise<Banks> {
   // Older Web Audio implementations may not decode Ogg Opus. Keep engines
   // and a softer PCM wash available if this optional bank is unsupported.
   const rain = files[2] && ctx.decodeAudioData(files[2]).catch(()=>undefined)
-  return Promise.all([decodeBank(ctx,files[0],1,dryEnd), decodeBank(ctx,files[1],2,stereoEnd), rain])
+  const banks=await Promise.all([decodeBank(ctx,files[0],1,dryEnd), decodeBank(ctx,files[1],2,stereoEnd), rain])
+  soften(banks[0],dryClips.paving[0]/32000,[.347,1.201,1.809,3.179,4.225],.094)
+  soften(banks[1],stereoClips.wind[0]/24000,[.369,.978,2.349,3.395,4.797],.332)
+  return banks
 }
 
 export function gain(bus: AudioNode, amount: number) {
@@ -173,6 +196,15 @@ export class Layer {
       this.source.stop(at)
       this.source=undefined
     }
+  }
+
+  /** Hand an already playing loop to the finish mic until its scheduled
+   * stop. Idle bands stay silent and ordinary cleanup can run immediately. */
+  depart(at: number, factor: number, glide: number, end: number) {
+    if (!this.source) return
+    move(this.source.playbackRate, this.pitch*factor, at, glide)
+    this.source.stop(end)
+    this.source = undefined
   }
 
   stop(at: number) {

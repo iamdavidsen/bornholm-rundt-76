@@ -18,9 +18,9 @@ import {SPECS} from '../drive/spec'
 import {distance,formatTime,credits} from '../math'
 import type {Atlas} from './atlas'
 import {airfield} from '../world/airfield'
-import {icon,button,kbd,bars,roundel,flag,tool,back,bank,money,ordinal,title,jumpDistance,optDistance,optSpeed,stamp,type SymbolName} from './elements'
+import {icon,button,kbd,bars,roundel,paintChip,flag,tool,back,bank,money,ordinal,title,jumpDistance,optDistance,optSpeed,stamp,type SymbolName} from './elements'
 
-const topBar=(career:Career,id:number)=>`<div class="topbar garage-tools">${back()}<div>${button('workshop',setupName[career.tune(VEHICLES[id].body)]+' setup','wrench','T','fit-link','Workshop')}${bank(career)}</div></div>`
+const topBar=(career:Career,id:number,pad:boolean)=>`<div class="topbar garage-tools">${back()}<div>${button('paint','Paint','enamel',pad?'RB':'C','fit-link','Paint shop')}${button('workshop',setupName[career.tune(VEHICLES[id].body)]+' setup','wrench',pad?'Y':'T','fit-link','Workshop')}${bank(career)}</div></div>`
 const control=(key:string,name:string)=>`<div>${kbd(key)}<span>${name}</span></div>`
 const stats=(value:string,label:string)=>`<div><small>${label}</small><b>${value}</b></div>`
 const prize=(career:Career,event:RaceEvent)=>career.prize(event).total
@@ -46,13 +46,13 @@ export function home(career:Career){
   </div>
   <div class="home-bottom">
     <button class="footer-link" data-action="controls">${icon('info')} How to play</button>
-    <div class="caption"><div><small>${c.team}</small><b>${c.model}</b></div>${roundel(c)}</div>
+    <div class="caption"><div><small>${c.team}</small><b>${c.model}</b></div>${roundel(c,career)}</div>
   </div>
   ${!career.persistent?'<span class="save-warning">Local saves are unavailable in this browser</span>':''}`
 }
 const bar=(label:string,n:number,value:string,tip:string)=>`<div title="${tip} · Sport">
   <span>${label}<b>${value}</b></span><div class="track"><div style="width:${Math.max(0,Math.min(100,n))}%"></div></div></div>`
-export function garage(career:Career,id:number,confirm=false){
+export function garage(career:Career,id:number,confirm=false,pad=false){
   const car=VEHICLES[id],model=car.body,cat=catalog[model],s=SPECS[model]
   const owned=career.data.owned.includes(model)
   const units=career.options.units
@@ -63,14 +63,15 @@ export function garage(career:Career,id:number,confirm=false){
   const models=showroom.map((body,i)=>{
     const v=VEHICLES.find(a=>a.body===body)!
     const owned=career.data.owned.includes(body)
-    return `<button data-action="model-${body}" aria-pressed="${body===model}" class="model ${body===model?'chosen':''}" style="--body:${v.color}"><b>${v.model}</b><span>${String(i+1).padStart(2,'0')}</span>
+    return `<button data-action="model-${body}" aria-pressed="${body===model}" class="model ${body===model?'chosen':''}" style="--body:${paintChip(body===model?car:body===career.car.body?career.car:v,career)}"><b>${v.model}</b><span>${String(i+1).padStart(2,'0')}</span>
       <small>${owned?icon('check')+'Owned':money(catalog[body].price)}</small></button>`
   }).join('')
   const colours=VEHICLES.filter(c=>c.body===model).map(v=>{
-    const gradient='linear-gradient(112deg,'+v.color+' 42%,'+v.stripe+' 43% 55%,'+v.accent+' 56% 65%,'+v.color+' 66%)'
+    const colour=paintChip(v,career)
+    const gradient='linear-gradient(112deg,'+colour+' 42%,'+v.stripe+' 43% 55%,'+v.accent+' 56% 65%,'+colour+' 66%)'
     return `<button data-action="colour-${v.id}" class="chip ${v.id===id?'active':''}" style="--livery:${gradient}" title="${v.team} · ${v.number}" aria-label="${v.team} number ${v.number}"><span>${v.number}</span></button>`
   }).join('')
-  return `<div class="shade garage-shade"></div>${topBar(career,id)}
+  return `<div class="shade garage-shade"></div>${topBar(career,id,pad)}
     <div class="garage-info">
       ${title(car.model,'Garage &nbsp; / &nbsp; '+String(showroom.indexOf(model)+1).padStart(2,'0')+' of '+showroom.length+' &nbsp; / &nbsp; '+cat.tag)}
       <p>${cat.description}</p>
@@ -236,9 +237,9 @@ export function brief(d:Drive,e:RaceEvent){
       <div>${eventDetails(d,e,true)}${elevation(d,e)}</div>
       <div class="right-pane">
         ${duel?`<div class="duel-grid">
-          <div class="entry">${roundel(v)}<div><small>You · ${setupName[d.career.tune()]}</small><b>${v.model}</b></div></div>
+          <div class="entry">${roundel(v,d.career)}<div><small>You · ${setupName[d.career.tune()]}</small><b>${v.model}</b></div></div>
           <div class="entry">${roundel(duel)}<div><small>${duel.driver}</small><b>${duel.model}</b></div></div>
-        </div>`:`<div class="entry">${roundel(v)}<div><small>${v.team} · ${setupName[d.career.tune()]}</small><b>${v.model}</b></div>${tool('garage','garage','Garage','G')}</div>
+        </div>`:`<div class="entry">${roundel(v,d.career)}<div><small>${v.team} · ${setupName[d.career.tune()]}</small><b>${v.model}</b></div>${tool('garage','garage','Garage','G')}</div>
         ${button('fitSetup',compare===d.career.tune()?'Compare setups':'Try the Gravel setup','wrench','T','setup-link')}`}
         ${rivals(d.career)}
         ${timing(d.career.forecast(e.id),'Start conditions')}
@@ -252,7 +253,7 @@ export function finish(d:Drive){
   const rows=r.standings.map((row,i)=>{
     const v=VEHICLES[row.id],you=row===r.player
     const time=row.finish?stamp(row.finish):optDistance(e.length-row.s,d.career)+' left'
-    return `<div class="result-row ${you?'you':''}"><b>${i+1}</b>${roundel(v)}<span>${you?'You':v.driver}</span><small>${v.model}</small><time>${time}</time></div>`
+    return `<div class="result-row ${you?'you':''}"><b>${i+1}</b>${roundel(v,you?d.career:undefined)}<span>${you?'You':v.driver}</span><small>${v.model}</small><time>${time}</time></div>`
   }).join('')
   const grid=r.entrants.indexOf(r.player)+1
   const lead=grid===1?'Started on pole':'Started '+ordinal(grid)
@@ -292,6 +293,7 @@ export function pause(d:Drive,pad:boolean,help=false){
     <p>Race a ghost in Time Trials ${pad?'from Championships':'with U'}. Finish races to earn kroner for new cars. Open Championships ${pad?'from Pause':'with Y'} to compete for driver and team titles. Points are 10, 7, 5, 3, 2 and 1.</p>
     <p>Open Explore ${pad?'on the map':'with L'} to find ${d.places.length} landmarks. Each discovery earns 450 kr. Choose Road trips to drive a series of scenic stops. The game saves each stop as you go. Visit race starts and landmarks to unlock fast travel.</p>
     <p>Open the Garage and press ${pad?'Y':'T'} to tune a car for road, gravel or slides. Test a setup before you buy. Time trials use the factory setup.</p>
+    <p>Press ${pad?'RB':'C'} in the Garage for paint. Each number keeps its own colour. Finish road trips, exhibitions and a championship to unlock all eight island colours.</p>
     <p>Choose Race the Mako at Rønne Airfield or press X on the title screen. Take the right turn past the hangars and beat the jet to Boderne. Your first win in each car earns an extra 1,200 kr.</p>
     <p>Choose Third Light on the title screen or find its flags north of Hasle. Beat both rivals to Helligdommen. Choose Invasion under Air show to see the full sky battle.</p>
     <p>Press X on the island map for a Quick race. Pick a finish, choose a route and set the grid. Follow closely on straights for a slipstream, then pull out to pass.</p>

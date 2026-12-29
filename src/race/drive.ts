@@ -65,7 +65,7 @@ export class Drive {
   nearby:RaceEvent|null=null
   guide:Guidance|null=null
   snap:Snap
-  notice:{label:string,detail:string,time:number,visit?:{trip:string,index:number,paid:boolean}}|null=null
+  notice:{label:string,detail:string,time:number,paintAward?:string,visit?:{trip:string,index:number,paid:boolean}}|null=null
   town=''
   playerChanged=0
   atAirfield=false
@@ -134,6 +134,7 @@ export class Drive {
   private reachedStop(trip:Trip,paid:boolean){
     const bookmark=this.career.data.trips[trip.id]!
     const index=bookmark.next++,complete=bookmark.next===trip.stops.length
+    const newPaint=complete&&!bookmark.done
     if(complete){
       bookmark.done=true
       delete this.career.data.activeTrip
@@ -141,7 +142,7 @@ export class Drive {
     }else this.resumeTrip()
     this.save()
     const status=complete?' complete':'   '+bookmark.next+' / '+trip.stops.length
-    this.notice={label:trip.stops[index].name,detail:trip.name+status+(paid?'   +450 kr':''),time:3.6,
+    this.notice={label:trip.stops[index].name,detail:trip.name+status+(paid?'   +450 kr':''),time:newPaint?5:3.6,paintAward:newPaint?trip.id:undefined,
       visit:{trip:trip.id,index,paid}}
   }
   get atExhibition(){

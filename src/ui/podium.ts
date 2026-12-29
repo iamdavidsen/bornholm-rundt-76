@@ -1,3 +1,4 @@
+import {prizePaint,cssColour} from '../paint'
 import type {Drive} from '../race/drive'
 import {VEHICLES} from '../render/vehicles'
 import {bank,bars,button,money,optDistance,optSpeed,roundel,stamp} from './elements'
@@ -18,6 +19,7 @@ export const payout=(text:string,amount:number)=>`<span>${text} <b>${money(amoun
 export function podium(d:Drive,panel:ResultPanel){
   const s=d.session!,q=s.result!,v=VEHICLES[s.player.id],c=d.career
   const cls=s.event.special?.kind==='cup'?'cup-finish':d.watch?'trial-sheet':'finish'
+  const prize=q.paintAward&&prizePaint(q.paintAward)
   const speed=optSpeed(s.player.car.speed,c)
   return `<div class="plate-shade"></div>
   <div class="plate ${cls}" style="--accent:${panel.accent??'var(--gold)'}">
@@ -27,6 +29,7 @@ export function podium(d:Drive,panel:ResultPanel){
       <div class="plate-time"><time>${stamp(q.time)}</time><span>${panel.note}</span></div>
     </header>
     <div class="plate-list" tabindex="0">${panel.results}</div>
+    ${prize?`<div class="new-colour" style="--pigment:${cssColour(prize)}">${prize.name} <span>Paint unlocked</span></div>`:''}
     ${q.total?`<section class="plate-prize">
       ${panel.pay?`<div>${payout('Race',q.base)}${panel.pay}</div>`:''}
       <div><b>+${money(q.total)}</b>${bank(c)}</div>
@@ -34,7 +37,7 @@ export function podium(d:Drive,panel:ResultPanel){
     <div class="plate-actions">${panel.actions}</div>
   </div>
   <div class="plate-stamp">
-    ${roundel(v)}
+    ${roundel(v,c)}
     <div><small>${optDistance(s.event.length,c)} &nbsp; / &nbsp; ${speed} ${c.options.units} at the line</small><b>${v.model}</b></div>
     ${button('capture','Save photo','camera','X','tool','Save finish photo')}
   </div>`

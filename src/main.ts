@@ -67,6 +67,7 @@ async function boot(){
       'Save a clean photo at the finish, then watch the replay.',
       'Use Photo mode to follow the aircraft above you.',
       'Test any car for free at Rønne Airfield.',
+      'Finish Granite Coast to unlock Hammer Granite in the paint shop.',
       'Explore all 23 landmarks on five road trips. Open the map and choose Explore.',
       'Mix slides, passes and jumps to build a skill chain.',
       'Race your best time or load a friend’s ghost in Time trials.',

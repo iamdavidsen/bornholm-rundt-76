@@ -7,13 +7,9 @@ import {VEHICLES} from '../render/vehicles'
 import {eventPlan} from '../world/conditions'
 import {skySummary,weatherMark} from './forecast'
 import {routeBadge} from './routeBadge'
-import {icon,button,bank,money,ordinal,back,optDistance,bars,stamp} from './elements'
+import {icon,button,bank,money,ordinal,back,optDistance,bars,stamp,roundel} from './elements'
 
 const pad=(i:number)=>String(i).padStart(2,'0')
-function number(id:number){
-  const v=VEHICLES[id]
-  return `<b class="roundel" style="--paint:${v.color}"><span>${v.number}</span></b>`
-}
 function cards(c:Career,selected:number){
   return championships.map((cup,i)=>{
     const rec=c.data.season[cup.id],run=rec?.entry
@@ -39,13 +35,13 @@ function calendar(d:Drive,cup:Championship,run?:EntrySheet){
   }).join('')
 }
 
-export function league(cup:Championship,entry:EntrySheet){
+export function league(cup:Championship,entry:EntrySheet,driver?:Career){
   const {drivers,teams}=table(cup,entry)
   const team=VEHICLES[entry.driver].team
   const rows=drivers.map(({id,score,places},i)=>{
     const car=VEHICLES[id]
     const me=id===entry.driver
-    return `<div class="league-driver${me?' mine':''}"><span>${i+1}</span>${number(id)}
+    return `<div class="league-driver${me?' mine':''}"><span>${i+1}</span>${roundel(car,me?driver:undefined)}
       <b>${me?'You':car.driver}</b><small>${car.team}</small>
       <span>+${points[places.at(-1)!]}</span><b>${score}</b></div>`
   }).join('')
@@ -72,14 +68,14 @@ export function cupHub(d:Drive,index:number,scores:boolean,replace:boolean){
       <div>
         <div class="cup-subtitle"><div class="kicker">${icon('sprint')} ${cup.tag}</div>
           ${count?button('cupTable',scores?'Schedule':'Standings',scores?'route':'cup','','bare'):''}</div>
-        ${scores&&entry&&count?league(cup,entry):calendar(d,cup,entry)}
+        ${scores&&entry&&count?league(cup,entry,c):calendar(d,cup,entry)}
       </div>
       <div class="cup-entry">
         ${replace?`<div class="kicker">${icon('reset')} Start over?</div>
           <p>Replace your progress in ${cup.name} with a new entry. Keep your winnings and previous titles.</p>`:
           `<div class="kicker">${icon('cup')} Driver ${money(cup.prize)} &nbsp; / &nbsp; Team ${money(teamPrize(cup))}</div>
           <p>${live&&count?(lead?'You lead the championship. ':'')+'The last result sets the grid in reverse order. Both drivers score for the team.':cup.story}</p>`}
-        <div class="entry">${number(driver.id)}
+        <div class="entry">${roundel(driver,c)}
           <div><small>${driver.team} &nbsp; / &nbsp; ${live?difficulty[live.difficulty].name:'Your entry'}</small><b>${driver.model}</b></div>
           ${live?icon('lock'):button('garage','','garage','G','tool','Switch car')}</div>
         ${live?'':difficultyChoice}
@@ -105,7 +101,7 @@ export function cupResult(d:Drive){
     heading:done?achievement:q.place===1?'Round victory':ordinal(q.place)+' place',
     label:`${cup.name} &nbsp; / &nbsp; ${done?'Final standings':'Round '+entry.rounds.length+' of '+cup.events.length}`,
     note:`${s.event.name} &nbsp; / &nbsp; ${ordinal(q.place)}`,
-    results:`${league(cup,entry)}
+    results:`${league(cup,entry,d.career)}
       <p>${done?'Ties go to the most wins, then the better finish in the last round.':'Order at your finish. The next grid starts in reverse order.'}</p>`,
     pay:(done&&place===1?payout('Driver title',cup.prize):'')+(done&&team?payout('Team title',teamPrize(cup)):''),
     actions:`${button('nextRound',done?'Championships':'Next round','arrow','Enter','primary')}

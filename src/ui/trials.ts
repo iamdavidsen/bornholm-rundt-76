@@ -7,7 +7,7 @@ import {sample} from '../race/line'
 import {eventPlan} from '../world/conditions'
 import {VEHICLES} from '../render/vehicles'
 import {mod} from '../math'
-import {back,bars,icon,button,tool,stamp,optDistance,bank} from './elements'
+import {back,bars,icon,button,tool,stamp,optDistance,bank,roundel} from './elements'
 import {skySummary,weatherMark} from './forecast'
 import {routeBadge} from './routeBadge'
 
@@ -165,7 +165,7 @@ export class Trials{
           <div class="trial-best"><small>Best</small>${record}</div>
         </section>
         <section>
-          <div class="entry"><b class="roundel" style="--paint:${driver.color}"><span>${driver.number}</span></b>
+          <div class="entry">${roundel(driver,d.career)}
             <div><small>${driver.team} · Factory</small><b>${driver.model}</b></div>${tool('garage','garage','Garage','G')}</div>
           <div class="kicker">${icon('watch')}Race against</div>
           <div class="switches">${cases.map((label,i)=>`<button data-action="opp-${i}" class="${mode===i?'on':''}" ${available[i]?'':'disabled'}>${label}</button>`).join('')}</div>

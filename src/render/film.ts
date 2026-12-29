@@ -271,5 +271,5 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
     else pipeline.render()
   }
   return {beauty,light,pipeline,cinematic,aa,bloomPass,shutter,render,configure,setResolution,setWet,setBloom,
-    get scale(){return scale},get distance(){return distScale}}
+    cut(){havePose=false},get scale(){return scale},get distance(){return distScale}}
 }

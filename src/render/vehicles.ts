@@ -471,15 +471,19 @@ function lookup(name:string, size=8) {
   return texture
 }
 
-function paintTable(info:FileInfo,spec:VehicleSpec) {
+function paintTable(info:FileInfo,spec:VehicleSpec,hero:boolean) {
   const table = lookup(spec.team+' / enamel')
   const d = table.image.data as Uint8Array
   for (const [i,v] of info.orm.entries()) {
     d.set(v,i*4)
-    // Keep bare roll-cage steel separate from chrome, instruments and
-    // wheel metal. The coating table has an unused fourth channel.
+    // The alpha slot already distinguishes bare cage steel. Reserve its
+    // midpoint for the two primary enamel slots in the player's lookup.
+    // The separate stripe, badge, blue and helmet slots retain their ink.
     if(info.keys[i]==='cage') d[i*4+3]=0
-    if (spec.id%10===8 && ['paint','bodyprint'].includes(info.keys[i])) d[i*4+2]=139
+    if(info.keys[i]==='paint'||info.keys[i]==='bodyprint'){
+      if(hero)d[i*4+3]=128
+      if(spec.id%10===8)d[i*4+2]=139
+    }
   }
   return table
 }
@@ -559,29 +563,48 @@ function roadLayer(tile:THREE.Texture,state:THREE.Node<'vec4'>){
 }
 type Coating=ReturnType<typeof roadLayer>
 
+// The WebP's upper alpha range is the coverage of the original silk screen.
+// Apply lacquer to the exposed pigment before road film, grit and rain.
+// Material graphs and the full-resolution sheets stay shared by all crews.
+const originalEnamel=new THREE.Vector4(0,0,0,0)
+function refinishing(ink:THREE.Node<'vec4'>,table:THREE.Node<'vec4'>){
+  const dye=reference('userData.enamel','vec4',null)
+  const decal=ink.a.sub(.502).mul(2.01).saturate()
+  const primary=step(.25,abs(table.a.sub(.5))).oneMinus()
+  const layer=decal.oneMinus().mul(primary).mul(abs(dye.w).min(1))
+  const satin=dye.w.negate().max(0).mul(layer).mul(wetness.mul(.79).oneMinus())
+  const metallic=dye.w.sub(1).max(0)
+  return {decal,layer,satin,metallic,pigment:mix(ink.rgb,dye.rgb,layer)}
+}
+
 /** Use one graph for every rival. Geometry selects the UV set through
  * the texture channel (paint 0, lookup 1). The material still owns its
  * own lamps and the active mesh supplies the driver's exact livery and
  * surface wear, including during the separate rear-camera pass. */
-function gridSurface(tile:THREE.Texture){
+function gridSurface(tile:THREE.Texture,hero:boolean){
   const road=roadLayer(tile,reference('userData.race.coating','vec4',null))
   const table=reference('userData.race.table','texture',null) as unknown as THREE.Node<'vec4'>
   const paint=reference('userData.race.paint','texture',null) as unknown as THREE.Node<'vec4'>
   const body=step(.93,table.r)
   const dirty=body.mul(road.amount)
   const wet=body.mul(wetness)
-  const base=paint.rgb.mul(wet.mul(.075).oneMinus())
+  const coat=hero?refinishing(paint,table):undefined
+  const base=(coat?.pigment??paint.rgb).mul(wet.mul(.075).oneMinus())
+  const metal=table.b.add(body.mul(.062))
+  const polish=wet.mul(-.054).add(.134).add(dirty.mul(.288))
+  const clear=table.r.mul(dirty.mul(.9).oneMinus())
   const hash=fract(fract(dot(screenCoordinate.xy,vec2(.06711056,.00583715))).mul(52.982))
   return {
     colorNode:mix(base,road.colour,dirty),
-    metalnessNode:table.b.add(body.mul(.062)).mul(dirty.oneMinus()),
-    roughnessNode:mix(table.g.mul(wet.mul(.32).oneMinus()),road.roughness,dirty),
-    clearcoatNode:table.r.mul(dirty.mul(.9).oneMinus()),
-    clearcoatRoughnessNode:wet.mul(-.054).add(.134).add(dirty.mul(.288)),
+    metalnessNode:(coat?mix(metal,coat.metallic.mul(.431).add(.091),coat.layer):metal).mul(dirty.oneMinus()),
+    roughnessNode:mix((coat?table.g.add(coat.satin.mul(.228)):table.g).mul(wet.mul(.32).oneMinus()),road.roughness,dirty),
+    clearcoatNode:coat?clear.mul(coat.satin.mul(.35).oneMinus()):clear,
+    clearcoatRoughnessNode:coat?polish.add(coat.satin.mul(.244)):polish,
     maskNode:hash.greaterThanEqual(reference('userData.race.cutoff','float',null))
   }
 }
 let sharedGrid:ReturnType<typeof gridSurface>|undefined
+let sharedHeroGrid:ReturnType<typeof gridSurface>|undefined
 
 /** Hero finishes share the two UV sets, bind-space weather masks and
  * ray-baked cavity shading. The final coating is evaluated in car space,
@@ -630,9 +653,10 @@ function finishMaterials(fields:Fields,road:Coating) {
   // Two specular lobes separate the coloured metal flakes from the polished
   // clear layer. The screen print sits under that coat and hides the flakes.
   const enamel=panel('Stove enamel / hand-laid numbers')
-  const decal=ink.a.sub(.502).mul(2.01).saturate()
+  const {decal,pigment,layer,satin,metallic}=refinishing(ink,table)
   const age=dirt.mul(.67).add(speck.mul(.9)).add(soot.mul(.53)).saturate()
-  const paint=ink.rgb.mul(flake.mul(.21).add(.977))
+  const grainGain=mix(float(.21),metallic.mul(.427).add(.053),layer)
+  const paint=pigment.mul(flake.mul(grainGain).add(.977))
   const film=mix(paint,vec3(.132,.093,.055),dirt.mul(.404))
   const pitted=mix(film,vec3(.356,.301,.214),speck.mul(.57))
   const exposed=mix(pitted,vec3(.013,.011,.009),soot.mul(.72))
@@ -642,13 +666,17 @@ function finishMaterials(fields:Fields,road:Coating) {
   // under the clear coat. Water already smooths the exposed surface.
   const lustre=decal.oneMinus().mul(age.oneMinus()).mul(wetness.mul(.57).oneMinus())
   enamel.aoNode=ao.mul(smoothstep(.13,.82,p.y).mul(.297).add(.654))
-  enamel.metalnessNode=table.b.add(.092).add(lustre.mul(.114)).add(flake.mul(.19)).sub(decal.mul(.17)).sub(age.mul(.13))
+  // A liquid top film closes the pores of dry satin. Metal flakes instead
+  // scatter under the smooth clear coat, keeping its highlight sharp.
+  const substrate=mix(table.b.add(.092),metallic.mul(.452).add(.034),layer)
+  enamel.metalnessNode=substrate.add(lustre.mul(.114)).add(flake.mul(.19)).sub(decal.mul(.17)).sub(age.mul(.13))
     .saturate().mul(road.amount.oneMinus())
-  const baseRough=clamp(peel.b.mul(.083).add(.163).sub(lustre.mul(.031)).add(decal.mul(.041)).add(age.mul(.237)),.135,.66)
+  const baseRough=clamp(peel.b.mul(.083).add(.163).sub(lustre.mul(.031)).add(decal.mul(.041)).add(age.mul(.237))
+    .add(satin.mul(.243)).add(layer.mul(metallic).mul(.052)),.135,.66)
   enamel.roughnessNode=mix(baseRough.mul(wetness.mul(.19).oneMinus()),road.roughness,road.amount)
-  enamel.clearcoatNode=float(1).sub(decal.mul(.096)).sub(age.mul(.58)).mul(road.amount.mul(.9).oneMinus())
+  enamel.clearcoatNode=float(1).sub(decal.mul(.096)).sub(age.mul(.58)).mul(road.amount.mul(.9).oneMinus()).mul(satin.mul(.35).oneMinus())
   enamel.clearcoatRoughnessNode=peel.a.mul(.092).add(.068).sub(lustre.mul(.023)).add(age.mul(.207)).add(decal.mul(.023))
-    .mul(float(1).sub(wetness.mul(.29)).sub(drops.mul(.22))).add(road.amount.mul(.288)).max(.046)
+    .add(satin.mul(.287)).mul(float(1).sub(wetness.mul(.29)).sub(drops.mul(.22))).add(road.amount.mul(.288)).max(.046)
   enamel.normalNode=normalView.add(bump.mul(.028)).add(dew.mul(.51)).normalize()
   enamel.clearcoatNormalNode=normalView.add(bump.mul(.013)).add(dew.mul(1.92)).normalize()
   enamel.iorNode=lustre.mul(road.amount.oneMinus()).mul(.257).add(1.58)
@@ -918,6 +946,7 @@ export class VehicleVisual {
   private readonly glazing: THREE.MeshPhysicalMaterial
   private readonly race:{lamps:Lamps,paint:THREE.Texture,table:THREE.Texture,coating:THREE.Vector4,cutoff:number,wheel:THREE.Material['userData']}
   private readonly coating=new THREE.Vector4()
+  private readonly enamel=new THREE.Vector4(0,0,0,0)
   private readonly finish?: Finish
   private readonly rolling: ReturnType<typeof rollingWheel>
   private readonly orm: THREE.DataTexture
@@ -946,7 +975,7 @@ export class VehicleVisual {
     this.body.rotation.order='YXZ'
     this.root.add(this.body)
     this.bulbs=new Lamps(lib.info)
-    this.orm=paintTable(lib.info,spec)
+    this.orm=paintTable(lib.info,spec,quality==='hero')
     this.coating.set(0,0,spec.wheelbase*.5,spec.length*.5)
     if(fields)this.finish=heroFinish(fields,tile)
     this.rolling=rollingWheel(spec.body,lib.info.keys,profiles,this.finish?.trim)
@@ -956,7 +985,9 @@ export class VehicleVisual {
       emissive:0xffffff,emissiveMap:this.bulbs.texture,emissiveIntensity:4.15,
       vertexColors:true,side:THREE.DoubleSide
     })
-    const {maskNode,...surface}=sharedGrid??=gridSurface(tile)
+    const {maskNode,...surface}=quality==='hero'
+      ? sharedHeroGrid??=gridSurface(tile,true)
+      : sharedGrid??=gridSurface(tile,false)
     Object.assign(this.material,surface)
     if(quality==='rival')this.material.maskNode=this.rolling.maskNode=maskNode
     this.glazing=new THREE.MeshPhysicalMaterial({
@@ -988,6 +1019,19 @@ export class VehicleVisual {
   get cockpit() {return this.inside}
   get lampsOn() {return this.lights}
 
+  /** Body colour in sRGB. Omitting it restores the crew's original lacquer.
+   * A single mesh-local uniform follows every LOD, independent of livery
+   * cache and material lifetime. Its fourth component encodes the finish. */
+  setEnamel(hex?:number,finish:'gloss'|'satin'|'metallic'='gloss'){
+    if(this.quality!=='hero'||this.released)return
+    if(hex===undefined||!Number.isInteger(hex)||hex<0||hex>0xffffff){
+      this.enamel.set(0,0,0,0)
+      return
+    }
+    const color=new THREE.Color(hex)
+    this.enamel.set(color.r,color.g,color.b,finish==='satin'?-1:finish==='metallic'?2:1)
+  }
+
   /** The rain rig animates only this driver's highest-detail screen trim.
    * Position buffers from the body library are shared with team-mates. */
   get windshieldTrim() {return this.levels.get(0)?.getObjectByName('body') as THREE.Mesh|undefined}
@@ -1004,6 +1048,7 @@ export class VehicleVisual {
     const model=new THREE.Mesh(body,surface)
     model.name='Following '+this.root.name
     model.userData.race=this.race
+    model.userData.enamel=this.enamel
     model.matrixAutoUpdate=false
     return model
   }
@@ -1021,6 +1066,7 @@ export class VehicleVisual {
           const rim=new THREE.Mesh(geometry,level===this.nearest?this.rolling:this.material)
           rim.name='Wheel'
           rim.userData.race=this.race
+          rim.userData.enamel=originalEnamel
           rim.userData.roll=new THREE.Vector3(0,1,0)
           if (i%2===0) rim.rotation.y=Math.PI
           if (i>=2) rim.scale.x=info.widthRatio
@@ -1037,6 +1083,7 @@ export class VehicleVisual {
       const mesh=new THREE.Mesh(geometry,finish)
       mesh.name=part
       mesh.userData.race=this.race
+      mesh.userData.enamel=this.enamel
       const center=info.pivots[part]?.at
       if (center)mesh.position.fromArray(center)
       // The exterior already encloses the cabin. Exclude its tiny fittings

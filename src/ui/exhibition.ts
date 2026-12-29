@@ -39,7 +39,7 @@ export function flightBrief(d:Drive,e=d.exhibition){
     <div class="flight-data">
       <div class="pane-title"><div class="kicker">${show?'Rivals':'Race the Mako'}</div>${bank(c)}</div>
       <div>
-        <div class="entry">${roundel(v)}<div><small>${setupName[kit]} setup</small><b>${v.model}</b></div>
+        <div class="entry">${roundel(v,c)}<div><small>${setupName[kit]} setup</small><b>${v.model}</b></div>
           ${tool('fitSetup','wrench','Compare setups','T')}${tool('garage','garage','Garage','G')}</div>
         ${timingBar}
         <div class="switches">${difficulty.map(({name},i)=>`<button data-action="difficulty-${i}" class="${level===i?'on':''}" aria-pressed="${level===i}">${name}</button>`).join('')}</div>

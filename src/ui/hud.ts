@@ -1,3 +1,4 @@
+import {prizePaint,cssColour} from '../paint'
 import type {PerspectiveCamera} from 'three/webgpu'
 import {Vector3} from 'three/webgpu'
 import {type Drive,testAreas} from '../race/drive'
@@ -118,7 +119,7 @@ export class Hud {
     </div>
     <div class="assist"><div id="instruction"></div><button id="invitation" data-action="race"></button>
       <div class="hints" id="hints"></div></div>
-    <div class="banner" id="announcement" role="status"><img alt="" id="postcard" hidden decoding="async"><div id="note"></div><span id="detail"></span></div>
+    <div class="banner" id="announcement" role="status"><img alt="" id="postcard" hidden decoding="async"><div id="note"></div><span id="detail"></span><b hidden class="new-colour" id="tripPaint"></b></div>
     <div id="jump" hidden><div class="jump-mark"><small id="jump-caption"></small><b id="jump-length"></b></div>
       <span id="jump-time"></span><strong id="jump-bonus"></strong></div>
     <div id="countdown"></div><div id="alert"></div>
@@ -453,6 +454,13 @@ export class Hud {
           card.src='./sights/'+p.id+'.webp'
           card.dataset.stop=p.id
         }
+      }
+      const paint=note.paintAward&&prizePaint(note.paintAward)
+      n.tripPaint.hidden=!paint
+      if(paint&&n.tripPaint.dataset.type!==paint.id){
+        n.tripPaint.dataset.type=paint.id
+        n.tripPaint.style.setProperty('--pigment',cssColour(paint))
+        this.text('tripPaint',paint.name+' paint unlocked')
       }
       this.text('note',note.label);this.text('detail',note.detail)
       n.announcement.style.opacity=String(sat(note.time*3))

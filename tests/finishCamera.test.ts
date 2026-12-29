@@ -183,10 +183,25 @@ test('Night fill is scoped to a single exposure, preserves active lights and cle
   assert.equal(lamp.distance,initial.distance)
   assert.ok(lamp.position.equals(initial.position)&&lamp.color.equals(initial.color))
   lamp.intensity=92
+  lamp.position.set(car.x+6,car.y+7,car.z+9)
+  const flare=lamp.position.clone()
   photo.expose(lamp,car,rain,()=>{
     assert.equal(lamp.intensity,92)
-    assert.ok(lamp.position.equals(initial.position)&&lamp.color.equals(initial.color))
+    assert.ok(lamp.position.equals(flare)&&lamp.color.equals(initial.color))
   })
+  // Third Light can leave a receding blast over 138 m above the finish.
+  // It barely reaches the car and must not suppress the photograph.
+  lamp.distance=141
+  lamp.intensity=79.53
+  lamp.position.set(car.x,car.y+138.53,car.z)
+  const far=lamp.clone()
+  photo.expose(lamp,car,rain,()=>{
+    assert.ok(lamp.intensity>0&&lamp.distance<16)
+    assert.ok(lamp.position.y<car.y+5)
+  })
+  assert.equal(lamp.intensity,far.intensity)
+  assert.equal(lamp.distance,far.distance)
+  assert.ok(lamp.position.equals(far.position)&&lamp.color.equals(far.color))
 })
 
 test('A legal crossing on a finish post keeps the driver in place and the line clear on either shoulder',()=>{

@@ -44,6 +44,13 @@ Try any car free for two minutes with X. K changes test areas and Esc returns.
 A test drive leaves your balance, route, position and records untouched.
 Confirm a purchase twice. Owning a car unlocks every team colour for that car.
 
+Press C or controller RB in the garage to open the paint shop. Use the
+arrows to choose a colour. C or Y cycles Gloss, Satin and Metallic. Hold
+Shift or R3 to compare the original. X lets you test any colour. Enter
+or A applies it free to an owned racing number. R or LB and then confirm
+restores the original team colours. Every road trip and exhibition has a
+colour to earn. Finish any championship for Trophy Gold.
+
 Press T or controller Y in the garage for the workshop. Use left and right
 to compare Factory, Tarmac, Gravel and Slide. X tests the selected setup.
 Enter fits it to your car for free. Each model remembers its own setup.

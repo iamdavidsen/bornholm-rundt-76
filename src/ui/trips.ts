@@ -1,3 +1,4 @@
+import {prizePaint,cssColour} from '../paint'
 import type {Drive} from '../race/drive'
 import {tripDestination,tripRoad,type Trip} from '../race/trips'
 import {clamp,distance} from '../math'
@@ -34,6 +35,7 @@ export class TravelMap {
   }
   card(spot:number){
     const {d,trip,next}=this,c=d.career
+    const paint=prizePaint(trip.id)
     const {name,region,stops,length,note}=trip,p=stops[spot]
     const n=d.trips.indexOf(trip),active=d.trip===trip
     const verb=active?'Keep driving':this.replay?'Drive again':next?'Resume trip':'Start trip'
@@ -53,6 +55,7 @@ export class TravelMap {
       <div class="map-tabs">${tool('previous','left','Previous trip')}<strong>Road trip &nbsp; ${n+1} / ${d.trips.length}</strong>${tool('next','right','Next trip')}</div>
       <figure><img alt="${p.name}" src="./sights/${p.id}.webp" width="900" height="400" decoding="async">
         <figcaption class="kicker">${progress?.done?icon('check'):bars}${region}</figcaption>
+        ${paint?`<small class="new-colour" style="--pigment:${cssColour(paint)}" title="${progress?.done?'Paint unlocked':'Finish the trip to unlock this paint'}">${progress?.done?icon('check'):icon('enamel')}${paint.name}</small>`:''}
         <span>${p.name}</span>
       </figure>
       <h3>${name}</h3>

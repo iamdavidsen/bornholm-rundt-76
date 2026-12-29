@@ -1,3 +1,4 @@
+import {earned,validPaint,type Paint} from './paint'
 import {broadcast} from './audio/radio'
 import {challengeDefs,starsFor,type ChallengeDef} from './race/challenges'
 import {finishRound,readBook,type SeasonBook} from './race/championship'
@@ -61,6 +62,8 @@ export interface Progress {
   cash:number
   owned:Body[]
   setups:Partial<Record<Body,Setup>>
+  /** Paint belongs to one racing number. Team-mates keep their own livery. */
+  paint:Partial<Record<number,Paint>>
   current:number
   mileage:number
   topSpeed:number
@@ -85,9 +88,10 @@ export interface Progress {
 export interface Winnings {
   place:number;time:number;personalBest:boolean;firstRun:boolean
   bonus:number;base:number;total:number;balance:number;best:number
+  paintAward?:string
 }
 export function fresh():Progress{
-  return {cash:3500,owned:['gt'],setups:{},current:0,mileage:0,topSpeed:0,total:0,
+  return {cash:3500,owned:['gt'],setups:{},paint:{},current:0,mileage:0,topSpeed:0,total:0,
     visited:['fyr'],spots:[],trips:{},chainBest:0,challenges:{},season:{},records:{},jumps:{},mako:{},eclipse:{},position:null,sky:worldPlan(),skies:{},options:{
       volume:.84,muted:false,radio:0,music:.5,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,spotter:true,skills:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65,air:2
     }}
@@ -124,6 +128,13 @@ export function restore(raw:string):Progress{
       const lap=data[id]?.[body]
       if(num(lap?.best)>0&&lap.best<=1e8&&Number.isInteger(lap.medal)&&lap.medal>=0&&lap.medal<=3)
         s[id][body]={best:lap.best,medal:lap.medal}
+    }
+  }
+  if(data.paint&&typeof data.paint==='object'&&!Array.isArray(data.paint)){
+    for(const {id,body} of VEHICLES){
+      const choice=data.paint[id]
+      if(s.owned.includes(body)&&validPaint(s,choice))
+        s.paint[id]={colour:choice.colour,finish:choice.finish}
     }
   }
   const p=data.position
@@ -205,6 +216,14 @@ export class Career {
   }
   get options(){return this.data.options}
   tune(body=this.car.body){return this.data.setups[body]??'factory'}
+  respray(id:number,choice?:Paint){
+    if(!Number.isInteger(id)||!this.data.owned.includes(VEHICLES[id]?.body))return false
+    if(choice===undefined)delete this.data.paint[id]
+    else if(validPaint(this.data,choice))this.data.paint[id]={colour:choice.colour,finish:choice.finish}
+    else return false
+    this.save()
+    return true
+  }
   select(id:number,setup?:Setup){
     const car=VEHICLES[id]
     if(!Number.isInteger(id)||!car||setup!==undefined&&!setups.includes(setup))return false
@@ -279,20 +298,22 @@ export class Career {
     const {base,bonus,total}=this.prize(event,place)
     if(show==='mako'||show==='eclipse'){
       const car=this.car.body,previous=this.data[show][car]
+      const award=!earned(this.data,show)
       const best=Math.min(previous?.best??Infinity,time)
       const medal=Math.max(previous?.medal??0,place===1?this.options.difficulty+1:0)
       this.data[show][car]={best,medal}
       this.data.total+=total
       this.data.cash+=total
       this.save()
-      return {place,time,firstRun:!previous,personalBest:!previous||best<previous.best,best,base,bonus,total,balance:this.data.cash}
+      return {place,time,...(award?{paintAward:show}:{}),firstRun:!previous,personalBest:!previous||best<previous.best,best,base,bonus,total,balance:this.data.cash}
     }
     if(event.special){
+      const eligible=event.special.kind==='cup'&&!earned(this.data,'cup')
       const extra=event.special.kind==='cup'?finishRound(this.data.season,event,this.data.current,place,time,order):0
       this.data.total+=base+extra
       this.data.cash+=base+extra
       this.save()
-      return {place,time,firstRun:false,personalBest:false,best:time,base,bonus:extra,total:base+extra,balance:this.data.cash}
+      return {place,time,...(eligible&&earned(this.data,'cup')?{paintAward:'cup'}:{}),firstRun:false,personalBest:false,best:time,base,bonus:extra,total:base+extra,balance:this.data.cash}
     }
     const prev=this.data.records[event.id],personalBest=!prev||time<prev.time
     const best=personalBest?time:prev.time

@@ -443,6 +443,24 @@ export class Motor {
     }
   }
 
+  /** Let the timing camera hear the driver's exhaust recede under the
+   * shutter. Tap the live engine before cabin filtering and gear noise. */
+  finish(bus: AudioNode, at: number) {
+    const speed = this.car.speed
+    if (speed <= 7) return
+    const air = filter(pan(bus), 4300)
+    const level = gain(air, 0)
+    this.throat.connect(level)
+    move(level.gain, .453*ease((speed-7)/15), at, .006)
+    move(level.gain, 0, at+.015, .272)
+    move(level.gain, 0, at+.742, .116)
+    move(air.frequency, 1030, at, .21)
+    const factor = 343/(343+Math.min(83,speed))
+    const glide = .032+1.63/Math.max(14,speed)
+    for (const layer of this.loops) layer.depart(at, factor, glide, at+1.4)
+    return level
+  }
+
   stop(at: number) {
     move(this.bus.gain, 0, at, .015)
     if(this.outlets)move(this.outlets.gain,0,at,.01)

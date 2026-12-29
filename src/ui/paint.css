@@ -1,0 +1,116 @@
+/* Match the showroom's camera offset. Keep every shade, the applied
+   finish and the exit visible together without a scroll on a gamepad. */
+.enamel-tools>div,.rack,.paint-actions,.enamel-tip,.enamel-tip span,.new-colour{display:flex;align-items:center}
+.enamel-tools>div{background:var(--glass);padding:.81rem 1.14rem;gap:.91rem;font-weight:800;font-size:.81rem;letter-spacing:.065em;text-transform:uppercase}
+.enamel-tools b,.rack span{color:var(--gold)}
+.enamel-tools i{color:var(--muted)}
+.enamel{position:absolute;left:var(--safe-l);width:clamp(22rem,31vw,30.5rem);top:53%;transform:translateY(-50%);container-type:inline-size}
+.enamel .kicker{gap:.65rem}
+.enamel .kicker b{color:var(--gold);font-variant-numeric:tabular-nums}
+.enamel h2{margin:.71rem 0 .45rem;font-size:min(3.21rem,9.86cqw);min-height:1em;white-space:nowrap}
+.enamel p{display:flex;align-items:center;gap:.42rem;font-size:min(.88rem,3.54cqw);font-weight:700;min-height:1.55em}
+.enamel p svg{width:1.26em;color:var(--gold)}
+.rack{justify-content:space-between;margin-top:.96rem;margin-bottom:.6rem;min-height:1.18rem}
+.rack:first-child{margin:.81rem 0 .47rem}
+.rack small,.rack span{font-size:.72rem;font-weight:800}
+.rack span{font-variant-numeric:tabular-nums;letter-spacing:.08em}
+.restore-colour{height:2.08rem;justify-content:flex-end;gap:.42rem;font-size:.76rem}
+.restore-colour.chosen,.restore-colour:hover{color:var(--gold)}
+.samples,.finishes{display:grid;grid-template-columns:repeat(4,1fr);gap:.6rem}
+.pigment{position:relative;background:var(--pigment);height:clamp(2rem,4.76vh,2.77rem);justify-content:flex-end;align-items:flex-end;padding:.42rem;isolation:isolate;border-radius:.16rem;box-shadow:inset 0 0 0 1px #fffee929}
+.pigment:before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(116deg,#fff1,transparent 58%,#190e170f),linear-gradient(166deg,#ffffff61,transparent 33%,#fff2 46%,#0001 48%,#1006253d);border-radius:inherit}
+.pigment:hover,.finishes button:hover{filter:brightness(1.19);box-shadow:inset 0 0 0 1px var(--paper)}
+.pigment[aria-pressed=true]{outline:2px solid var(--gold);outline-offset:2px}
+.pigment[aria-pressed=true]:after{content:'';position:absolute;top:.12rem;left:.12rem;border-top:.84rem solid var(--gold);border-right:.84rem solid transparent;filter:drop-shadow(0 1px 2px #08132acc)}
+.pigment svg{height:1.14em;width:1.14em;padding:.16em;background:#081826a3;stroke:#fff;stroke-width:2.6;border-radius:.16rem}
+.finishes{grid-template-columns:repeat(3,1fr)}
+.finishes button{height:3.03rem;padding:0 .31rem;background:#122e42e0;border-bottom:2px solid var(--line);font-size:min(.87rem,3.35cqw);font-weight:800;gap:min(.63rem,2cqw)}
+.finishes [aria-pressed=true]{background:var(--paper);color:var(--ink);border-color:var(--hot)}
+.finishes i{width:1.27rem;aspect-ratio:1;border-radius:50%;box-shadow:0 0 0 1px #091c2842;flex:none;background:radial-gradient(circle at 34% 26%,#fff 2%,#fff3 17%,transparent 34%,#0005 72%,#ffffff50 94%),var(--pigment)}
+.finishes button:nth-child(2) i{background:radial-gradient(circle at 44% 34%,#fff6,transparent 40%,#0006 93%),var(--pigment)}
+.finishes button:last-child i{background:linear-gradient(156deg,#fff9,#fff4 24%,#fff 32%,#0006 44%,transparent 53%,#0007 81%,#fffb),var(--pigment)}
+.paint-actions{margin-top:1.59rem;gap:.68rem}
+.paint-actions button{height:3.6rem;gap:.59rem;flex:1;padding-inline:1.09rem;font-size:min(.89rem,3.26cqw);white-space:nowrap}
+.paint-actions .primary{padding-left:1.42rem;flex:1.14}
+.paint-actions .secondary{background:var(--glass)}
+.enamel-tip{position:absolute;bottom:var(--safe-b);right:var(--safe-r);font-size:.81rem;font-weight:700;gap:1.15rem;text-shadow:0 2px 6px #000b}
+.enamel-tip span{gap:.52rem}
+.touch .enamel-tip span:last-child{display:none}
+.new-colour{font-size:min(.88rem,3.41cqw);font-weight:800;gap:.65em;color:var(--paper)}
+.new-colour:before{content:'';display:block;width:1.72em;height:1.03em;transform:skewX(-13deg);background:linear-gradient(160deg,#fff8,transparent 44%,#0003 58%,#fff3),var(--pigment);box-shadow:inset 0 0 0 1px #fff3}
+.plate>.new-colour{margin-top:.7rem;align-self:stretch}
+.plate>.new-colour span{font-size:.86em;color:var(--turq);margin-left:auto}
+.road-trip figure .new-colour{position:absolute;right:.63rem;top:.53rem;background:#051521c7;gap:.41em;padding:.48em .67em;font-size:min(.65rem,2.49cqw);letter-spacing:.045em}
+.road-trip .new-colour svg{height:1.24em}
+#tripPaint{color:var(--turq);font-size:.73rem}
+.trip-toast:has(#tripPaint:not([hidden])) #postcard{grid-row:span 3}
+@container(max-width:350px){
+ .paint-actions kbd{display:none}
+}
+@media(min-aspect-ratio:11/10) and (max-width:1000px){
+ .enamel{width:clamp(18.9rem,37vw,24.3rem)}
+ .paint-actions button{gap:.42rem;padding-inline:.83rem}
+ .enamel-tip{font-size:.73rem}
+}
+@media(min-aspect-ratio:11/10) and (max-height:610px){
+ .enamel{top:55%}
+ .enamel h2{margin:.38rem 0 .21rem;font-size:8.91cqw}
+ .rack,.rack:first-child{margin:.42rem 0 .34rem}
+ .rack small,.rack span{font-size:.66rem}
+ .restore-colour{height:1.48rem;font-size:.72rem}
+ .pigment{height:5.7vh;padding:.22rem}
+ .samples,.finishes{gap:.5rem}
+ .finishes button{height:2.29rem}
+ .paint-actions{margin-top:.83rem}
+ .paint-actions button{height:2.71rem;min-height:0}
+ .paint-actions kbd{display:none}
+ .plate>.new-colour{margin-top:.33rem}
+}
+@media(min-aspect-ratio:11/10) and (max-height:445px){
+ .enamel{top:56%}
+ .enamel .kicker,.enamel-tip,.rack kbd{display:none}
+ .enamel-tools>div{font-size:.71rem;padding:.54rem .71rem}
+ .enamel .rack{min-height:1.11rem}
+ .enamel h2{margin:0 0 .13rem;font-size:min(1.68rem,8.52cqw)}
+ .enamel p{font-size:min(.77rem,3.27cqw)}
+ .paint-actions{margin-top:.61rem}
+ .paint-actions button{height:2.49rem}
+ .finishes button{height:2.11rem}
+ .pigment svg{height:.94em;width:.94em}
+}
+@media(max-aspect-ratio:109/100){
+ .enamel{top:auto;bottom:var(--safe-b);transform:none;width:min(46rem,100% - var(--safe-l) - var(--safe-r))}
+ .enamel-tip,.enamel .kicker,.enamel-tools .back kbd,.enamel-tools .team-name,.enamel-tools i{display:none}
+ .enamel-shade{background:linear-gradient(0deg,#061522 0%,#061927e8 43%,#06192779 60%,transparent 72%,#0615226b)}
+ .enamel-tools>div{font-size:.7rem;gap:.7rem;padding:.55rem .63rem}
+ .enamel h2{font-size:min(2.42rem,9.63cqw);margin:0 0 .22rem}
+ .enamel p{font-size:min(.86rem,3.27cqw)}
+ .enamel .rack{margin:.5rem 0 .47rem}
+ .rack small,.rack span{font-size:.66rem}
+ .pigment{height:clamp(1.97rem,4.56vh,3.4rem);padding:.32rem}
+ .samples{gap:.53rem}
+ .paint-actions{margin-top:.9rem}
+ .paint-actions button,.finishes button{height:3.14rem;min-height:2rem;padding-inline:.82rem}
+ .paint-actions kbd{display:none}
+}
+@media(max-aspect-ratio:109/100) and (max-height:725px){
+ .enamel .rack{margin:.36rem 0}
+ .restore-colour{height:1.56rem}
+ .enamel p{min-height:1.2em}
+ .enamel h2{font-size:min(1.77rem,9.52cqw)}
+ .finishes button{height:2.43rem;padding-inline:.43rem}
+ .paint-actions button{height:2.84rem;font-size:3.43cqw}
+ .enamel .rack kbd{display:none}
+ .paint-actions{margin-top:.58rem}
+}
+@media(max-width:565px){
+ .topbar.garage-tools kbd,.garage-tools .fit-link span,.enamel-tools .back span{display:none}
+ .topbar.garage-tools .fit-link{height:2.59rem;font-size:.81rem}
+ .garage-tools [data-action=paint] span{display:inline}
+}
+@media(max-width:370px){
+ .garage-tools .back span{display:none}
+ .enamel-tools>div{gap:.43rem;font-size:.62rem}
+ .finishes button i{width:1.02rem}
+ .paint-actions button{gap:.37rem}
+}

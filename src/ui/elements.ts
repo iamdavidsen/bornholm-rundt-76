@@ -1,3 +1,4 @@
+import {paintFor,cssColour} from '../paint'
 import type {Career} from '../profile'
 import type {VehicleSpec} from '../render/vehicles'
 import {credits,formatDistance,formatTime} from '../math'
@@ -5,6 +6,7 @@ import {credits,formatDistance,formatTime} from '../math'
 const shapes={
   pin:'<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="2.6"/>',
   arrow:'<path d="M3 12h17m-7-7 7 7-7 7"/>',
+  enamel:'<path d="M6 4h12v5H6zm1 8h10a1 1 0 0 1 1 1v8H6v-8a1 1 0 0 1 1-1ZM9 9v3m6-3v3M6 16h12M16 4V2h-5v2M7 2H4"/>',
   wrench:'<path d="M20.5 8.5a5.9 5.9 0 0 1-7.9 5.45l-6.55 6.56a2.1 2.1 0 0 1-2.99-3l6.58-6.55a5.9 5.9 0 0 1 7.15-7.94l-3.74 3.74.96 2.86 2.85.97 3.55-3.56z"/>',
   rewind:'<path fill="currentColor" stroke="none" d="M21 5v14l-9-6.1V19L2 12 12 5v6.1z"/>',
   travel:'<path d="m3 6 6 6-6 6m8-12 6 6-6 6M21 5v14"/>',
@@ -67,7 +69,11 @@ const shapes={
 }
 export type SymbolName=keyof typeof shapes
 export const icon=(name:SymbolName)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[name]}</svg>`
-export const roundel=(v:VehicleSpec)=>`<b class="roundel" style="--paint:${v.color}"><span>${v.number}</span></b>`
+export function paintChip(v:VehicleSpec,driver?:Career){
+  const tone=paintFor(driver?.data.paint[v.id])
+  return tone?cssColour(tone):v.color
+}
+export const roundel=(v:VehicleSpec,driver?:Career)=>`<b class="roundel" style="--paint:${paintChip(v,driver)}"><span>${v.number}</span></b>`
 export const bars='<i class="bars"></i>'
 export const flag='<svg class="flag" viewBox="0 0 37 28" aria-label="Denmark"><path fill="#cf112e" d="M0 0h37v28H0z"/><path stroke="white" fill="none" stroke-width="4" d="M14 0v28M0 14h37"/></svg>'
 export const kbd=(key:string)=>`<kbd>${key}</kbd>`

@@ -33,6 +33,9 @@ export function readCareer(text:string,drive:Pick<Drive,'events'|'places'>):Prog
   if(raw.setups!==undefined&&(!raw.setups||typeof raw.setups!=='object'||Array.isArray(raw.setups)||
     Object.keys(raw.setups).some(id=>!p.owned.includes(id as typeof p.owned[number])||
       raw.setups[id]!== (p.setups[id as typeof p.owned[number]]??'factory'))))throw new Error('Invalid car setup')
+  if(raw.paint!==undefined&&(!raw.paint||typeof raw.paint!=='object'||Array.isArray(raw.paint)||
+    Object.keys(raw.paint).some(id=>!Object.hasOwn(p.paint,id)||Object.keys(raw.paint[id]).length!==2)))
+    throw new Error('Invalid car paint')
   if(raw.chainBest!==undefined&&raw.chainBest!==p.chainBest)throw new Error('Invalid skill record')
   if(raw.challenges!==undefined&&(!raw.challenges||typeof raw.challenges!=='object'||Array.isArray(raw.challenges)||
     Object.keys(raw.challenges).some(id=>!Object.hasOwn(p.challenges,id)||p.challenges[id]!==raw.challenges[id])))throw new Error('Invalid challenge record')

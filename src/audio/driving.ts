@@ -5,6 +5,7 @@ import { clamp, ease, random, sat } from '../math'
 import { Motor } from './motor'
 import { TyreVoice } from './grip'
 import { Roadside } from './roadside'
+import type { Street } from './street'
 import { micHeading, TracksideAir, type CameraEar } from './trackside'
 import { Layer, filter, gain, move, pan, shot, type Banks, type Stage } from './voices'
 
@@ -171,6 +172,7 @@ export class Road {
   private blend = 0
   private shelter = 0
   private buffeting = 0
+  private lastFace = -1
 
   constructor(stage: Stage, private banks: Banks, at: number, entry?: Car) {
     this.wheels = gain(stage.motor, 1)
@@ -212,7 +214,8 @@ export class Road {
     }
   }
 
-  update(at: number, car: Car, view: string, wet: number, coast: number, town: number, plume: number, rain=0, wind=0, night=0, wiperPhase=0, heading=car.heading) {
+  update(at: number, car: Car, view: string, wet: number, coast: number, town: number, plume: number,
+         rain=0, wind=0, night=0, wiperPhase=0, heading=car.heading, street?:Street) {
     const cabin = view==='cockpit'
     const dt = clamp(at-this.previous, .001, .14)
     this.previous = at
@@ -329,11 +332,21 @@ export class Road {
     // centred engine. A closed window rolls its upper band down. Yaw and
     // sideslip move the pressure towards the exposed side of the car.
     const broadside = clamp(car.sideSpeed/19 + .18*car.yawRate, -1, 1)
-    move(this.windowSide.pan, .38*broadside*along, at, .074)
+    // A passing wall first pushes a short wave towards the mirrors and
+    // then sustains a quieter wash. Start a new camera shot at rest.
+    const left=street?.airLeft??0,right=street?.airRight??0
+    const near=Math.max(left,right)
+    if(this.lastFace<0||dt>.13)this.lastFace=near
+    const onset=Math.max(0,near-this.lastFace)
+    this.lastFace+=(near-this.lastFace)*(1-Math.exp(-dt*8))
+    const pressureSide=along*(right-left)*.69*(1-.37*this.blend)
+    move(this.windowSide.pan, clamp(.38*broadside*along+pressureSide,-.83,.83), at, near>.01?.033:.074)
     move(this.wake.frequency, (680 + 750*fast)*(1-.29*this.blend)*exposure, at, .079)
     const stream=fast*(.724-.11*this.blend)*(1-.13*rain+.11*Math.abs(broadside))
-    x.stream.set(at, stream*(exposure**3+2.6*this.buffeting),
-      1.21 + .69*rush + .08*gust, this.buffeting>.01?.031:.081, .074)
+    const reflected=(near*.378+.78*onset)*ease((car.speed-11)/30)
+      *(.95+.05*fast)*(1-.46*this.blend)*exposure**2
+    x.stream.set(at, stream*(exposure**3+2.6*this.buffeting)+reflected,
+      1.21 + .69*rush + .08*gust, this.buffeting>.01||onset>.02?.031:.081, .074)
     x.cabin.set(at, (.039 + .113*rush + .026*fast + .05*car.throttle) * this.blend,
       .92 + rush*.23 + .064*fast*(gust-.81), .102)
     const levels = rainLevels(rain,car.forwardSpeed,this.blend,view==='bonnet'||view==='hood',plume)
@@ -378,6 +391,7 @@ const amount = (arg?: number | boolean) => sat(Number(arg ?? 0))
 /** One shared clock drives both normal playback and offline browser QA. */
 export class DrivingMix {
   private driver?: Motor
+  private race?: Session | null
   private road?: Road
   private track?: TracksideAir
   private replayView?: 'cockpit' | 'trackside'
@@ -466,9 +480,11 @@ export class DrivingMix {
       this.driver = new Motor(player,this.stage.motor,this.banks,at,0,true)
       this.road = new Road(this.stage,this.banks,at)
     }
+    this.race = options.race
     if (at >= this.selectionTime || this.count !== others.length) this.select(at, player, others)
     const street=this.roadside.street
-    this.stage.view(at,view,street?.read(player,heading) ?? town,street?.side)
+    const room=street?.read(player,heading,player.heading) ?? town
+    this.stage.view(at,view,room,street?.side)
     if(options.strikes)for(const m of options.strikes){
       this.loose(at,player,heading,cabin,m,false)
       this.loose(at,player,heading,cabin,m,true)
@@ -478,7 +494,7 @@ export class DrivingMix {
     for (const motor of this.field.values()) motor.update(at,player,heading,cabin,0,this.fieldGain)
     const damp=amount(options.wet)
     this.road!.update(at, player, view, damp, amount(options.coast), town, damp?damp*sprayOnGlass(player,others):0,
-      amount(options.rain), amount(options.wind), amount(options.night), options.wiperPhase??0,heading)
+      amount(options.rain), amount(options.wind), amount(options.night), options.wiperPhase??0,heading,street)
   }
 
   /** Reuse the same decoded engine bank and five-voice field budget in
@@ -496,19 +512,25 @@ export class DrivingMix {
     }
     if (at >= this.selectionTime || this.count !== others.length) this.select(at, player, others, ear)
     const street=this.roadside.street
-    const room=street?.read(cabin?player:ear,micHeading(ear)) ?? .35*(1-ease((ear.y-player.y-4)/28))
+    const room=street?.read(cabin?player:ear,micHeading(ear),cabin?player.heading:undefined)
+      ?? .35*(1-ease((ear.y-player.y-4)/28))
     this.stage.view(at,view,room,street?.side)
     this.driver.update(at,ear,ear.heading,cabin,rate)
     this.track?.update(at,player,ear)
     if (this.road) {
       let wet=0, rain=0
       for (const w of player.wheels) {wet+=w.damp*.25;rain+=w.rain*.25}
-      this.road.update(at,player,view,wet,0,.2,wet?wet*sprayOnGlass(player,others):0,rain,0,0,0,ear.heading)
+      this.road.update(at,player,view,wet,0,.2,wet?wet*sprayOnGlass(player,others):0,rain,0,0,0,ear.heading,street)
     }
     for (const motor of this.field.values()) motor.update(at,ear,ear.heading,cabin,rate)
   }
 
-  clear(at: number) {
+  clear(at: number, pausing = false) {
+    // The session seals its result between the last driving frame and
+    // the photo. The Mako exhibition already has its own flypast.
+    const finish = pausing && this.race?.result && !this.race.mako
+      ? this.driver?.finish(this.stage.ui, at) : undefined
+    this.race = undefined
     this.driver?.stop(at)
     this.road?.stop(at)
     this.track?.stop(at)
@@ -520,5 +542,6 @@ export class DrivingMix {
     this.field.clear()
     this.candidates.length = 0
     this.selectionTime = this.count = 0
+    return finish
   }
 }

@@ -26,6 +26,7 @@ export class GameAudio {
   private building?: Promise<void>
   private stage?: Stage
   private mix?: DrivingMix
+  private finishSound?: GainNode
   private venues?: VenueMix
   private venuesAfter = 0
   private wing?: FlightMix
@@ -140,7 +141,8 @@ export class GameAudio {
     if (this.paused === paused) return
     this.paused = paused
     this.stage?.pause(paused)
-    if (paused) this.clear()
+    if (paused) this.clear(true)
+    else this.stopFinish()
   }
 
   cue(type: Cue) {
@@ -240,12 +242,22 @@ export class GameAudio {
     }
   }
 
-  private clear() {
+  private stopFinish() {
+    const sound = this.finishSound
+    if (!sound) return
+    const now = sound.context.currentTime
+    sound.gain.cancelScheduledValues(now)
+    sound.gain.setTargetAtTime(0, now, .006)
+    this.finishSound = undefined
+  }
+
+  private clear(pausing = false) {
+    this.stopFinish()
     this.podium=this.wingCut=false
     this.flightRate = this.flightTrim = 1
     this.lastCut = this.scrubUntil = -Infinity
     if (!this.ctx) return
-    this.mix?.clear(this.ctx.currentTime)
+    this.finishSound = this.mix?.clear(this.ctx.currentTime, pausing)
     this.venues?.clear(this.ctx.currentTime)
     this.wing?.clear(this.ctx.currentTime)
   }

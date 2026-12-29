@@ -17,7 +17,8 @@ try{
   await page.goto(origin+'/menu-test.html')
   await page.evaluate(async()=>{
     await import('/src/ui/style.css')
-    const {settings,home}=await import('/src/ui/panels.ts')
+    const {settings,home,garage}=await import('/src/ui/panels.ts')
+    const {PaintShop}=await import('/src/ui/paintShop.ts')
     const {flightBrief}=await import('/src/ui/exhibition.ts')
     const {Career}=await import('/src/profile.ts')
     const {IslandClock}=await import('/src/race/sky.ts')
@@ -31,6 +32,13 @@ try{
       const menu=document.getElementById('menu')
       const exhibition={id:'mako',length:3147,prize:5200,special:{kind:'mako'}}
       if(name==='third'){Object.assign(exhibition,{id:'eclipse',length:4708,prize:7000,special:{kind:'eclipse'},description:'Chase two rivals over the ridge to Helligdommen. Brake early for the right turns above Vang and south of Allinge.'});name='brief'}
+      if(name==='booth'||name==='locked'){
+        const trips=[{id:'east',name:'Smokehouse Road'},{id:'villages',name:'Windmill to Church'},{id:'granite',name:'Granite Coast'},{id:'south',name:'Pines to Sand'},{id:'west',name:'The Last Ferry'}]
+        const booth=new PaintShop({career,trips},0)
+        booth.change(name==='booth'?'sample-cherry':'sample-granite')
+        menu.innerHTML=booth.view();document.body.dataset.screen='garage';return
+      }
+      if(name==='tools'){menu.innerHTML=garage(career,0);document.body.dataset.screen='garage';return}
       menu.innerHTML=name==='home'?home(career):name==='brief'?flightBrief({career,exhibition}):settings({career},'WebGPU','Ultra · 3840 × 2160',clock)
       document.body.dataset.screen=name
     }
@@ -39,12 +47,13 @@ try{
   })
   for(const [width,height] of [[3840,2160],[2560,1440],[1920,1080],[1366,768],[1280,720],[1052,592],[1024,612],[910,690],[844,390],[740,360],[680,1000],[600,900],[390,844],[360,740],[320,640],[3440,1440],[2560,1080]]){
     await page.setViewportSize({width,height})
-    for(const mode of ['options','home','brief','third']){
+    for(const mode of ['options','home','brief','third','tools','booth','locked']){
       const measure=await page.evaluate(async mode=>{
         showPanel(mode)
         await document.fonts.ready
         await new Promise(requestAnimationFrame)
-        const list=[...document.querySelectorAll('button,.setting,h1,h2,.settings-sheet,.caption,.home-actions')]
+        const list=[...document.querySelectorAll(mode==='tools'?'.garage-tools button':
+          'button,.setting,h1,h2,.settings-sheet,.caption,.home-actions,.enamel,.enamel p,.enamel-tools>div')]
         const over=[]
         for(const node of list){
           if(!node.offsetWidth)continue
@@ -52,8 +61,8 @@ try{
           if(box.left< -2||box.right>innerWidth+2||node.scrollWidth>node.clientWidth+3)
             over.push(node.dataset.action||node.className||node.tagName)
         }
-        if(mode==='home'){
-          const buttons=[...document.querySelectorAll('button')].filter(n=>n.offsetWidth)
+        if(['home','booth','tools','locked'].includes(mode)){
+          const buttons=[...document.querySelectorAll(mode==='tools'?'.garage-tools button,.garage-tools .bank':'button,.enamel h2,.enamel p,.enamel-tools>div')].filter(n=>n.offsetWidth)
           for(const [i,n] of buttons.entries()){
             const a=n.getBoundingClientRect()
             if(a.bottom>innerHeight+2||a.top< -2)over.push(n.dataset.action+' outside')

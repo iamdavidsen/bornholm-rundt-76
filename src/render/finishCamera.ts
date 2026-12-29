@@ -198,13 +198,21 @@ export class FinishCamera {
     c.updateMatrixWorld()
   }
 
-  /** A brief broad fill from beside the camera keeps dark paint and
-   * numbers legible in the rain. Borrow an idle point source for this
-   * exposure only. Never change the scene light count or interrupt a flare. */
+  /** A brief fill beside the camera keeps dark paint and numbers legible
+   * on wet nights. Borrow one light for the photograph without changing
+   * the scene's shader variant or disturbing a close flash. */
   expose(lamp:T.PointLight,car:Car,sky:SkyFrame,render:()=>void){
     const power=max(sky.night,sky.rain*.48,sky.mist*.32,sky.cloud*.19)
-    if(lamp.intensity>0||power<.02)return render()
+    if(power<.02)return render()
     const {position,color,distance,intensity}=lamp
+    if(intensity>0){
+      // A distant explosion can hold the slot with almost no light at
+      // the line. Account for the emitter's range and inverse square law
+      // in three dimensions. Allow four metres around the car for a rival.
+      const d=max(1,Math.sqrt(distSq(position,car)+(position.y-car.y)**2)-4)
+      const fade=distance>0?sat(1-(d/distance)**4):1
+      if(intensity*fade**2>.04*d*d)return render()
+    }
     const {x,y,z}=position,{r,g,b}=color
     const dx=this.lens.position.x-car.x,dz=this.lens.position.z-car.z
     const side=dx*cos(car.heading)+dz*sin(car.heading)<0?-1:1
@@ -212,7 +220,7 @@ export class FinishCamera {
     position.set(car.x+cos(yaw)*3.8,car.y+4.4,car.z+sin(yaw)*3.8)
     color.setHex(0xfff1de)
     lamp.distance=11.2
-    lamp.intensity=42*power
+    lamp.intensity=(42+18*sky.night)*power
     try{render()}finally{
       position.set(x,y,z)
       color.setRGB(r,g,b)
