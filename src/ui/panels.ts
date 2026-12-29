@@ -248,7 +248,7 @@ export function brief(d:Drive,e:RaceEvent){
     </div>
   </div>`
 }
-export function finish(d:Drive){
+export function finish(d:Drive,onward=''){
   const r=d.session!,q=r.result!,e=r.event
   const rows=r.standings.map((row,i)=>{
     const v=VEHICLES[row.id],you=row===r.player
@@ -258,7 +258,7 @@ export function finish(d:Drive){
   const grid=r.entrants.indexOf(r.player)+1
   const lead=grid===1?'Started on pole':'Started '+ordinal(grid)
   return podium(d,{
-    heading:q.place===1?'Victory':ordinal(q.place)+' place',
+    onward,heading:q.place===1?'Victory':ordinal(q.place)+' place',
     note:`${lead}${q.personalBest?' &nbsp; / &nbsp; Personal best':''}`,
     results:`<div class="plate-row"><small>At the line</small><small>${r.entrants.length} drivers</small></div>${rows}`,
     pay:q.bonus?payout(e.special?.kind==='eclipse'?'First win in this car':'First finish',q.bonus):'',
@@ -290,6 +290,7 @@ export function pause(d:Drive,pad:boolean,help=false){
     ${title(help?'How to play':'Paused',r?r.event.name:d.town+' &nbsp; / &nbsp; Free roam')}
     ${help?`<div class="help"><p>Drive to a pair of event flags and press <strong>${pad?'A':d.career.options.manual?'Enter':'E'}</strong> to line up. Catch another driver in free roam and press the same button to challenge them. Follow the arrows through each checkpoint. Brake when the arrows turn red.</p>
     <p>Brake before a bend. Turn in, then add power to slide the rear of a rear-drive car. Ease off or steer into the slide to catch it. Choose Assisted in Settings for help with braking.</p>
+    <p>Look for a rival’s number on the results screen. Press ${pad?'RB':'E'} to preview a duel to the next start. Press ${pad?'A':'Enter'} to race or ${pad?'B':'Esc'} to go back.</p>
     <p>Race a ghost in Time Trials ${pad?'from Championships':'with U'}. Finish races to earn kroner for new cars. Open Championships ${pad?'from Pause':'with Y'} to compete for driver and team titles. Points are 10, 7, 5, 3, 2 and 1.</p>
     <p>Open Explore ${pad?'on the map':'with L'} to find ${d.places.length} landmarks. Each discovery earns 450 kr. Choose Road trips to drive a series of scenic stops. The game saves each stop as you go. Visit race starts and landmarks to unlock fast travel.</p>
     <p>Open the Garage and press ${pad?'Y':'T'} to tune a car for road, gravel or slides. Test a setup before you buy. Time trials use the factory setup.</p>

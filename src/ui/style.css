@@ -9,6 +9,7 @@
 @import './workshop.css';
 @import './paint.css';
 @import './podium.css';
+@import './rematch.css';
 @import './exhibition.css';
 @import './trips.css';
 @font-face{font-family:Montserrat;src:url('/fonts/Medium.woff') format('woff');font-weight:500;font-display:swap}

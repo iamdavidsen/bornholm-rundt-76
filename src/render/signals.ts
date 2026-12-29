@@ -65,6 +65,8 @@ export class StreetSpill{
       scene.add(light)
     }
   }
+  /** Free between lamp posts. Can be borrowed for a single photograph. */
+  get unused(){return this.spots.find(light=>light.intensity===0)}
   update(eye:T.Vector3,posts:Lantern[],night:number){
     if(!this.spots.length)return
     for(const light of this.spots)light.intensity=0

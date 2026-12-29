@@ -104,6 +104,7 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
   // sides, excluding the dashboard, central subject and distant sky.
   const previousVP=new T.Matrix4()
   const toPrior=uniform(new T.Matrix4())
+  const sweep=uniform(0)
   const inverseProjection=uniform(camera.projectionMatrixInverse)
   const edgeExposure=uniform(0)
   const compatibility=()=>Fn(()=>{
@@ -138,6 +139,15 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
     })
     return vec4(rgb,pixel.a.saturate())
   })()
+  // How closely does a pixel follow a fixed point on the island? Compare
+  // unjittered screen velocities in the preceding clip space. The camera
+  // can translate and bank freely. A moving car or plane breaks the match.
+  const scenery=(point:T.Node<'vec2'>,z:T.Node<'float'>,movement:T.Node<'vec2'>)=>{
+    const ndc=point.sub(.5).mul(vec2(2,-2))
+    const prior=toPrior.mul(vec4(ndc,z.oneMinus(),1)).xyw.toVar()
+    const error=prior.xy.sub(ndc.sub(movement).mul(prior.z))
+    return smoothstep(.00000068,.000021,dot(error,error)).oneMinus()
+  }
   // A fast road pixel must never pull in the tailpipes or tow hook from
   // a different depth. Weight taps against reciprocal eye depth, keeping
   // the centre tap unconditionally, even on very thin foreground features.
@@ -157,15 +167,28 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
     const sum=vec3(center).toVar()
     const total=float(1).toVar()
     If(lengthSq.greaterThan(.25),()=>{
+      // Allow the silhouette of nearby scenery to cross its background
+      // only at the sides of a travelling camera. Keep the centre crisp,
+      // even on a very long lens or when tracking with a stationary tripod.
+      const verge=smoothstep(.153,.284,at.x.sub(.5).abs())
+      const speed=smoothstep(.00000051,.0000052,dot(delta,delta))
+      const cover=verge.mul(speed).mul(sweep).mul(scenery(at,z,base)).toVar()
       Loop({start:int(0),end:int(8),type:'int',condition:'<'},({i})=>{
         const n=float(i).sub(3.5)
         const tap=at.add(delta.mul(n.add(n.sign().mul(.5)).mul(.125))).toVar()
-        const other=depth.sample(tap).level(float(0)).r.oneMinus().max(.000025)
+        const other=depth.sample(tap).level(float(0)).r.oneMinus().max(.000025).toVar()
         const difference=other.sub(z).abs().div(z)
-        const relative=flow.sample(tap).level(float(0)).xy.sub(base)
+        const motion=flow.sample(tap).level(float(0)).xy.toVar()
+        const relative=motion.sub(base)
         const motionError=dot(relative,relative).div(dot(base,base).add(.000089))
         const weight=smoothstep(.061,.368,motionError).oneMinus()
         const accept=smoothstep(.042,.153,difference).oneMinus().mul(weight).toVar()
+        // A trunk can expose background or obscure it. The nearer point
+        // determines coverage in both directions. Reuse this tap's flow.
+        If(cover.greaterThan(.01).and(accept.lessThan(.99)),()=>{
+          const proximity=smoothstep(edge(16),edge(31),z.max(other).oneMinus()).oneMinus()
+          accept.assign(accept.max(cover.mul(proximity).mul(scenery(tap,other,motion))))
+        })
         sum.addAssign(image.sample(tap).level(float(0)).rgb.mul(accept))
         total.addAssign(accept)
       })
@@ -178,9 +201,9 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
       .add(image.sample(at.add(spacing.mul(vec2(1,-1)))).rgb)
       .add(image.sample(at.add(spacing.mul(vec2(-1,1)))).rgb)
     const y=luminance(center),low=luminance(ring).mul(.25)
-    const edge=y.sub(low).div(y.add(low).add(.027))
-    const local=edge.mul(.453).clamp(-.077,.091)
-      .mul(smoothstep(.23,.76,edge.abs()).oneMinus())
+    const contrast=y.sub(low).div(y.add(low).add(.027))
+    const local=contrast.mul(.453).clamp(-.077,.091)
+      .mul(smoothstep(.23,.76,contrast.abs()).oneMinus())
       .mul(smoothstep(.26,13,lengthSq).oneMinus())
     return vec4(sum.div(total).mul(local.add(1)),pixel.a.saturate())
   })():compatibility()
@@ -256,16 +279,18 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
     bloomPass.radius.value=.433+night*(.021+airWater*.172)+dark*(.091-airWater*.068)
     bloomPass.threshold.value=1.062-night*.832-dark*.04
     bloomPass.smoothWidth.value=.24-night*.103
+    shutter.value=cut?0:clamp(motion,0,2.2)
+    // Measure travel in metres during the exposure, independent of fps.
+    if(flow)sweep.value=ease((eye.distanceTo(camera.position)*shutter.value-.052)/.119)
     eye.copy(camera.position)
     orientation.copy(camera.quaternion)
-    shutter.value=cut?0:clamp(motion,0,2.2)
     wheelExposure.value=Math.min(.022,shutter.value*clamp(t-previousTime,0,1/6))
     previousTime=t
-    if(!flow){
-      edgeExposure.value=edgeEnabled?shutter.value*.82:0
-      toPrior.value.multiplyMatrices(previousVP,camera.matrixWorld)
-      previousVP.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
-    }
+    // WebGL starts in eye space. WebGPU starts with clip coordinates.
+    toPrior.value.multiplyMatrices(previousVP,camera.matrixWorld)
+    if(flow)toPrior.value.multiply(camera.projectionMatrixInverse)
+    else edgeExposure.value=edgeEnabled?shutter.value*.82:0
+    previousVP.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
     grainTime.value=(Math.floor(t*24)*.0341)%1
     if(flags.has('raw'))renderer.render(scene,camera)
     else pipeline.render()

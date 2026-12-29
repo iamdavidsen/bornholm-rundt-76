@@ -202,6 +202,18 @@ test('Night fill is scoped to a single exposure, preserves active lights and cle
   assert.equal(lamp.intensity,far.intensity)
   assert.equal(lamp.distance,far.distance)
   assert.ok(lamp.position.equals(far.position)&&lamp.color.equals(far.color))
+  // Wet 2:11 finish in Third Light, before the gate collapses.
+  lamp.distance=423
+  lamp.intensity=7031.73
+  lamp.position.set(car.x+141.62,car.y+64.59,car.z+68.31)
+  const gate=lamp.clone()
+  photo.expose(lamp,car,{...rain,night:1},()=>{
+    assert.equal(lamp.intensity,60)
+    assert.ok(lamp.distance<16)
+  })
+  assert.equal(lamp.distance,gate.distance)
+  assert.equal(lamp.intensity,gate.intensity)
+  assert.ok(lamp.position.equals(gate.position)&&lamp.color.equals(gate.color))
 })
 
 test('A legal crossing on a finish post keeps the driver in place and the line clear on either shoulder',()=>{

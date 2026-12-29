@@ -1,6 +1,6 @@
 import type {DriveInput} from './drive/spec'
 import {clamp,sat} from './math'
-export type Action='paint'|'eclipse'|'radio'|'rewind'|'space'|'challenges'|'trials'|'season'|'tryCar'|'statistics'|'gearDown'|'gearUp'|'practice'|'forecast'|'sun'|'explore'|'telemetry'|'confirm'|'cancel'|'map'|'garage'|'pause'|'reset'|'camera'|'drive'|'mute'|'lights'|'settings'|'photo'|'fullscreen'|'next'|'previous'|'up'|'down'
+export type Action='rightBumper'|'eclipse'|'radio'|'rewind'|'space'|'challenges'|'trials'|'season'|'tryCar'|'statistics'|'gearDown'|'gearUp'|'practice'|'forecast'|'sun'|'explore'|'telemetry'|'confirm'|'cancel'|'map'|'garage'|'pause'|'reset'|'camera'|'drive'|'mute'|'lights'|'settings'|'photo'|'fullscreen'|'next'|'previous'|'up'|'down'
 const bindings:Record<string,Action>={
   Backspace:'rewind',Space:'space',Enter:'confirm',KeyE:'gearUp',KeyQ:'gearDown',Escape:'cancel',KeyM:'map',KeyG:'garage',KeyP:'pause',KeyR:'reset',KeyC:'camera',
   KeyB:'eclipse',KeyZ:'challenges',KeyU:'trials',KeyY:'season',KeyX:'tryCar',F2:'radio',F3:'statistics',KeyK:'practice',KeyL:'explore',KeyI:'sun',KeyJ:'forecast',KeyT:'telemetry',KeyW:'drive',ArrowUp:'up',ArrowDown:'down',KeyH:'lights',KeyN:'mute',KeyF:'fullscreen',KeyO:'settings',KeyV:'photo',
@@ -123,7 +123,7 @@ export class Controls {
   sample():DriveInput{
     const pad=navigator.getGamepads?.().find(x=>x?.connected&&x.mapping==='standard')
     if(pad){
-      const events:Record<number,Action>={0:'confirm',1:'cancel',2:'reset',3:'camera',4:'garage',5:'paint',8:'map',9:'pause',12:'up',13:'down',14:'previous',15:'next'}
+      const events:Record<number,Action>={0:'confirm',1:'cancel',2:'reset',3:'camera',4:'garage',5:'rightBumper',8:'map',9:'pause',12:'up',13:'down',14:'previous',15:'next'}
       for(let j=0;j<pad.buttons.length;j++){
         const held=pad.buttons[j]?.pressed
         if(held&&!this.padButtons[j]){

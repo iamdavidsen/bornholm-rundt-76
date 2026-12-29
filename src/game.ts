@@ -27,6 +27,8 @@ import {ChallengeGates} from './render/challenges'
 import {Course} from './render/course'
 import {AirShow} from './render/airshow'
 import {TyreEffects} from './render/tyres'
+import {finishLink,type FinishLink} from './race/rivalOffer'
+import {finishButton,invite} from './ui/rematch'
 import {entryList} from './race/session'
 import {VEHICLES,prepareGrid,type VehicleVisual} from './render/vehicles'
 import {Drive,testAreas} from './race/drive'
@@ -114,6 +116,8 @@ export class Game {
   private fromPause=false
   private recording?:{tape:RaceTape,air?:SkyReplay,mako?:MakoFrame,plan:SkyPlan,base:number,start:number,states?:Retakes}
   private makoFinish?:MakoFinish
+  private onward?:FinishLink
+  private inspecting=false
   private playback?:Playback
   private broadcast?:Telecast
   private readonly finishCam:FinishCamera
@@ -202,7 +206,11 @@ export class Game {
         this.zoomPhoto(Math.exp(e.deltaY*.0012))
       }
     },{passive:false})
-    window.addEventListener('resize',()=>{if(this.screen==='map')this.drawMap();if(this.screen==='garage')this.centreCar()})
+    window.addEventListener('resize',()=>{
+      if(this.screen==='map')this.drawMap()
+      if(this.screen==='garage')this.centreCar()
+      if(this.screen==='results'&&this.inspecting)this.drawDuel()
+    })
     window.addEventListener('pagehide',()=>this.drive.save())
     window.addEventListener('pointermove',()=>{
       if(this.screen==='home')this.attract.wake()
@@ -329,7 +337,16 @@ export class Game {
       case 'saves':html=this.saves.view();break
       case 'retake':html=this.retake!.view();break
       case 'replay':html=this.playback!.view();break
-      case 'results':html=d.session?.mako?flightResult(d,!!this.makoFinish):d.watch?this.trials.result():d.session!.event.special?.kind==='cup'?cupResult(d):panels.finish(d);break
+      case 'results':{
+        const link=this.onward
+        if(this.inspecting&&link&&'rival' in link)html=invite(d,link,this.clock.live,this.controls.gamepad)
+        else{
+          const button=link?finishButton(d,link,this.controls.gamepad):''
+          html=d.session?.mako?flightResult(d,!!this.makoFinish,button):d.watch?this.trials.result():
+            d.session!.event.special?.kind==='cup'?cupResult(d):panels.finish(d,button)
+        }
+        break
+      }
       case 'wait':html=panels.liningUp(d,this.event);break
     }
     this.root.innerHTML=html
@@ -339,10 +356,15 @@ export class Game {
     if(this.screen==='replay')this.playback!.bind(this.root)
     if(this.screen==='map')this.initMap()
     if(this.screen==='results'){
+      if(this.inspecting)this.drawDuel()
       if(!this.recording?.tape.ready)this.root.querySelector('[data-action="watch"]')?.remove()
       const you=$('.result-row.you',this.root)
       if(you)you.scrollIntoView({block:'nearest'})
     }
+  }
+  private drawDuel(){
+    const link=this.onward,canvas=this.root.querySelector<HTMLCanvasElement>('#duel-map')
+    if(canvas&&link&&'rival' in link)this.atlas.sprint(canvas,link.event)
   }
   private centreCar(){
     const row=this.root.querySelector<HTMLElement>('.model-track')
@@ -373,7 +395,7 @@ export class Game {
       this.effects.clear()
       this.island.setConditions(this.clock.sample())
     }
-    if(screen!=='results')this.makoFinish=undefined
+    if(screen!=='results'){this.makoFinish=undefined;this.inspecting=false}
     else if(this.screen==='play'&&this.recording?.mako&&this.recording.tape.ready&&
       this.career.options.motion&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
       this.makoFinish=new MakoFinish(this.drive.session!.event,this.recording.mako.route.finish,this.island,this.net)
@@ -511,15 +533,60 @@ export class Game {
     this.inProgress=false
     this.play()
   }
-  private leave(garage=false){
+  private endRace(){
+    this.onward=undefined
+    this.inspecting=false
     this.island.setConditions(this.clock.finish())
     this.drive.end()
     this.recording=undefined
     this.ghost.clear()
     this.effects.clear()
+  }
+  private leave(garage=false){
+    this.endRace()
     this.traffic()
     this.play()
     if(garage)this.screenTo('garage')
+  }
+  /** Inspection must not advance the grid, close the previous tape or
+   * change the clock. Commit only after the driver confirms the duel. */
+  private follow(key:string){
+    const link=this.onward
+    if(!link)return false
+    if(!this.inspecting){
+      if(key!=='invite'&&key!=='gearUp')return false
+      this.audio.cue('click')
+      if('rival' in link){
+        this.makoFinish=undefined
+        this.syncAudio()
+        this.inspecting=true
+        this.paint()
+      }else{
+        this.leave()
+        this.event=link.destination
+        this.screenTo('brief')
+      }
+      return true
+    }
+    if(key==='fullscreen'||key==='mute')return false
+    if(key==='confirm'&&this.focused>=0)key=this.focusables()[this.focused]?.dataset.action??key
+    if(['up','down','next','previous'].includes(key)){
+      const delta=key==='up'||key==='previous'?-1:1
+      this.focus(Math.max(this.focused,0)+delta)
+      this.audio.cue('click')
+    }else if(['decline','back','cancel','pause'].includes(key)){
+      this.inspecting=false
+      this.audio.cue('back')
+      this.paint()
+    }else if((key==='confirm'||key==='rematch')&&'rival' in link){
+      const plan={...this.clock.live}
+      this.endRace()
+      this.event=link.event
+      this.career.pinForecast={id:this.event.id,plan}
+      this.audio.cue('confirm')
+      void this.begin().catch(this.onError)
+    }
+    return true
   }
   private shop(id:number){
     this.buying=false;this.shopping=id
@@ -695,7 +762,12 @@ export class Game {
     b.scrollIntoView({block:'nearest'})
   }
   action(key:string,pad=false,clicked=false){
-    if(this.screen==='wait'||this.inProgress||key==='paint'&&this.screen!=='garage')return
+    if(this.screen==='wait'||this.inProgress)return
+    if(key==='rightBumper'){
+      if(this.screen==='garage')key='paint'
+      else if(this.screen==='results'&&this.onward)key='invite'
+      else return
+    }
     if(this.loadingJet){
       // A slow airplane download must not lock the player in the briefing.
       if(key!=='back'&&key!=='cancel'&&key!=='pause')return
@@ -762,6 +834,7 @@ export class Game {
         return
       }
     }
+    if(sc==='results'&&this.follow(key))return
     if(key==='gearUp')key='confirm'
     if(key==='fullscreen'){this.fullscreen();return}
     if(sc==='garage'&&this.booth&&key!=='mute'){this.enamel(key,pad);return}
@@ -1157,6 +1230,7 @@ export class Game {
         // subsequent camera switches are readers, never recording ticks.
         this.recording?.air?.record(d.session.result.time,this.airshow.air)
         if(d.watch)this.trials.finish()
+        this.onward=finishLink(d)
         this.screenTo('results',true);break
       }
     }
@@ -1273,7 +1347,10 @@ export class Game {
     this.stage.headlights.update(camera,this.fleet.visible,show||this.fleet.lights,opt.light,film.distance,sky)
     this.stage.mirror.watch(hero,this.fleet.visible,time,this.quality.tier,playing||this.screen==='wait'||!!review,review?this.reviewGeneration:d.playerChanged)
     const shutter=!cut&&!airborne&&sceneDt>0?roadShutter(car.speed,opt.motion,dt):0
-    if(finish&&!finale)this.finishCam.expose(this.airshow.spill,car,sky,()=>this.stage.render(time,film.distance,shutter))
+    if(finish&&!finale){
+      const lamp=this.stage.headlights.unusedStreetLight??this.airshow.spill
+      this.finishCam.expose(lamp,car,sky,()=>this.stage.render(time,film.distance,shutter))
+    }
     else this.stage.render(time,film.distance,shutter)
     if(playback){
       const mic=airborne?this.skyCam.mic:this.broadcast!.mic

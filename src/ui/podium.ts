@@ -11,6 +11,7 @@ type ResultPanel={
   results:string
   pay?:string
   actions:string
+  onward?:string
 }
 export const payout=(text:string,amount:number)=>`<span>${text} <b>${money(amount)}</b></span>`
 
@@ -35,6 +36,7 @@ export function podium(d:Drive,panel:ResultPanel){
       <div><b>+${money(q.total)}</b>${bank(c)}</div>
     </section>`:''}
     <div class="plate-actions">${panel.actions}</div>
+    ${panel.onward??''}
   </div>
   <div class="plate-stamp">
     ${roundel(v,c)}

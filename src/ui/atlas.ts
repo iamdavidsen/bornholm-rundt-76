@@ -254,6 +254,62 @@ export class Atlas {
     this.model=new Model(drive)
     this.miniBase.width=this.miniBase.height=800
   }
+  /** Fit the duel between two printed markers. Rotate the map to keep
+   * the start at the left of the card. The compass stays true to north.
+   * This view has no effect on the player's map, zoom or route. */
+  sprint(canvas:HTMLCanvasElement,event:RaceEvent){
+    const bounds=canvas.getBoundingClientRect()
+    if(!bounds.width||!bounds.height)return
+    const w=590,h=w*bounds.height/bounds.width
+    const scale=clamp(bounds.width*devicePixelRatio/w,1,3)
+    canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale)
+    const c=canvas.getContext('2d')!
+    const {line}=event,first=line[0],last=line.at(-1)!
+    const yaw=-Math.atan2(last.z-first.z,last.x-first.x)
+    let k=0,angle=yaw,cx=0,cz=0,score=0
+    // A long coastal curve can fit the wide page much better at a
+    // slight angle. Include every point, even when the path doubles back.
+    for(let i=-16;i<=16;i++){
+      const a=yaw+i*Math.PI/70,x=Math.cos(a),y=Math.sin(a)
+      let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity
+      for(const p of line){
+        const u=p.x*x-p.z*y,v=p.x*y+p.z*x
+        left=Math.min(left,u);top=Math.min(top,v)
+        right=Math.max(right,u);bottom=Math.max(bottom,v)
+      }
+      const fit=Math.min((w-98)/(right-left),(h-56)/(bottom-top))
+      const weight=fit*(1-.00048*i*i)
+      if(weight<=score)continue
+      k=fit;score=weight;angle=a
+      cx=((left+right)*x+(top+bottom)*y)*.5
+      cz=((top+bottom)*x-(left+right)*y)*.5
+    }
+    c.scale(scale,scale)
+    c.fillStyle=colours.water;c.fillRect(0,0,w,h)
+    c.save()
+    c.translate(w*.5,h*.5);c.rotate(angle);c.scale(k,k);c.translate(-cx,-cz)
+    this.model.draw(c,cx,cz,w,h,k)
+    c.fillStyle='rgba(6,23,36,.26)'
+    c.fillRect(cx-w/k,cz-w/k,2*w/k,2*w/k)
+    c.lineJoin=c.lineCap='round'
+    const road=path(line)
+    stroke(c,road,'#081b2cba',11/k)
+    stroke(c,road,colours.amber,6/k)
+    circle(c,first.x,first.z,13/k,colours.dark)
+    circle(c,first.x,first.z,9/k,colours.amber)
+    circle(c,first.x,first.z,3/k,colours.dark)
+    c.translate(last.x,last.z);c.rotate(-angle);c.scale(1/k,1/k)
+    circle(c,0,0,22,colours.dark)
+    circle(c,0,0,18,colours.track)
+    c.scale(1.37,1.37);flagMark(c,'sprint')
+    c.restore()
+    c.translate(25,27)
+    circle(c,0,0,20,'#041728b8')
+    c.fillStyle=colours.paper;c.font='800 13px Montserrat, sans-serif';c.textAlign='center'
+    c.fillText('N',0,4)
+    c.rotate(angle)
+    c.fill(new Path2D('M0 -18L5 -9H-5Z'))
+  }
   radar(canvas:HTMLCanvasElement,runners:readonly Entry[]){
     const c=canvas.getContext('2d')!
     const d=this.drive,car=d.car

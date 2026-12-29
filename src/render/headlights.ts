@@ -105,6 +105,7 @@ export class Headlights{
     this.flare.renderOrder=3;this.flare.name='Headlamp lenses and brake light spill'
     if(!new URLSearchParams(location.search).has('nobeams'))scene.add(this.flare,this.source,this.source.target)
   }
+  get unusedStreetLight(){return this.spill.unused}
   private point(x:number,y:number,z:number,col:T.Color,w:number,a=0,b=0){
     const i=this.count*3,j=this.count*2
     this.vertices[i]=x;this.vertices[i+1]=y;this.vertices[i+2]=z

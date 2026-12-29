@@ -132,6 +132,12 @@ Pull up behind a driver on the same road. When you see their number, press
 Enter or A for a head-to-head sprint. The race follows your direction of
 travel. A nearby event flag takes priority. Esc declines the invitation.
 
+After a race, look for a rival’s number on the results screen. Press E or
+RB to preview a head-to-head sprint. Enter or A starts the duel in the same
+car and weather. Esc or B goes back to your results. At the end of the duel
+press E or RB again to enter the next race, or keep driving in free roam.
+Invitations pause during road trips, championships and time trials.
+
 Press M and then X for a Quick race. Click the map to pick a finish or use
 the arrows to cycle towns. Choose a quick or scenic route and a grid size.
 J sets the race forecast independently of free roam. Earn your payout at the

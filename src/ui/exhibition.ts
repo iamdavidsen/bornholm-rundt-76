@@ -59,7 +59,7 @@ function gap(time:number,flight:number){
   return `<b class="${n>0?'slower':'quicker'}">${n>0?'+':n<0?'−':''}${(Math.abs(n)*.001).toFixed(3)} s</b>`
 }
 
-export function flightResult(d:Drive,flyby=false){
+export function flightResult(d:Drive,flyby=false,onward=''){
   const s=d.session!,q=s.result!,m=s.mako!,c=d.career
   const wins=Object.values(c.data.mako).filter(a=>a.medal>0).length
   const rows=makoSplits.map((mark,i)=>{
@@ -68,7 +68,7 @@ export function flightResult(d:Drive,flyby=false){
     return `<div><span>Pass ${i+1}</span>${gap(s.player.gateTimes[gate],i?m.second:m.first)}</div>`
   }).join('')
   return podium(d,{
-    heading:q.place===1?'Victory':'Jet wins',
+    onward,heading:q.place===1?'Victory':'Jet wins',
     label:'Runway 29 &nbsp; / &nbsp; '+difficulty[c.options.difficulty].name,
     note:q.personalBest?'Car best':'Best '+stamp(q.best),
     results:`<div class="flight-sheet">

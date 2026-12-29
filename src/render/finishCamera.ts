@@ -211,7 +211,11 @@ export class FinishCamera {
       // in three dimensions. Allow four metres around the car for a rival.
       const d=max(1,Math.sqrt(distSq(position,car)+(position.y-car.y)**2)-4)
       const fade=distance>0?sat(1-(d/distance)**4):1
-      if(intensity*fade**2>.04*d*d)return render()
+      // A distant gate can backlight the car without lighting the
+      // number. If all street lamps are busy (or on WebGL), favour the
+      // flash over a weak, far-off wash. Keep nearby flashes intact.
+      const threshold=d<30?.04:max(.04,power*.55)
+      if(intensity*fade**2>threshold*d*d)return render()
     }
     const {x,y,z}=position,{r,g,b}=color
     const dx=this.lens.position.x-car.x,dz=this.lens.position.z-car.z
