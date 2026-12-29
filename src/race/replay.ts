@@ -168,6 +168,7 @@ export class RaceTape {
   get start(){return this.time(this.first)}
   get end(){return this.time(this.last)}
   get duration(){return this.end-this.start}
+  get jetFinish(){return this.session.mako?.finish}
   get ready(){return this.last>0}
   get bytes(){return this.pages.length*pageSize*(8+4*this.width)}
 

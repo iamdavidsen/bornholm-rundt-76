@@ -1,4 +1,5 @@
 import type {Event as RaceEvent} from './events'
+import {makoPlan,makoSplits,type MakoPlan} from './makoFlight'
 import {sample,project} from './line'
 import {Car,collideCars,FIXED_DT,type DriveInput} from '../drive/physics'
 import {chassisHeightGap} from '../drive/collision'
@@ -88,6 +89,8 @@ export function entryList(event:RaceEvent,player:number){
   return ids
 }
 export class Session {
+  /** One contest clock, fixed before the grid. The pilot never reads the car. */
+  readonly mako?:MakoPlan
   readonly ids:number[]
   readonly entrants:Competitor[]
   readonly player:Competitor
@@ -109,6 +112,9 @@ export class Session {
   constructor(readonly event:RaceEvent,private career:Career,private island:Island,
       private obstacles:Obstacles,ids?:number[]){
     const round=currentRound(career.data.season??{},event,career.data.current)
+    if(event.special?.kind==='mako'){
+      this.mako=makoPlan(career.car.body,career.tune(),career.options.difficulty,island.damp,island.rain)
+    }
     this.ids=ids??(round?cupGrid(round.cup,round.entry):entryList(event,career.data.current))
     // A reverse grid changes track position. The original opponent keeps
     // their skill even if winning the previous round put them at the back.
@@ -141,13 +147,23 @@ export class Session {
       return b.next-a.next||b.s-a.s
     })
   }
-  get position(){return this.standings.indexOf(this.player)+1}
+  get position(){
+    // Same one-millisecond precision as the timing board. A dead heat
+    // goes to the driver. Only the player's crossing can end the race.
+    if(this.mako)return Math.round((this.player.finish||this.elapsed)*1000)<=Math.round(this.mako.finish*1000)?1:2
+    return this.standings.indexOf(this.player)+1
+  }
   get grid(){return this.elapsed<0}
   get go(){return this.elapsed>=0&&this.elapsed<1.09}
   get offCourse(){return this.player.timeLost}
   get checkpointDelta(){
     const n=this.player.next-1
     if(n<0)return null
+    if(this.mako){
+      const s=this.event.gates[n].s
+      const t=Math.abs(s-makoSplits[0])<.1?this.mako.first:Math.abs(s-makoSplits[1])<.1?this.mako.second:0
+      return t?this.player.gateTimes[n]-t:null
+    }
     let best=Infinity
     for(const entry of this.entrants)if(entry!==this.player&&entry.gateTimes[n]>0)best=Math.min(best,entry.gateTimes[n])
     return best<Infinity?this.player.gateTimes[n]-best:null

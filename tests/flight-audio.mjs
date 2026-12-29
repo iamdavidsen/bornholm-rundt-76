@@ -23,12 +23,20 @@ try {
   await page.waitForFunction(()=>window.audioTest!==undefined)
   await page.evaluate(async()=>{
     const {Airspace}=await import('/src/race/airspace.ts')
+    const {MakoFlight}=await import('/src/race/makoFlight.ts')
+    const {MakoFrame}=await import('/src/render/makoFrame.ts')
+    const {airfield}=await import('/src/world/airfield.ts')
     const {Stage,loadFiles,decode}=await import('/src/audio/voices.ts')
     const {FlightMix,loadFlight}=await import('/src/audio/flight.ts')
     const {GameAudio}=await import('/src/audio/index.ts')
     const {DrivingMix}=await import('/src/audio/driving.ts')
     const {Car}=await import('/src/drive/physics.ts')
     const hill={height:()=>0},flat=()=>({height:0,surface:'asphalt'})
+    const exhibition=()=>{
+      const line=[[0,408,-31],[1160,471,-177],[2110,1396,-190],[3150,2420,-294]]
+        .map(([s,u,v])=>({s,...airfield.pos(u,v),surface:'asphalt',width:10}))
+      return new MakoFrame(new MakoFlight(line,hill,{first:37,second:56.4,finish:76}),hill)
+    }
     const click=document.querySelector('button')
     const sound=new GameAudio()
     const active=new Airspace(hill),car=new Car('gt')
@@ -63,6 +71,34 @@ try {
       sound.flight(active,car,0,false)
       active.reset(car,0)
       sound.flight(active,car,0,false)
+      clear()
+      // The podium freezes the car but the Mako keeps flying through
+      // the same mixer. Stop both when replay playback is held.
+      const show=exhibition(),t=show.route.finish
+      const {x,z,heading}=show.route.sample(t)
+      car.reset(x,z,heading,flat)
+      sound.update(car)
+      sound.flight(show.sample(t-.1),car,heading,true)
+      if(sound.wing.voices.size!==1||!sound.mix.driver)throw Error('Missing solo jet')
+      const podium=age=>sound.flight(show.sample(t-1.85+age),car,heading,false,age)
+      podium(.1)
+      const held=[...sound.wing.voices.values()][0]
+      if(sound.mix.driver||!held||sound.wing.voices.size!==1)throw Error('Wrong sound field after podium seek')
+      const full=sound.wing.level
+      for(const age of [.6,1.1,1.6,2])podium(age)
+      if(sound.wing.level!==full||!sound.wing.voices.has(held.emitter))throw Error('Missing finish flypast')
+      podium(2.6)
+      if(!(sound.wing.level>0&&sound.wing.level<.15*full))throw Error('Podium fade missing')
+      podium(3)
+      clear()
+      const pose=show.route.sample(t-.4)
+      const mic={x:pose.x-26*Math.sin(heading),y:pose.y+6,z:pose.z+26*Math.cos(heading),vx:0,vy:0,vz:0,heading}
+      sound.replay(car,[],mic,1,true,true)
+      sound.flight(show.sample(t-.4),mic,heading,false)
+      if(sound.wing.voices.size!==1)throw Error('No sound after replay seek')
+      if(Math.abs(sound.wing.emitters.get(show.aircraft[0]).pitch-1)>.02)throw Error('Pitch jumped on an airborne cut')
+      sound.replay(car,[],car,0,false)
+      sound.flight(show,car,heading,false)
       clear();sound.dispose()
       return true
     }
@@ -74,7 +110,8 @@ try {
         if(bank.numberOfChannels!==1||bank.duration<32)throw Error('Incomplete aircraft bank')
         bankCache.set(rate,bank)
       }
-      const stage=new Stage(ctx,1,false),air=new Airspace(hill)
+      const show=['runway','mako','escort'].includes(test)?exhibition():null
+      const stage=new Stage(ctx,1,false),air=show??new Airspace(hill)
       const wing=new FlightMix(stage,bankCache.get(rate))
       const mix=['car','mix','parked','airfield'].includes(test)?new DrivingMix(stage,await decode(ctx,await loadFiles())):null
       const car=new Car('gt').reset(7877.7,5088.7,.378,flat)
@@ -83,14 +120,32 @@ try {
         const s=stations.ronne
         car.reset(s.x+14,s.z+7,s.heading,flat)
       }
-      air.reset(car,2)
+      const split=show?.route.crossings[1]
+      if(test==='runway'){
+        const {x,z}=airfield.pos(408,-31)
+        car.reset(x,z,airfield.angle-Math.PI/2,flat)
+      }else if(show){
+        const {x,z,heading}=show.route.sample(split)
+        car.reset(x,z,heading-Math.PI/2,flat)
+      }else air.reset(car,2)
       const jet=air.aircraft[0]
-      let frameCost=0,maxLoops=0,maxEvents=0
+      let frameCost=0,maxLoops=0,maxEvents=0,approach
       for(let n=0;n<fps*seconds;n++){
         const at=n/fps,dt=1/fps
         air.cues.length=0
         const direct=test==='pass'||test==='impulse'
-        if(direct){
+        if(show){
+          // Rewind onto the incoming jet. Its heard position at the cut
+          // should agree with continuous playback on the first frame.
+          show.sample(test==='runway'?at-2.5:split+at-(at>=3?3.4:1.6))
+          if(test==='escort'){
+            // Slide past the wingtip at low relative speed. The jet is
+            // still flying fast but there should be no crossing report.
+            const dx=(at-1.6)*23,si=Math.sin(car.heading),co=Math.cos(car.heading)
+            car.x=jet.x+dx*co;car.z=jet.z+dx*si;car.y=jet.y+8
+            car.vx=jet.vx+23*co;car.vz=jet.vz+23*si;car.vy=jet.vy
+          }
+        }else if(direct){
           air.time=at
           for(const f of air.aircraft)f.phase='hangar'
           if(test==='pass'){
@@ -110,10 +165,18 @@ try {
         }
         if(test!=='car'){
           const begin=performance.now()
-          wing.frame(at,air,car,direct?0:car.heading,test==='cockpit')
+          if(test==='mako'&&at>=5.4)wing.clear(at)
+          else wing.frame(at,air,car,direct?0:car.heading,test==='cockpit')
           frameCost+=performance.now()-begin
           maxLoops=Math.max(maxLoops,wing.voices.size)
           maxEvents=Math.max(maxEvents,wing.sounded.length)
+          if(test==='mako'&&(n===0||at===1.2||at===3)){
+            if(wing.voices.size!==1)throw Error('Missing or doubled jet at a cut')
+            const {heard}=wing.emitters.get(jet)
+            if(at===1.2)approach={...heard}
+            if(at===3&&Math.hypot(heard.x-approach.x,heard.z-approach.z)>.3)
+              throw Error('Wrong sound arrival after rewind')
+          }
         }
       }
       const audio=await ctx.startRendering()
@@ -139,6 +202,18 @@ try {
         stats.departing=levels(3.41,4.35).lr
         stats.off=levels(4.83,5.25).peak
       }
+      if(test==='mako'){
+        stats.incoming=levels(.35,1.25).lr
+        stats.departing=levels(1.97,2.7).lr
+        stats.rewind=levels(3.08,3.33).lr
+        stats.off=levels(5.72,6).peak
+      }
+      if(test==='runway'){
+        stats.idle=levels(.3,.7).rms
+        stats.spool=levels(2.15,2.48).rms
+        stats.launch=levels(3,4).rms
+        stats.ignition=wing.last.get('takeoff')
+      }
       if(test==='impulse'){
         stats.silence=levels(0,.499).peak
         stats.pressure=levels(.52,.81).peak
@@ -160,6 +235,7 @@ try {
   const results={}
   for(const [test,seconds,rate=48000,fps=60] of [
     ['impulse',2],['pass',6,32000,30],['pass',6,44100,120],['pass',6],
+    ['runway',5],['escort',3],['mako',6,32000,30],['mako',6,44100,120],['mako',6],
     ['battle',19],['cockpit',19],['car',19],['mix',19],['sentry',12],['parked',12],['airfield',12],
   ]){
     const {stats,raw}=await page.evaluate(opts=>window.renderFlight(opts),{test,seconds,rate,fps,keep})
@@ -177,6 +253,12 @@ try {
     assert.ok(stats.maxLoops<=5&&stats.maxEvents<=16)
     if(test==='impulse')assert.ok(stats.silence<-100&&stats.pressure>-40&&stats.side< -8)
     if(test==='pass')assert.ok(stats.incoming>6&&stats.departing< -6&&stats.off< -75)
+    if(test==='escort')assert.ok(stats.maxLoops===1&&stats.maxEvents===0)
+    if(test==='mako')assert.ok(stats.maxLoops===1&&stats.incoming>6&&stats.departing< -6&&stats.rewind>6&&stats.off< -75)
+    if(test==='runway'){
+      assert.ok(stats.ignition>2.58&&stats.ignition<2.85)
+      assert.ok(stats.spool>stats.idle+3&&stats.launch>stats.spool+4)
+    }
   }
   assert.ok(results.cockpit.rms+4<results.battle.rms)
   assert.ok(results.battle.rms<results.car.rms-5&&results.battle.rms>results.car.rms-23)

@@ -1,8 +1,8 @@
 import { IslandRadio } from './radio'
 import type { Car } from '../drive/physics'
-import type { Airspace } from '../race/airspace'
+import type { FlightFrame } from '../render/makoFrame'
 import { FlightMix, loadFlight } from './flight'
-import { sat } from '../math'
+import { ease, sat } from '../math'
 import { Stage, decode, loadFiles, playCue, type Files, type Cue } from './voices'
 import { DrivingMix, type Listening } from './driving'
 import { micHeading, trackLevel, type CameraEar } from './trackside'
@@ -29,6 +29,8 @@ export class GameAudio {
   private wing?: FlightMix
   private flightTrim = 1
   private flightRate = 1
+  private wingCut = false
+  private podium = false
   private lastCut = -Infinity
   private scrubUntil = -Infinity
   private fetchingWing = false
@@ -120,6 +122,7 @@ export class GameAudio {
 
   update(player: Car, others: readonly Car[] = [], options: Listening = {}) {
     if (this.paused || this.muted || !this.volume || this.ctx?.state !== 'running' || this.closed) return
+    this.podium=this.wingCut=false
     this.flightRate = this.flightTrim = 1
     this.lastCut = this.scrubUntil = -Infinity
     const now=this.ctx.currentTime
@@ -145,6 +148,7 @@ export class GameAudio {
    * start a fresh sound field instead of replaying intervening events. */
   replay(player: Car, others: readonly Car[], ear: CameraEar, rate: number, cut: boolean, airborne = false) {
     if (this.paused || this.muted || !this.volume || this.ctx?.state !== 'running' || this.closed) return
+    this.podium=false
     const now=this.ctx.currentTime
     if (this.venues?.busy) this.venues.clear(now)
     if (cut) {
@@ -162,20 +166,41 @@ export class GameAudio {
     // Keep sound already in the air as the camera cuts to a new angle.
     // FlightMix itself detects a jump or reversal of the recording clock.
     this.flightRate=rate
+    this.wingCut=airborne&&cut
     const distance=Math.hypot(player.x-ear.x,player.y-ear.y,player.z-ear.z)
     this.flightTrim=airborne?.82:Math.min(.82,.22+.71*trackLevel(distance,true))
     this.mix?.replay(now,player,others,ear,rate,cut)
   }
 
-  /** Called after update(). A disabled air show does not fetch the optional
-   * bank, and a slow or unavailable download never delays the motor mix. */
-  flight(air: Airspace | null | undefined, listener: CameraEar, heading: number, cockpit: boolean) {
+  /** After update() or replay(), or alone for the first three seconds of
+   * the exhibition podium. Only active flight loads the optional bank. */
+  flight(air: FlightFrame | null | undefined, listener: CameraEar, heading: number, cockpit: boolean, podiumAge?: number) {
     const ctx = this.ctx, stage = this.stage
     if (this.closed || !ctx || !stage || ctx.state !== 'running' || this.paused || this.muted || !this.volume || !this.flightTrim) return
-    if (!air) { this.wing?.clear(ctx.currentTime); return }
+    let trim=this.flightTrim
+    if (podiumAge!==undefined) {
+      // The car has finished. Release its engine and let the flypast
+      // play behind the result cue, fading into the regular menu mix.
+      if (!this.podium) {
+        this.mix?.clear(ctx.currentTime)
+        this.venues?.clear(ctx.currentTime)
+        this.podium=true
+      }
+      // The fixed finish mic hears the crossing about two seconds into
+      // the shot, just before the last second of exhaust dies away.
+      const fade=1-ease(podiumAge-2)
+      trim=fade*fade
+    }
+    if (!air || !trim) { this.wing?.clear(ctx.currentTime); return }
     if (this.wing) {
-      this.wing.frame(ctx.currentTime, air, listener, micHeading(listener,heading), cockpit || !!listener.cockpit, this.flightTrim, this.flightRate)
-    } else if (air.mode && !this.fetchingWing && ctx.currentTime >= this.retryWing) {
+      if (this.wingCut && air.route && !listener.tripod && podiumAge===undefined) {
+        // The airborne camera zeroes velocity for one frame on a cut.
+        // Borrow its subject's motion until the new shot can measure it.
+        const {vx,vy,vz}=air.aircraft[0]
+        listener={...listener,vx,vy,vz}
+      }
+      this.wing.frame(ctx.currentTime, air, listener, micHeading(listener,heading), cockpit || !!listener.cockpit, trim, this.flightRate)
+    } else if (podiumAge===undefined && air.mode && !this.fetchingWing && ctx.currentTime >= this.retryWing) {
       this.fetchingWing = true
       void loadFlight(ctx).then(bank => {
         if (!this.closed) this.wing = new FlightMix(stage, bank)
@@ -186,6 +211,7 @@ export class GameAudio {
   }
 
   private clear() {
+    this.podium=this.wingCut=false
     this.flightRate = this.flightTrim = 1
     this.lastCut = this.scrubUntil = -Infinity
     if (!this.ctx) return

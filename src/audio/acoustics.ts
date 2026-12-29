@@ -57,7 +57,7 @@ export class Flyby {
     const a=this.ring,i=this.slot(back)
     return a[i]+Math.sqrt((a[i+1]-ear.x)**2+(a[i+2]-ear.y-earHeight)**2+(a[i+3]-ear.z)**2)/soundSpeed
   }
-  sample(t:number,ear:Listener,heading:number,supersonic=false){
+  sample(t:number,ear:Listener & {vy?:number},heading:number,supersonic=false){
     if(!this.count||this.expired(t))return false
     const a=this.ring, p=this.heard
     let lo=-1,hi=this.count-1
@@ -91,7 +91,8 @@ export class Flyby {
     p.power=a[i+7]+(a[j+7]-a[i+7])*k
     const d=this.distance=Math.max(1,travel(p,ear))
     const dx=(p.x-ear.x)/d,dy=(p.y-ear.y-earHeight)/d,dz=(p.z-ear.z)/d
-    const radial=p.vx*dx+p.vy*dy+p.vz*dz,dv=ear.vx*dx+ear.vz*dz
+    // A microphone following a climb shares the vertical velocity too.
+    const radial=p.vx*dx+p.vy*dy+p.vz*dz,dv=ear.vx*dx+(ear.vy??0)*dy+ear.vz*dz
     this.radial=radial-dv
     this.speed=Math.sqrt(p.vx*p.vx+p.vy*p.vy+p.vz*p.vz)
     this.aft=clamp(radial/Math.max(1,this.speed),-1,1)*.5+.5

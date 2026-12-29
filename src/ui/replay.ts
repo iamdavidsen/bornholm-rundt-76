@@ -85,7 +85,7 @@ export class Playback {
     if(!available){this.wing=false;return}
     const pressed=String(this.wing)
     if(b.getAttribute('aria-pressed')!==pressed)b.setAttribute('aria-pressed',pressed)
-    setText(b.querySelector('em')!,this.wing?label:'Air show')
+    setText(b.querySelector('em')!,this.wing?label:this.tape.jetFinish?'Jet cam':'Air show')
   }
   action(key:string){
     switch(key){
@@ -146,7 +146,8 @@ export class Playback {
     const clock=formatTime(t)
     slider.setAttribute('aria-valuetext',clock)
     setText(el('tc-time'),clock)
-    setText(el('tc-place'),f.entrants.length>1?'P'+f.place+' / '+f.entrants.length:'Solo')
+    const jet=this.tape.jetFinish
+    setText(el('tc-place'),jet?'Jet '+formatTime(jet,1):f.entrants.length>1?'P'+f.place+' / '+f.entrants.length:'Solo')
     setText(el('tc-speed'),optSpeed(f.car.speed,this.career)+' '+this.career.options.units)
   }
 }

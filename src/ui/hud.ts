@@ -168,8 +168,8 @@ export class Hud {
     this.node.area.hidden=!!r;this.node.timing.hidden=!r
     this.node.nav.hidden=true
     this.node.cash.hidden=!!r||!!d.trial
-    this.node.rank.hidden=!!d.watch
-    this.node['pace-clock'].hidden=!d.watch
+    this.node.rank.hidden=!!(d.watch||r?.mako)
+    this.node['pace-clock'].hidden=!d.watch&&!r?.mako
     if(r){
       this.node.field.textContent='/ '+r.entrants.length
       this.node.lap.textContent=(r.event.special?.kind==='cup'?'R'+(r.event.special.round+1)+' · ':'')+r.event.name
@@ -187,8 +187,9 @@ export class Hud {
     const d=this.drive,r=d.session
     const a=this.node.marker
     const dist=distance(d.car,d.closest.marker)
-    const event=dist<285&&!r&&!d.trial&&!d.nearby?d.closest:null
-    const point=r?.gate??event?.marker
+    const runway=d.atAirfield&&!d.atJumps&&!d.atExhibition&&d.car.speed<32&&distance(d.car,d.exhibition.marker)<240
+    const event=!r&&!d.trial&&!d.nearby?(runway?d.exhibition:dist<285?d.closest:null):null
+    const point=r?.grid||r?.go?undefined:r?.gate??event?.marker
     a.hidden=!point
     if(!point)return
     const x=point.x,z=point.z
@@ -239,14 +240,15 @@ export class Hud {
     if((r||intro)&&d.career.options.racingLine){
       if(r&&(r.wrongWay>.35||r.missed))return
       const plan=pacePlan(line,d.island.damp,d.island.rain,d.car.spec)
-      const {bend,brake:urgent,first}=this.brakeGuide.update(line,plan,s,d.car.speed)
+      const field=r&&!d.watch&&!r.mako&&d.career.options.spotter?r:undefined
+      const {bend,brake:urgent,first,traffic}=this.brakeGuide.update(line,plan,s,d.car.speed,field)
       if(!bend||intro&&bend.s>225)return
       const away=Math.round((bend.s-s)/5)*5
       const limit=Math.round(optSpeed(bend.speed,d.career)/5)*5
       const now=first??bend
       const direction=now.direction<0?(now.angle>1.8?'hairLeft':'bendLeft'):(now.angle>1.8?'hairRight':'bendRight')
       const turn=bend.angle>1.8?'Hairpin':bend.direction<0?'Left':'Right'
-      const action=first?(bend.direction<0?'Brake · then left':'Brake · then right'):urgent?'Brake':turn
+      const action=first?(bend.direction<0?'Brake · then left':'Brake · then right'):traffic?'Brake · traffic':urgent?'Brake':turn
       const html=`${icon(direction)}<div><small>${action}</small><b>${limit} ${d.career.options.units}</b></div><strong>${away<=0?'Apex':optDistance(away,d.career)}</strong>`
       if(nav.dataset.html!==html){nav.innerHTML=html;nav.dataset.html=html}
       nav.className=urgent?'nav pace brake':'nav pace'
@@ -308,7 +310,7 @@ export class Hud {
     this.text('dial-gear',c.gear<0?'R':(manual?'M':'')+String(c.gear))
     n['dial-gear'].classList.toggle('redline',c.rpm>c.spec.redline*.94)
     const q=this.spotter
-    if(r&&!r.grid&&!d.watch&&d.career.options.spotter){
+    if(r&&!r.grid&&!d.watch&&!r.mako&&d.career.options.spotter){
       q.update(dt,r.player,r.entrants,-camera.rotation.y)
       n.blind.hidden=q.left<.05&&q.right<.05
       if(!n.blind.hidden){
@@ -321,7 +323,12 @@ export class Hud {
     n.surface.classList.toggle('tow',q.slipstream)
     this.text('surface',c.airTime>.13?'Airborne':q.slipstream?'Slipstream':c.surface==='asphalt'?'':c.surface)
     if(r){
-      if(d.watch){
+      if(r.mako){
+        const until=r.mako.finish-Math.max(0,r.elapsed)
+        this.text('pace-title',until>0?'Jet arrives in':'Mako finished')
+        this.text('pace-delta',until>0?formatTime(until,1):'+'+(-until).toFixed(1)+' s')
+        n['pace-delta'].className=until>10?'':until>0?'closing':'slower'
+      }else if(d.watch){
         const diff=d.watch.delta(r),target=d.watch.opponent
         this.text('pace-title',target?(d.watch.guest?'Guest':'Best')+' '+formatTime(target.time):'Time trial')
         this.text('pace-delta',diff===null?(target?'—':'Solo'):signed(diff))
@@ -342,7 +349,7 @@ export class Hud {
       }
       n.countdown.classList.toggle('go',r.go)
       const delta=d.watch?d.watch.split(r):r.checkpointDelta
-      const split=delta!==null?'   '+signed(delta)+' s':!d.watch&&r.position===1?'   Leading':''
+      const split=delta!==null?'   '+(r.mako?'Mako   ':'')+signed(delta)+' s':!d.watch&&!r.mako&&r.position===1?'   Leading':''
       const alert=r.missed?(r.gate.finish?'Missed finish':'Missed checkpoint'):r.wrongWay>.68?'Wrong way':r.offCourse>.76?'Off course':''
       this.text('checkpoint',!alert&&r.gateFlash>0?'✓   '+r.player.next+' / '+r.event.gates.length+split:'')
       this.text('alert',alert)
@@ -356,8 +363,8 @@ export class Hud {
       this.text('town',d.trial?'Test drive  ·  '+testAreas[d.trial.area].name:d.town)
       this.text('roadname',d.trial?Math.floor(Math.ceil(d.trial.time)/60)+':'+String(Math.ceil(d.trial.time)%60).padStart(2,'0')+'   /   '+(pad?'View    Next area':'K    Next area'):d.atAirfield?(d.atJumps?'Dirt jumps':distance(c,airfield.pad)<156?'Skidpad':'Runway 11 / 29'):d.snap.distance>d.snap.road.width*.5+4?'Off road':d.snap.road.name)
       this.text('cash',credits(d.career.data.cash)+' kr')
-      const e=d.nearby
-      const foe=rival===undefined?undefined:VEHICLES[rival]
+      const e=d.atExhibition?d.exhibition:d.nearby
+      const foe=e||rival===undefined?undefined:VEHICLES[rival]
       n.invitation.hidden=foe?false:!e||c.speed>19.5
       const key=(foe?'foe-'+rival:e?.id)+up
       if(foe&&key!==this.promptId){
@@ -368,9 +375,10 @@ export class Hud {
       }else if(e&&key!==this.promptId){
         n.invitation.classList.remove('duel')
         this.promptId=key
-        const category=categories[e.kind]
+        const exhibition=e.special?.kind==='mako'
+        const category=exhibition?{name:'Race the Mako',color:'#87e3db'}:categories[e.kind]
         n.invitation.style.setProperty('--cat',category.color)
-        n.invitation.innerHTML=`<i>${icon(e.kind)}</i><div><small>${category.name} &nbsp; / &nbsp; ${optDistance(e.length,d.career)}</small><b>${e.name}</b></div>${kbd(up)}<em>${manual?'Race':'Enter'}</em>`
+        n.invitation.innerHTML=`<i>${icon(exhibition?'aircraft':e.kind)}</i><div><small>${category.name} &nbsp; / &nbsp; ${optDistance(e.length,d.career)}</small><b>${e.name}</b></div>${kbd(up)}<em>${manual?'Race':'Enter'}</em>`
       }
       // After a confident launch keep the road clear for passes and
       // awards. Braking at the first corner should not bring hints back.

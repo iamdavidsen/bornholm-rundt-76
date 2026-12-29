@@ -71,6 +71,8 @@ export interface Progress {
   season:SeasonBook
   records:Record<string,RecordEntry>
   jumps:Partial<Record<Body,number>>
+  /** A time for every car that finishes. Medals 1–3 are Touring, Club and Pro wins. */
+  mako:Partial<Record<Body,{best:number,medal:number}>>
   position:Location|null
   sky:SkyPlan
   skies:Record<string,SkyPlan>
@@ -82,7 +84,7 @@ export interface Winnings {
 }
 export function fresh():Progress{
   return {cash:3500,owned:['gt'],setups:{},current:0,mileage:0,topSpeed:0,total:0,
-    visited:['fyr'],spots:[],chainBest:0,challenges:{},season:{},records:{},jumps:{},position:null,sky:worldPlan(),skies:{},options:{
+    visited:['fyr'],spots:[],chainBest:0,challenges:{},season:{},records:{},jumps:{},mako:{},position:null,sky:worldPlan(),skies:{},options:{
       volume:.84,muted:false,radio:0,music:.5,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,spotter:true,skills:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65,air:2
     }}
 }
@@ -113,6 +115,9 @@ export function restore(raw:string):Progress{
     if(setups.includes(setup)&&setup!=='factory')s.setups[body]=setup
     const metres=num(data.jumps?.[body])
     if(metres>0&&metres<1000)s.jumps[body]=metres
+    const lap=data.mako?.[body]
+    if(num(lap?.best)>0&&lap.best<=1e8&&Number.isInteger(lap.medal)&&lap.medal>=0&&lap.medal<=3)
+      s.mako[body]={best:lap.best,medal:lap.medal}
   }
   const p=data.position
   if(p&&Number.isFinite(p.heading)&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&p.x>0&&p.x<8192&&p.z>0&&p.z<9216){
@@ -250,13 +255,29 @@ export class Career {
   prize(event:RaceEvent,place=1){
     if(event.special?.kind==='solo')return {base:0,bonus:0,total:0}
     const base=event.prize*difficulty[event.special?.kind==='cup'?event.special.difficulty:this.options.difficulty].reward
+    if(event.special?.kind==='mako'){
+      const earned=25*Math.round(base*(place===1?1:.27)/25)
+      const first=place===1&&!this.data.mako[this.car.body]?.medal
+      return {base:earned,bonus:first?1200:0,total:earned+(first?1200:0)}
+    }
     const earned=25*Math.round(base*(1-.6*clamp((place-1)/(event.field-1),0,1))/25)
     const bonus=event.special||this.data.records[event.id]?0:1200
     return {base:earned,bonus,total:earned+bonus}
   }
   record(event:RaceEvent,place:number,time:number,order:number[]=[]):Winnings{
-    if(!Number.isFinite(time)||time<=0||!Number.isInteger(place)||place<1||place>event.field)throw new Error('Invalid race result')
+    const exhibition=event.special?.kind==='mako'
+    if(!Number.isFinite(time)||time<=0||!Number.isInteger(place)||place<1||place>(exhibition?2:event.field))throw new Error('Invalid race result')
     const {base,bonus,total}=this.prize(event,place)
+    if(exhibition){
+      const car=this.car.body,previous=this.data.mako[car]
+      const best=Math.min(previous?.best??Infinity,time)
+      const medal=Math.max(previous?.medal??0,place===1?this.options.difficulty+1:0)
+      this.data.mako[car]={best,medal}
+      this.data.total+=total
+      this.data.cash+=total
+      this.save()
+      return {place,time,firstRun:!previous,personalBest:!previous||best<previous.best,best,base,bonus,total,balance:this.data.cash}
+    }
     if(event.special){
       const extra=event.special.kind==='cup'?finishRound(this.data.season,event,this.data.current,place,time,order):0
       this.data.total+=base+extra

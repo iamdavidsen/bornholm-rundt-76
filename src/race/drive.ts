@@ -12,6 +12,7 @@ import {currentRound} from './championship'
 import {Stopwatch,type GhostRun} from './ghost'
 import {Session} from './session'
 import {SkillChain} from './skillChain'
+import {makoEvent} from './mako'
 import {Jumps} from './jumps'
 import {Practice} from './practice'
 import {sights,type Sight} from './sights'
@@ -43,6 +44,7 @@ export interface Guidance {
 }
 export class Drive {
   readonly events:RaceEvent[]
+  readonly exhibition:RaceEvent
   readonly places:Sight[]
   readonly jumps=new Jumps()
   readonly chain=new SkillChain()
@@ -72,6 +74,7 @@ export class Drive {
   private travelled=0
   constructor(readonly island:Island,readonly net:Network,readonly obstacles:Obstacles,readonly career:Career){
     this.events=makeEvents(net)
+    this.exhibition=makoEvent(net)
     this.challenges=new Challenges(net)
     this.places=sights(net)
     const start=this.events[0]
@@ -87,7 +90,11 @@ export class Drive {
     this.snap=net.nearest(location.x,location.z)
     this.checkSurroundings(false)
   }
+  get atExhibition(){
+    return !this.session&&!this.trial&&this.atAirfield&&this.car.speed<11&&distance(this.car,this.exhibition.marker)<48
+  }
   spawn(event:RaceEvent,before=14){
+    if(event.special?.kind==='mako')return sample(event.line,3)
     const p=event.marker,dx=Math.sin(p.heading),dz=-Math.cos(p.heading)
     const near=this.net.nearest(p.x-before*dx,p.z-before*dz)
     const heading=near.heading+(Math.cos(near.heading-p.heading)<0?Math.PI:0)

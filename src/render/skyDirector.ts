@@ -1,6 +1,7 @@
 import type * as T from 'three/webgpu'
 import {angle,clamp,damp,distance,ease,mix,type XYZ} from '../math'
-import type {Airspace,Craft,FlightKind,Listener,Shot} from '../race/airspace'
+import type {FlightFrame} from './makoFrame'
+import type {Craft,FlightKind,Listener,Shot} from '../race/airspace'
 import type {Island} from '../world/terrain'
 
 export type SkyPhoto=FlightKind|'portal'
@@ -42,6 +43,11 @@ export class SkyDirector {
   private high=0
   private hull?:number
   private launch=false
+  // -1 is the standard camera, 0 the runway, 1–3 the timed crossings.
+  private pass=-1
+  private split=0
+  private pan=0
+  private tilt=0
   private elevation=0
   private roll=0
   private clearance=0
@@ -53,7 +59,7 @@ export class SkyDirector {
   constructor(private lens:T.PerspectiveCamera,private ground:Island){}
 
   /** Only offer subjects actually present in this frozen frame. */
-  subjects(a:Airspace){
+  subjects(a:FlightFrame){
     const choices:SkyPhoto[]=[]
     if(a.mode){
       for(const f of a.aircraft)if(f.active&&f.size>=.68&&!choices.includes(f.kind))choices.push(f.kind)
@@ -62,12 +68,12 @@ export class SkyDirector {
     return choices
   }
   title(subject?:SkyPhoto){return subject==='portal'?'Eclipse':subject?names[subject]:'Car'}
-  private portal(a:Airspace){
+  private portal(a:FlightFrame){
     return a.mode===2&&a.gate.radius>.17&&(!a.gate.closing||a.gate.radius>.64)
   }
   // Avoid inbound jets still thousands of metres from the action.
   // The replay carries neither the road camera nor a live player cursor.
-  private formation(a:Airspace){
+  private formation(a:FlightFrame){
     let n=0,x=0,z=0
     for(const f of a.aircraft)if(f.engaged){
       x+=f.x;z+=f.z;n++
@@ -76,7 +82,7 @@ export class SkyDirector {
     this.centre.x=n?x/n:ref.x
     this.centre.z=n?z/n:ref.z
   }
-  private incoming(a:Airspace){
+  private incoming(a:FlightFrame){
     let best=-Infinity,chosen:Shot|undefined
     for(const s of a.shots){
       if(!s.live||!s.guided||s.spent||!s.target?.engaged||s.target.epoch!==s.epoch)continue
@@ -91,7 +97,7 @@ export class SkyDirector {
   /** The Anvil can cross directly in front of the Eclipse. At the cut,
    * test several arcs around the gate against its projected flight path.
    * Keep the chosen arc fixed for the take to avoid hunting on a turn. */
-  private reveal(a:Airspace,auto:boolean){
+  private reveal(a:FlightFrame,auto:boolean){
     const g=a.gate,ship=a.aircraft.find(f=>f.active&&f.kind==='anvil')
     this.sweep=0;this.high=0
     if(!ship||distance(g,ship)>680)return
@@ -112,7 +118,7 @@ export class SkyDirector {
       if(score>best){best=score;this.sweep=pan;this.high=high}
     }
   }
-  private quarry(a:Airspace,pilot:Craft){
+  private quarry(a:FlightFrame,pilot:Craft){
     if(a.mode!==2)return
     let best=0,chosen:Craft|undefined
     for(const f of a.aircraft){
@@ -124,7 +130,7 @@ export class SkyDirector {
     }
     return chosen
   }
-  private pilot(a:Airspace,alien:boolean,kind:Setup,preferred?:FlightKind){
+  private pilot(a:FlightFrame,alien:boolean,kind:Setup,preferred?:FlightKind){
     let best=-Infinity,chosen:Craft|undefined
     const anvil=a.aircraft.find(f=>f.active&&f.kind==='anvil')
     for(const f of a.aircraft){
@@ -146,7 +152,7 @@ export class SkyDirector {
     }
     return chosen
   }
-  private select(a:Airspace,subject:Subject,reset:boolean,round?:Shot){
+  private select(a:FlightFrame,subject:Subject,reset:boolean,round?:Shot){
     this.formation(a)
     if(reset){this.index=0;this.id=-1}
     const auto=subject==='director'
@@ -183,13 +189,31 @@ export class SkyDirector {
     const waiting=auto&&a.mode===2&&sequence[(this.index+1)%sequence.length]==='intercept'
     this.span=!f?4.7:rocket?3.12:f.kind==='anvil'?5.66:setup==='pursuit'?4.14:waiting?5.36:3.88
     if(this.launch)this.span=f?.origin==='deck'?4.32:6.16
+    this.pass=-1
+    // Keep an approach and its crossing in the same take, including
+    // when the replay starts mid-race or jumps to the final eight seconds.
+    if(auto&&a.route&&a.car&&a.elapsed!==undefined){
+      if(a.elapsed<2.6){
+        this.pass=0
+        this.span=clamp(3.35-a.elapsed,3.56,6.35)
+      }else for(let i=0;i<a.route.crossings.length;i++){
+        const until=a.route.crossings[i]-a.elapsed
+        if(until<-.16)continue
+        if(until<5.4){
+          this.pass=i+1
+          this.split=a.route.crossings[i]
+          this.span=Math.max(2.87,until+.23)
+        }else this.span=Math.max(2.87,Math.min(this.span,until-3.18))
+        break
+      }
+    }
     if(!f)this.reveal(a,auto)
     this.index++
   }
 
   /** Position the camera on a moving arc. Filter the direction and bank
    * separately from translation so a fast pass never trails its mark. */
-  private compose(a:Airspace,f:Craft|undefined,dt:number,edit:boolean,orbit:number,pitch:number,zoom:number){
+  private compose(a:FlightFrame,f:Craft|undefined,dt:number,edit:boolean,orbit:number,pitch:number,zoom:number){
     const auto=this.subject==='director',g=a.gate,t=a.time-this.begin
     const u=auto?mix(t/this.span,ease(t/this.span),.38):.46
     const side=this.side,p=this.point,v=this.velocity
@@ -219,7 +243,35 @@ export class SkyDirector {
       radius=range[f.kind]*mix(1.23,.9,u)
       bank=auto?clamp(-f.bank*.17,-.22,.22):0
       alt=(big?.19:.24)-.52*f.pitch
-      if(this.setup==='pursuit'){
+      if(this.pass>=0&&a.car&&a.elapsed!==undefined){
+        const wide=ease((this.lens.aspect-.58)/1.08)
+        const left=this.split-a.elapsed
+        if(this.pass===0){
+          // A moving nose camera, looking back through the start arch.
+          const phase=ease((a.elapsed+3)/6.7)
+          arc=Math.PI+mix(.27+.36*wide,.11+.25*wide,phase)
+          radius=mix(26,32,phase)
+          alt=mix(.19,.084,phase)
+          fov=42
+        }else if(this.pass<3){
+          // Bank across the course, keeping the approaching car beyond
+          // the wing. Each pass comes from a different side of the road.
+          const phase=ease((3.1-left)/3.2),first=this.pass===1
+          arc=(first?mix(-.748,-.53,wide):mix(.76,.56,wide))*atan2(first?178:130,145*left)
+          radius=mix(first?29:40,34,phase)
+          alt=first?mix(.14,.43,phase):mix(.39,.55,phase)
+          fov=40+phase*6
+        }else{
+          // Look down the approach behind the Mako. Rise to see the
+          // car and timing line beneath the aircraft at the crossover.
+          const phase=ease((3.17-left)/3.11)
+          arc=mix(-1.04,-.62,phase)*(.77+.23*wide)
+          radius=mix(26,39-6*wide,phase)
+          alt=mix(.16,.31,phase)
+          fov=39+13*ease(1-(left+.1)/(2.82-1.38*wide))
+        }
+        radius*=clamp(.643/this.lens.aspect,1,2.4)
+      }else if(this.setup==='pursuit'){
         const q=a.aircraft[this.target]
         if(q?.active&&q.epoch===this.targetEpoch){
           const d=distance(f,q),delta=angle(bearing(f,q)-f.heading)
@@ -296,6 +348,20 @@ export class SkyDirector {
     const scale=clamp(zoom,.34,4)
     lens.fov=clamp(Math.atan(Math.tan(fov*Math.PI/360)*ratio/scale)*360/Math.PI,10,89)
     lens.position.set(x,y+this.clearance,z)
+    if(this.pass>=0&&a.car){
+      // Nudge the composition toward the real car without throwing the
+      // jet off screen if the player misses a turn or returns to the road.
+      const car=a.car,dx=car.x-x,dz=car.z-z
+      const turn=angle(atan2(dx,-dz)-heading)
+      const dip=atan2(car.y+.66-lens.position.y,hypot(dx,dz))+lift
+      const weight=.41*ease((1.87-Math.abs(turn))/.9)
+      const safe=clamp(.78*lens.aspect*Math.tan(lens.fov*Math.PI/360)-7.78/radius,.055,.212)
+      const pan=clamp(turn*weight,-safe,safe)
+      const tilt=clamp(dip*weight,-.29,.168)
+      const rate=dt*.44
+      lead=this.pan=edit?pan:this.pan+clamp(damp(this.pan,pan,8,dt)-this.pan,-rate,rate)
+      rise=this.tilt=edit?tilt:this.tilt+clamp(damp(this.tilt,tilt,8,dt)-this.tilt,-rate,rate)
+    }
     const right=radius*lead/scale
     lens.lookAt(p.x+cos(heading)*right,p.y+radius*rise/scale,p.z+sin(heading)*right)
     lens.rotateZ(this.roll)
@@ -309,7 +375,7 @@ export class SkyDirector {
 
   /** Orbit and elevation are in radians, zoom is optical magnification.
    * A cut zeroes the listener's velocity and invalidates temporal history. */
-  shoot(a:Airspace,dt:number,cut:boolean,subject:Subject,orbit=0,pitch=0,zoom=1):boolean{
+  shoot(a:FlightFrame,dt:number,cut:boolean,subject:Subject,orbit=0,pitch=0,zoom=1):boolean{
     const auto=subject==='director',age=a.time-this.begin
     let edit=cut||this.mode!==a.mode||this.subject!==subject||a.time<this.last-.001||a.time-this.last>.5
     const f=a.aircraft[this.id]

@@ -49,9 +49,13 @@ try{
       const g=game,d=g.drive,s=d.session
       const {Driver}=await import('/src/race/ai.ts')
       const pace=new Driver(s.event.line,4,1,g.island.ground)
-      g.inputOverride=()=>pace.update(d.car,s.player.s,s.cars,s.player.s)
+      // Only the engine runs during the countdown. Advancing the test
+      // driver here triggers a stalled-car reverse on a last-row start.
+      const launch={throttle:1,brake:0,steer:0,handbrake:false}
+      g.inputOverride=()=>s.grid?launch:pace.update(d.car,s.player.s,s.cars,s.player.s)
       while(!s.result&&s.elapsed<420)g.simulation(.15,{})
       g.inputOverride=null
+      if(!s.result)throw Error('Driver stalled in '+s.event.id+' at '+s.player.s.toFixed(1)+' m')
       return {id:s.event.id,roster:s.ids,place:s.position,time:s.elapsed,result:s.result,cash:g.career.data.cash,save:g.career.data.season}
     })
     await until('results')

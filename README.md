@@ -35,6 +35,14 @@ To move progress between the web and offline versions, use **O → Career save �
 
 The first profile starts with **3,500 kr**. An owned model includes every livery for that chassis. Saves live in the current browser profile at the current hostname and port. Use the same address each time. Reloading restores scenery. Cars, purchases, best results and exploration are saved separately from the transient landscape.
 
+## Runway 29
+
+Press **X** on the title screen, choose **K → Race the Mako** from free roam, or stop between the turquoise markers at the eastern end of the runway. Press **T** to compare setups or **J** to change the weather. The pilot sets a flight time for your car, setup, difficulty and road conditions before launch. The target stays fixed after the lights go out.
+
+Run west beside the jet, brake for the right turn past the hangars and race 3.15 km to Boderne. The Mako takes a longer route over the Baltic, crosses the road twice and flies over the finish line. Check both split times on the results screen. The first win in each of the ten cars earns an extra **1,200 kr**. Your best time and highest winning difficulty stay with the car across paint schemes.
+
+The exhibition has a single Mako even with ambient flights turned off. Your Air show setting takes over again in free roam. At the finish, **X** goes straight to the car photo, even during the flyby. Turn motion effects down to zero or enable reduced motion on your device to skip the flyby. Press **V**, then **X** for the jet camera in replay.
+
 ## Third Light and Inversion
 
 **O → Air show** has three settings. **Invasion** is on by default. Larks and Makos intercept Needles, Talons and the heavy Anvil. Look for an Eclipse opening over the next stretch of road. When a ship is lost, its replacement comes through the opening. The jets launch from Hangar 01 at Rønne or the deck of Carrier 87. Moving tank, anti-aircraft and missile patrols engage the ships. The driver has no weapons and can finish a race without participating in the battle.
@@ -148,6 +156,8 @@ node --import tsx tests/race-season.ts
 The full season check uses the shipped surface and weather, and keeps the simulated player slow enough for every AI entry to cross the finish. Browser checks use Playwright Chromium with an isolated profile. On a machine with the test browser installed, run `node tests/garage.mjs` against the preview server for purchase, reload and test-drive checks. Use `node tests/steering.mjs` to check the selector, settings persistence and high-speed runway driving. `node tests/speed-audio.mjs` compares the game mix at matched revs. Run `node tests/strip.mjs` for the skidpad and timed runway, or `node tests/career.mjs` against the development server for a full rendered race. Browser test switches apply to that temporary process alone. The extra instrumentation at `?test` exists only in development.
 
 With the development server running, use `node tests/airshow.mjs` to check the portal, land and sea launches. `node tests/replay.mjs` drives a race to completion, exercises the cameras, seeks and checks for changes to scoring and live state. Set `CUP=1` or `SOLO=1` for the other formats. Set `FILM=webgl` to check the fallback. `node tests/flight-audio.mjs` and `node tests/replay-audio.mjs` measure the sound in a temporary browser. `node tests/quick.mjs` drives a map race through the finish and replay. `node tests/retake.mjs` checks a live rewind, with `CUP=1` for the series or `SOLO=1` to verify protection. `node tests/visibility.mjs` compares the same streets with and without visibility filtering.
+
+Run `node tests/mako-game.mjs` to exercise a Runway 29 win and loss, rewind, jet replay, photo and payout. Set `AIR_OFF=1 FILM=webgl` to start without ambient flights and test cancelling and retrying an interrupted aircraft download. Use `EVENTS=mako SCHEDULE=1 COMPLETE=1 node tests/grid.mjs` for a real-time test with the event forecast.
 
 Run `node tests/workshop.mjs` to fit a setup, try unowned cars, reload the career, verify time-trial rules and use the radio. `node tests/duel.mjs` tests a spontaneous challenge through to the finish. `node tests/aircamera.mjs` captures the flight subjects and checks photo mode when the air show is disabled. `node tests/radio.mjs` listens for four crossfades and silent startup. `python3 -B tests/offline.py` checks the local launcher’s media responses.
 

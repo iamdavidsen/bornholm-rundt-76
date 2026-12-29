@@ -1,0 +1,60 @@
+.home-items .mako-link{border-color:var(--turq);margin-top:.39rem;transform:translateX(-.6rem) skewX(-11deg)}
+.mako-link svg,.home-items .mako-link svg{color:var(--turq);transform:rotate(38deg)}
+.map-actions .mako-link{border-left:3px solid var(--turq)}
+.mako-caption{position:absolute;right:var(--safe-r);top:var(--safe-t);padding:.73rem .96rem;background:#061724c4;color:var(--turq);border-top:2px solid currentColor}
+.mako-caption svg{width:1.04rem;height:1.04rem;transform:rotate(38deg)}
+@media(max-aspect-ratio:10899/10000){.mako-caption.kicker{display:none}}
+#pace-delta.closing{color:var(--gold)}
+.dialog.exhibition{display:grid;grid-template-columns:1.04fr 1fr;width:min(64rem,92vw);padding:0;border-top-color:var(--turq)}
+.mako-cover{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;gap:12.1rem;padding:1.92rem 2.45rem 2.25rem;
+ position:relative;isolation:isolate;overflow:hidden;background:#061924;text-shadow:0 2px 6px #04111bd9}
+.mako-cover:before{content:'';position:absolute;inset:0 0 auto;z-index:-1;aspect-ratio:16/9;background:
+ linear-gradient(146deg,#04111ce8,transparent 38%),
+ linear-gradient(transparent 62%,#06192466 79%,#061924 99%),
+ url('/season/runway.webp') center / cover}
+.mako-cover h2{font-size:min(4rem,5.8vw);letter-spacing:-.055em;line-height:1;margin:.43rem 0 .58rem -.04em;white-space:nowrap}
+.mako-cover h2 em{color:var(--gold)}
+.mako-cover p{color:#fff4db;font-size:.88rem;line-height:1.56;text-wrap:pretty}
+.mako-data{border-top:1px solid #fff3d83d;display:flex;justify-content:space-between;gap:.45rem;margin-top:1.14rem;padding-top:1rem}
+.mako-data small{display:block;color:#a6c8cf;font-size:.67rem}
+.mako-data b{display:block;font-size:1.07rem;margin-top:.17rem}
+.flight-data{padding:1.5rem 2.38rem 2.17rem;display:flex;flex-direction:column;justify-content:space-between;gap:1.04rem}
+.flight-data .pane-title .kicker,.flight-clock svg,.flight-sheet svg{color:var(--turq)}
+.flight-data .entry{padding-bottom:.95rem;gap:.48rem}
+.flight-data .tool{padding:0 .53rem}
+.flight-data .entry b:not(.roundel){font-size:clamp(1rem,1.31vw,1.24rem)}
+.flight-clock,.flight-sheet>div,.flight-sheet span{display:flex;align-items:center;gap:.62rem;font-weight:700}
+.flight-clock{margin-top:.95rem;font-size:.91rem}
+.flight-clock svg,.flight-sheet svg{transform:rotate(40deg)}
+.flight-clock strong{font:var(--heavy);font-size:1.67rem;margin-left:auto;letter-spacing:-.02em;color:var(--turq)}
+.flight-data p{font-size:.77rem;min-height:2.4em;color:#bbd1da}
+.flight-data .purse{padding:.32rem 0 .9rem}
+.flight-sheet>div{justify-content:space-between;padding:.74rem .61rem;font-size:.98rem}
+.flight-sheet>div:first-child,.flight-sheet>div:last-child{background:#071d2c99}
+.flight-sheet small{color:var(--muted)}
+.flight-sheet .quicker{color:#89e8da}
+.flight-sheet .slower{color:#ffa383}
+@media(min-width:761px) and (max-width:1220px){
+ .flight-data,.mako-cover{padding:1.52rem}
+ .flight-data .entry .tool kbd{display:none}
+}
+@media(min-width:761px) and (max-height:730px){
+ .mako-cover,.flight-data{padding:1.24rem 1.53rem;gap:.78rem}
+ .flight-data .entry{padding-bottom:.43rem}
+ .mako-data,.flight-clock{margin-top:.62rem}
+ .flight-data .purse{padding:0 0 .57rem}
+}
+@media(max-width:760px){
+ .dialog.exhibition{display:block;width:min(31rem,94vw)}
+ .flight-data,.mako-cover{padding:1.23rem;gap:.89rem}
+ .mako-cover{gap:7.8rem}
+ .mako-cover h2{font-size:min(3.43rem,10.6vw)}
+ .mako-cover p{font-size:.83rem}
+ .mako-data b{font-size:.99rem}
+ .flight-data .entry .tool kbd{display:none}
+ .flight-data .entry{padding-bottom:.65rem}
+}
+@media(max-height:500px){
+ .flight-sheet>div{padding:.27rem .4rem;font-size:.83rem}
+ .flight-data .tool kbd{display:none}
+}

@@ -127,6 +127,19 @@ export function racePrint(){
       p.closePath();p.fill();p.restore()
     })
   }
+  press('mako',990,1346,762,153,(_p,w,h)=>{
+    rect(0,0,w,h,ink)
+    rect(0,0,139,h,'#8de6da')
+    type('29',66,110,111,97,ink)
+    type('MAKO',362,119,349,115,cream)
+    const jet=[[568,71],[602,62],[582,25],[606,25],[632,59],[652,56],[628,9],[652,9],
+      [692,57],[731,66],[746,76],[731,87],[692,96],[652,144],[628,144],[652,97],
+      [632,94],[606,128],[582,128],[602,91],[568,82]]
+    p.fillStyle='#8de6da';p.beginPath()
+    for(const [x,y] of jet)p.lineTo(x,y)
+    p.closePath();p.fill()
+    rake(166,0,22,h,red)
+  })
   // An unfimbriated Dannebrog with correct hoist and fly proportions.
   rect(720,1330,246,192,'#c71630')
   rect(721+12*6,1342,24,168,'#fffaf2')

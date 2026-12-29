@@ -2,7 +2,8 @@ import * as T from 'three/webgpu'
 import {attribute,mix as blend,step,texture,uv,vec3} from 'three/tsl'
 import type {SkyFrame} from '../world/conditions'
 import {clamp,ease,random,sat,type XYZ} from '../math'
-import type {Airspace,Craft,Impact,Shot,Wake} from '../race/airspace'
+import type {FlightFrame} from './makoFrame'
+import type {Craft,Impact,Shot,Wake} from '../race/airspace'
 import {Quads} from './effectQuads'
 
 type Hue=readonly [number,number,number]
@@ -143,7 +144,52 @@ export class SkyFire {
       this.flash(tip,air*4.86,hue,boost*.27*(.56+face))
     }
   }
-  private aeroplane(f:Craft){
+  /** No new draw calls. Thin afterburner shock cells and the low veil of
+   * displaced runway mist share the ordinary flame and vapour batches. */
+  private exhibition(f:Craft,d:number,l:number){
+    const t=this.time
+    // A front-facing white approach lamp reads against low cloud on the
+    // final pass, when the airframe hides both afterburners from the car.
+    if(this.day<.78&&f.inAir){
+      const eye=this.camera
+      const facing=((eye.x-f.x)*f.vx+(eye.y-f.y)*f.vy+(eye.z-f.z)*f.vz)/Math.max(1,f.speed*d)
+      const glow=l*ease((.78-this.day)/.6)*ease((facing-.25)/.66)
+      if(glow>.015){
+        const lamp=f.mark(0,7.36,-.57,this.pivot)
+        this.flash(lamp,.56+.0045*d,pearl,4.7*glow)
+        this.flash(lamp,2.1+.011*d,pearl,.36*glow)
+      }
+    }
+    const boost=l*ease((f.power-.48)/.54)
+    if(boost<=.001)return
+    if(d<145){
+      const size=.84+f.power*.19
+      for(const side of [-.527,.527]){
+        for(let i=0;i<5;i++){
+          const length=(.48+.85*i)*size
+          const glow=boost*(1-.186*i)*(.94+.1*sin(t*69+side*4+i))
+          const a=f.mark(side,-5.78-length,-.083,this.pivot)
+          const {x,y,z}=a
+          const b=f.mark(side,-5.78-length-.65*size,-.083,this.pivot)
+          this.line(this.light,x,y,z,b.x,b.y,b.z,.29-.024*i,.112,pearl,3.55*glow,.87,.02)
+        }
+      }
+    }
+    if(f.phase!=='launch')return
+    const core=f.mark(0,-7.32,-.085,this.pivot)
+    this.illuminate(core,flare,boost*(14.3-8*this.day),13)
+    if(d>=260)return
+    const strength=boost*ease((f.speed+3)/28)*(1-ease((f.speed-66)/12))
+    const count=this.tier<2?5:12
+    for(let i=0;i<count;i++){
+      const u=(i+.5)/count
+      const g=f.mark((i%2?1:-1)*(.72+u*1.35),-9-u*(6+f.speed*.24),-1.55+u*.44,this.pivot)
+      const width=(1.68+u*3.4)*(.95+.06*sin(t*16+i))
+      this.haze(this.vapor,16,g.x+u*this.wind*.35,g.y,g.z-u*this.wind*.15,width,.72+u*1.07,pearl,this.day,
+        strength*(.115+this.mist*.16)*(1-u),.07*sin(t*2+i))
+    }
+  }
+  private aeroplane(f:Craft,star=false){
     const d=this.range(f,155)
     if(!d)return
     const l=this.transmit(d),hue=fireColor(f),s=f.size
@@ -153,7 +199,8 @@ export class SkyFire {
     if(!f.alien){
       this.exhaust(f,k==='lark'?0:-.527,k==='lark'?-5.59:-5.78,k==='lark'?-.004:-.083,hue,1.14,thrust)
       if(k==='mako')this.exhaust(f,.527,-5.78,-.083,hue,1.13,thrust)
-      const w=.95+d*.0032
+      if(star)this.exhibition(f,d,l)
+      const w=.95+d*(star?.005:.0032)
       this.flash(f.mark(-5.38,-2.085,0,this.pivot),w,ember,l*1.19)
       this.flash(f.mark(5.38,-2.085,0,this.pivot),w,green,l*1.15)
       if(blink>.965)this.flash(f.mark(0,-2,.89,this.pivot),w*1.63,pearl,l*(blink-.965)*91)
@@ -173,11 +220,12 @@ export class SkyFire {
       }
     }
     if(!f.inAir||this.tier<2&&d>414)return
-    const pull=sat((abs(f.turn)-.14)*1.6+Math.max(0,f.pitch)*1.47+this.mist*.4)
+    const pull=star?sat(.4+abs(sin(f.bank))*.57+Math.max(0,f.pitch)*1.9+this.mist*.4)
+      :sat((abs(f.turn)-.14)*1.6+Math.max(0,f.pitch)*1.47+this.mist*.4)
     const power=(f.alien?.24:pull*.58+.039)*l
     if(power>.032&&k!=='anvil'){
-      const width=f.alien?.46:.49
-      const age=f.alien?.49:.71+.28*pull
+      const width=star?.73:f.alien?.46:.49
+      const age=star?1.18:f.alien?.49:.71+.28*pull
       for(const trail of [f.left,f.right]){
         if(!trail.count)continue
         const side=trail===f.left?-1:1
@@ -332,7 +380,7 @@ export class SkyFire {
     }
   }
   hide(){this.rank=this.spill.intensity=0;this.light.clear();this.vapor.clear()}
-  update(air:Airspace,camera:T.PerspectiveCamera,sky:SkyFrame,range:number,tier:number){
+  update(air:FlightFrame,camera:T.PerspectiveCamera,sky:SkyFrame,range:number,tier:number){
     this.hide()
     this.time=air.time;this.fog=range
     this.wind=.34+sky.wind*2.38
@@ -343,7 +391,8 @@ export class SkyFire {
     camera.getWorldDirection(this.look)
     this.right.setFromMatrixColumn(camera.matrixWorld,0)
     this.up.setFromMatrixColumn(camera.matrixWorld,1)
-    for(const f of air.aircraft)if(f.active)this.aeroplane(f)
+    const star=!!air.route
+    for(const f of air.aircraft)if(f.active)this.aeroplane(f,star)
     for(const s of air.shots)if(s.live||s.wake.count)this.projectile(s)
     for(const e of air.hits)this.burst(e)
     const g=air.gate

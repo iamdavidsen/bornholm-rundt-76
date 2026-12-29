@@ -10,6 +10,10 @@ import {RenderPoses} from './render/poses'
 import {Retakes} from './race/retake'
 import {RetakePanel} from './ui/retake'
 import {RaceTape} from './race/replay'
+import {MakoFlight} from './race/makoFlight'
+import {MakoFrame} from './render/makoFrame'
+import {MakoFinish} from './render/makoFinish'
+import {flightBrief,flightResult} from './ui/exhibition'
 import {SkyReplay} from './race/skyReplay'
 import {Telecast} from './render/telecast'
 import {SkyDirector,type SkyPhoto} from './render/skyDirector'
@@ -98,11 +102,13 @@ export class Game {
   private effectStamp=0
   private capturing=false
   private inProgress=false
+  private loadingJet?:object
   private onError:(e:unknown)=>void
   private readonly poses:RenderPoses
   private retake?:RetakePanel
   private fromPause=false
-  private recording?:{tape:RaceTape,air:SkyReplay,plan:SkyPlan,base:number,start:number,states?:Retakes}
+  private recording?:{tape:RaceTape,air?:SkyReplay,mako?:MakoFrame,plan:SkyPlan,base:number,start:number,states?:Retakes}
+  private makoFinish?:MakoFinish
   private playback?:Playback
   private broadcast?:Telecast
   private readonly finishCam:FinishCamera
@@ -148,7 +154,7 @@ export class Game {
       career.options.radio=id
       if(this.screen==='options'||this.screen==='home')panels.trackLabel(id,this.audio.radio.failed)
     }
-    document.addEventListener('visibilitychange',()=>this.syncRadio())
+    document.addEventListener('visibilitychange',()=>this.syncAudio())
     this.syncAudio()
     this.controls.onAction=(key,pad)=>this.action(key,pad)
     this.controls.onTouch=()=>document.documentElement.classList.add('touch')
@@ -212,7 +218,8 @@ export class Game {
     const o=this.career.options
     this.audio.setVolume(o.volume)
     this.audio.setMuted(o.muted)
-    this.audio.setPaused(this.screen!=='play'&&!(this.screen==='replay'&&this.playback?.rate))
+    const running=this.screen==='play'||this.screen==='replay'&&this.playback?.rate||this.makoFinish
+    this.audio.setPaused(document.hidden||!running)
   }
   private get display(){return this.screen==='home'||this.screen==='garage'||this.mode.includes('home')||this.mode.includes('garage')}
   private get showId(){return this.screen==='garage'||this.mode.includes('garage')?this.shopping:this.career.data.current}
@@ -301,7 +308,7 @@ export class Game {
       case 'season':html=cupHub(d,this.cupIndex,this.cupScores,this.cupRestart);break
       case 'home':html=panels.home(c);break
       case 'garage':html=this.tune?workshop(c,this.shopping,this.tune,this.buying,this.fitting):panels.garage(c,this.shopping,this.buying);break
-      case 'brief':html=panels.brief(d,this.event);break
+      case 'brief':html=this.event.special?.kind==='mako'?flightBrief(d):panels.brief(d,this.event);break
       case 'map':html=panels.mapView(d);break
       case 'photo':html=panels.photo(this.clock,this.subjects.length?this.skyCam.title(this.subject):undefined);break
       case 'forecast':html=conditionsSheet(this.clock,this.clock.editing?this.event.name:d.session?.event.name??d.town);break
@@ -312,7 +319,7 @@ export class Game {
       case 'saves':html=this.saves.view();break
       case 'retake':html=this.retake!.view();break
       case 'replay':html=this.playback!.view();break
-      case 'results':html=d.watch?this.trials.result():d.session!.event.special?.kind==='cup'?cupResult(d):panels.finish(d);break
+      case 'results':html=d.session?.mako?flightResult(d,!!this.makoFinish):d.watch?this.trials.result():d.session!.event.special?.kind==='cup'?cupResult(d):panels.finish(d);break
       case 'wait':html=panels.liningUp(d,this.event);break
     }
     this.root.innerHTML=html
@@ -355,6 +362,11 @@ export class Game {
       this.effects.clear()
       this.island.setConditions(this.clock.sample())
     }
+    if(screen!=='results')this.makoFinish=undefined
+    else if(this.screen==='play'&&this.recording?.mako&&this.recording.tape.ready&&
+      this.career.options.motion&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      this.makoFinish=new MakoFinish(this.drive.session!.event,this.recording.mako.route.finish,this.island,this.net)
+    }
     if(this.screen!==screen)this.capturing=false
     this.screen=screen
     this.controls.setPointer(['garage','photo','play'].includes(screen))
@@ -391,7 +403,8 @@ export class Game {
       if(screen==='photo'&&!keepPose){
         this.camera.orbit=-.67
         this.subject=undefined
-        this.subjects=this.airshow.hangar?this.skyCam.subjects(this.airshow.air):[]
+        const jet=this.recording?.mako
+        this.subjects=jet||this.airshow.hangar?this.skyCam.subjects(jet??this.airshow.air):[]
       }
     }
     if(this.display&&this.fleet.hero.spec.id===this.showId)this.setPreview()
@@ -445,6 +458,21 @@ export class Game {
     if(this.inProgress)return
     const solo=this.event.special?.kind==='solo'
     if(solo){this.inProgress=true;await this.trials.ready}
+    if(this.event.special?.kind==='mako'){
+      const message=this.root.querySelector<HTMLElement>('[data-flight-status]')
+      const request=this.loadingJet={}
+      if(message)message.textContent='Preparing the Mako…'
+      try{await this.airshow.exhibit()}
+      catch{
+        if(this.loadingJet!==request)return
+        this.loadingJet=undefined
+        if(message)message.textContent='Couldn’t load the jet. Check your connection and try again.'
+        this.audio.cue('error')
+        return
+      }
+      if(this.loadingJet!==request)return
+      this.loadingJet=undefined
+    }
     this.island.setConditions(this.clock.start(this.event.id,solo||this.event.special?.kind==='cup'))
     if(!this.drive.begin(this.event,solo?this.trials.opponent:null,solo&&this.trials.guestActive)){
       this.inProgress=false
@@ -452,9 +480,10 @@ export class Game {
       return
     }
     const session=this.drive.session!
-    this.recording={tape:new RaceTape(session,this.island),air:new SkyReplay(this.island),
+    const mako=session.mako?new MakoFrame(new MakoFlight(session.event.line,this.island,session.mako),this.island):undefined
+    this.recording={tape:new RaceTape(session,this.island),mako,air:mako?undefined:new SkyReplay(this.island),
       plan:{...this.clock.live},base:this.time,start:session.elapsed,
-      states:solo?undefined:new Retakes(this.drive,this.clock,this.airshow.air)}
+      states:solo?undefined:new Retakes(this.drive,this.clock,mako?undefined:this.airshow.air)}
     this.inProgress=true
     this.screenTo('wait',true)
     this.effects.clear()
@@ -614,6 +643,11 @@ export class Game {
   }
   action(key:string,pad=false,clicked=false){
     if(this.screen==='wait'||this.inProgress)return
+    if(this.loadingJet){
+      // A slow airplane download must not lock the player in the briefing.
+      if(key!=='back'&&key!=='cancel'&&key!=='pause')return
+      this.loadingJet=undefined
+    }
     const d=this.drive,c=this.career,r=d.session,sc=this.screen
     const play=sc==='play',prev=key==='previous',next=key==='next'
     const dir=prev?-1:1
@@ -698,7 +732,7 @@ export class Game {
       return
     }
     if(key==='trials'){
-      if(sc==='brief'&&this.event.special?.kind==='pin')return
+      if(sc==='brief'&&(this.event.special?.kind==='pin'||this.event.special?.kind==='mako'))return
       if(sc==='trials')this.closePanel()
       else if(!d.trial&&!r&&(play||sc==='pause'||sc==='home'||sc==='season'||sc==='brief')){
         this.trials.select(sc==='brief'?this.event:d.closest)
@@ -779,6 +813,15 @@ export class Game {
       const label=this.clock.step(1,sc==='brief'?this.event.id:undefined)
       if(play)d.message(label??'Event forecast','',1.2)
       if(sc==='options'||sc==='photo'||sc==='brief')this.paint()
+      return
+    }
+    if(!r&&!d.trial&&(
+      sc==='home'&&(key==='exhibit'||key==='tryCar'||pad&&key==='reset')||
+      sc==='map'&&this.atlas.practice&&key==='exhibit'||
+      play&&d.atExhibition&&(key==='race'||key==='confirm'))){
+      this.event=d.exhibition
+      this.screenTo('brief')
+      this.audio.cue('click')
       return
     }
     if(sc==='map'&&!r&&!d.trial&&(key==='pin'||key==='tryCar'||pad&&key==='reset')){
@@ -1000,14 +1043,14 @@ export class Game {
         if(d.tickChain(this.cruise.entrants))this.audio.cue('record')
         else if(!prize&&(d.jumps.bonus||d.challenges.bonus))this.audio.cue('gate')
       }else for(const event of d.session.signals.splice(0)){
-        this.audio.cue(event==='finish'&&d.session.result?.place===1&&d.session.event.field>1?'victory':event)
+        this.audio.cue(event==='finish'&&d.session.result?.place===1&&(d.session.event.field>1||d.session.mako)?'victory':event)
         if(event==='return'){this.effects.clear();this.camera.reset()}
       }
       if(d.trial?.time===0){this.returnCar();break}
       if(d.session?.result){
         // Seal both recordings once at the official finish time. Results and
         // subsequent camera switches are readers, never recording ticks.
-        this.recording?.air.record(d.session.result.time,this.airshow.air)
+        this.recording?.air?.record(d.session.result.time,this.airshow.air)
         if(d.watch)this.trials.finish()
         this.screenTo('results',true);break
       }
@@ -1019,13 +1062,19 @@ export class Game {
     const playback=this.screen==='replay'?this.playback:undefined
     const finish=this.screen==='results'&&this.recording?.tape.ready?this.recording.tape:undefined
     const review=playback?.advance(dt)??this.retake?.advance(dt)
-    const frame=review?.frame??finish?.sample(finish.end)
-    const sceneDt=review?.dt??(playing?dt:0)
+    if(this.makoFinish&&(this.capturing||!this.makoFinish.advance(dt))){
+      this.makoFinish=undefined
+      this.root.querySelector('.mako-caption')?.remove()
+      this.syncAudio()
+    }
+    const finale=this.makoFinish
+    const frame=review?.frame??finish?.sample(finale?.elapsed??finish.end)
+    const sceneDt=review?.dt??(playing||finale?dt:0)
     if(show||playing)this.time+=dt
     let time=this.time,sky=this.clock.sample()
     if(frame){
       const recorded=this.recording!,plan={...recorded.plan}
-      const elapsed=frame.elapsed-recorded.start
+      const elapsed=(finale?.elapsed??frame.elapsed)-recorded.start
       advance(plan,elapsed)
       time=recorded.base+elapsed
       sky=skyAt(plan,undefined,time)
@@ -1042,13 +1091,15 @@ export class Game {
     const {film,camera,shadows,probe}=this.stage
     if(show)this.showroomTime+=dt
     if(playing)this.poses.present(this.accumulator/FIXED_DT,d.playerChanged)
-    if(frame)this.fleet.update(frame.car,runs,time,false,undefined,{event:d.session!.event,elapsed:frame.elapsed})
+    if(finale&&finish&&frame)this.fleet.update(finale.car(frame.car,this.fleet.hero.spec,finish.end),[],time)
+    else if(frame)this.fleet.update(frame.car,runs,time,false,undefined,{event:d.session!.event,elapsed:frame.elapsed})
     else this.fleet.update(show?this.preview:d.car,runs,time,show,this.poses,d.session??undefined)
     const car=this.fleet.cars[0]
     const hero=this.fleet.hero
     if(d.watch&&d.session)this.ghost.show(frame?.elapsed??(d.session.elapsed+this.accumulator-FIXED_DT),car)
-    const battle=review?this.recording!.air.sample(review.frame.elapsed,review.cut)??null:undefined
-    const wing=!!(this.airshow.hangar&&battle?.mode)
+    const star=this.recording?.mako?.sample(finale?.elapsed??frame?.elapsed??d.session!.elapsed,car)
+    const battle=star??(review?this.recording?.air?.sample(review.frame.elapsed,review.cut)??null:undefined)
+    const wing=!!(star||this.airshow.hangar&&battle?.mode)
     const previous=this.airborne
     const airborne=this.airborne=!!(photo&&this.subject||playback?.wing&&wing)
     let cut=false
@@ -1059,8 +1110,12 @@ export class Game {
         l.orbit=angle(l.orbit-c.lookX*.005+c.stickX*dt*2.7)
         l.pitch=clamp(l.pitch+c.lookY*.0037-c.stickY*dt*1.6,-1.55,1.51)
         c.lookX=c.lookY=0
-        cut=this.skyCam.shoot(this.airshow.air,0,!previous,this.subject!,l.orbit,l.pitch,l.zoom)
+        cut=this.skyCam.shoot(star??this.airshow.air,0,!previous,this.subject!,l.orbit,l.pitch,l.zoom)
       }else cut=this.skyCam.shoot(battle!,sceneDt,!previous||!!review?.edit,'director')
+    }else if(finale&&star){
+      hero.setCockpit(false)
+      finale.shoot(camera,star.aircraft[0])
+      cut=true
     }else if(finish){
       hero.setCockpit(false)
       this.finishCam.shoot(d.session!.event,finish,car,this.fleet.cars,sky)
@@ -1077,9 +1132,9 @@ export class Game {
     }else if(photo)this.camera.photo(car,hero,dt,this.controls)
     else this.camera.drive(car,hero,opt.view,this.controls,playing?dt:0,opt.motion,d.playerChanged)
     playback?.flight(wing,this.skyCam.label)
-    this.stage.grove.sightline(camera,!show&&!photo&&!airborne&&(frame?!hero.cockpit:opt.view<2||this.controls.rear)?car:undefined)
+    this.stage.grove.sightline(camera,!show&&!photo&&!airborne&&!finale&&(frame?!hero.cockpit:opt.view<2||this.controls.rear)?car:undefined)
     updateWind(time,sky.wind)
-    this.course.update(d,windPhase.value,!show&&!photo,frame,!!finish)
+    this.course.update(d,windPhase.value,!show&&!photo,frame,!!finish&&!finale)
     this.gates.update(car,!show&&!d.session&&!d.trial,sky.night)
     if(this.effectStamp!==d.playerChanged||review?.cut){this.effects.clear();this.effectStamp=d.playerChanged}
     this.effects.setConditions(sky,hero.cockpit,show?{rig:hero,car}:undefined)
@@ -1091,7 +1146,7 @@ export class Game {
       if(this.subjects.length)this.paint()
     }
     if(d.session&&this.recording&&playing){
-      this.recording.air.record(d.session.elapsed,this.airshow.air)
+      this.recording.air?.record(d.session.elapsed,this.airshow.air)
       this.recording.states?.capture(this.time)
     }
     shadows.update(this.fleet.cars,camera)
@@ -1099,7 +1154,7 @@ export class Game {
     this.stage.headlights.update(camera,this.fleet.visible,show||this.fleet.lights,opt.light,film.distance,sky)
     this.stage.mirror.watch(hero,this.fleet.visible,time,this.quality.tier,playing||this.screen==='wait'||!!review,review?this.reviewGeneration:d.playerChanged)
     const shutter=!cut&&!airborne&&sceneDt>0?roadShutter(car.speed,opt.motion,dt):0
-    if(finish)this.finishCam.expose(this.airshow.spill,car,sky,()=>this.stage.render(time,film.distance,shutter))
+    if(finish&&!finale)this.finishCam.expose(this.airshow.spill,car,sky,()=>this.stage.render(time,film.distance,shutter))
     else this.stage.render(time,film.distance,shutter)
     if(playback){
       const mic=airborne?this.skyCam.mic:this.broadcast!.mic
@@ -1108,12 +1163,13 @@ export class Game {
       this.audio.replay(car,this.fleet.audible,mic,playback.rate,cut,airborne)
       this.audio.flight(battle,mic,mic.heading,hero.cockpit)
     }
+    if(finale)this.audio.flight(star,finale.mic,finale.mic.heading,false,finale.age)
     if(this.capturing)this.saveImage()
     if(playing){
       const land=this.island.land(car.x,car.z)
       this.audio.update(car,this.fleet.audible,{race:d.session,view:cameraNames[opt.view],heading:this.camera.heading,
         strikes:d.obstacles.breakables.active,wet:sky.damp,rain:sky.rain,wind:sky.wind,night:sky.night,wiperPhase:this.effects.wiperPhase,town:land==='town'?.9:.05,coast:sat((8-car.y)/6)})
-      this.audio.flight(this.airshow.air,car,this.camera.heading,hero.cockpit)
+      this.audio.flight(star??this.airshow.air,car,this.camera.heading,hero.cockpit)
       const rival=d.challenges.phase==='idle'?duelRival(d,this.cruise,this.hud.rival):undefined
       // Only offer a duel once the opponent's model has finished loading.
       this.hud.update(dt,camera,runs,rival!==undefined&&this.fleet.visible.some(e=>e.rig.spec.id===rival)?rival:undefined)
@@ -1141,7 +1197,7 @@ export class Game {
       if(document.hidden){this.lastTime=0;this.pacer.reset();requestAnimationFrame(this.frame);return}
       const real=this.lastTime?(now-this.lastTime)*.001:1/60
       const playing=this.screen==='play'
-      const live=playing||!!this.retake?.moving||this.screen==='replay'&&!!this.playback?.rate||this.screen==='forecast'||this.screen==='photo'||this.screen==='garage'||this.screen==='home'
+      const live=playing||!!this.makoFinish||!!this.retake?.moving||this.screen==='replay'&&!!this.playback?.rate||this.screen==='forecast'||this.screen==='photo'||this.screen==='garage'||this.screen==='home'
       if(!this.pacer.draw(now,live)){requestAnimationFrame(this.frame);return}
       this.lastTime=now
       const dt=clamp(real,0,.17)

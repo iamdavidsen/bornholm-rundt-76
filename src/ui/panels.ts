@@ -36,6 +36,7 @@ export function home(career:Career){
     <div class="home-items">
       ${forward('play',career.data.mileage>300?'Continue driving':'Start driving')}
       ${button('season','Championships','cup','Y','cup-link')}
+      ${button('exhibit','Race the Mako','aircraft','X','cup-link mako-link')}
       <div class="shortcuts">
         ${button('map','Island map','map','M','bare')}
         ${button('garage','Garage','garage','G','bare')}
@@ -173,7 +174,7 @@ export function mapCard(d:Drive,a:Atlas){
       <p>${exercise}</p>
       <div class="specs">${stats(optDistance(airfield.right-airfield.left,d.career),'Runway')}${stats(best?jumpDistance(best,d.career):'—','Best jump')}${next?stats(jumpDistance(next.metres,d.career,0),'+'+credits(next.reward)+' kr at'):stats('3 / 3','Jump prizes')}</div>
       </div>
-      <div class="map-actions">${forward('skidpad','Drive the skidpad')}<div class="practice-pair">${button('runway','Runway','travel','','secondary','Runway · 400 m timed sprint')}${button('jumps','Dirt jumps','rally')}</div>${button('route','Route to entrance','guide','','subtle')}${clear}</div>`
+      <div class="map-actions">${forward('skidpad','Drive the skidpad')}<div class="practice-pair">${button('runway','Runway','travel','','secondary','Runway · 400 m timed sprint')}${button('jumps','Dirt jumps','rally')}</div>${button('exhibit','Race the Mako','aircraft','','secondary mako-link')}${button('route','Route to entrance','guide','','subtle')}${clear}</div>`
   }
   if(a.exploring){
     const p=d.places[a.selectedSpot]
@@ -284,6 +285,7 @@ export function pause(d:Drive,pad:boolean,help=false){
     <p>Race a ghost in Time Trials ${pad?'from Championships':'with U'}. Finish races to earn kroner for new cars. Open Championships ${pad?'from Pause':'with Y'} to compete for driver and team titles. Points are 10, 7, 5, 3, 2 and 1.</p>
     <p>Open Explore ${pad?'on the map':'with L'} to find ${d.places.length} landmarks. Each discovery earns 450 kr. Visit race starts and landmarks to unlock fast travel.</p>
     <p>Open the Garage and press ${pad?'Y':'T'} to tune a car for road, gravel or slides. Test a setup before you buy. Time trials use the factory setup.</p>
+    <p>Choose Race the Mako at Rønne Airfield or press X on the title screen. Take the right turn past the hangars and beat the jet to Boderne. Your first win in each car earns an extra 1,200 kr.</p>
     <p>Press X on the island map for a Quick race. Pick a finish, choose a route and set the grid. Follow closely on straights for a slipstream, then pull out to pass.</p>
     <p>Press ${pad?'LB':'Backspace'} in a race to rewind. Pick your moment and press ${pad?'A':'Enter'} to drive again. Time trials run without rewind.</p>
     <p>Press ${pad?'Y':'V'} on a result screen to watch the replay. ${pad?'A':'Space'} pauses and ${pad?'Y':'C'} changes cameras. Press ${pad?'LB':'X'} to follow the aircraft. In Settings, choose Air show for Invasion, Flypast or Off.</p>

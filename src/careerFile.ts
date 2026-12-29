@@ -32,6 +32,14 @@ export function readCareer(text:string,drive:Pick<Drive,'events'|'places'>):Prog
   if(raw.chainBest!==undefined&&raw.chainBest!==p.chainBest)throw new Error('Invalid skill record')
   if(raw.challenges!==undefined&&(!raw.challenges||typeof raw.challenges!=='object'||Array.isArray(raw.challenges)||
     Object.keys(raw.challenges).some(id=>!Object.hasOwn(p.challenges,id)||p.challenges[id]!==raw.challenges[id])))throw new Error('Invalid challenge record')
+  if(raw.mako!==undefined){
+    if(!raw.mako||typeof raw.mako!=='object'||Array.isArray(raw.mako))throw new Error('Invalid exhibition results')
+    for(const id of Object.keys(raw.mako)){
+      const saved=p.mako[id as typeof p.owned[number]]
+      if(!Object.hasOwn(p.mako,id)||!saved||saved.best!==raw.mako[id]?.best||saved.medal!==raw.mako[id]?.medal)
+        throw new Error('Invalid exhibition result')
+    }
+  }
   const events=new Map(drive.events.map(e=>[e.id,e]))
   if(raw.position!==null&&(!p.position||Math.abs(p.position.heading)>1e8))throw new Error('Invalid location')
   if(raw.spots.some((id:unknown)=>!drive.places.some(l=>l.id===id))||

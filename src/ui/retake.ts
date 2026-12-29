@@ -97,7 +97,8 @@ export class RetakePanel {
     const frame=this.tape.sample(time)
     if(changed){
       this.draw()
-      setText(el('rt-place'),frame.place+' / '+frame.entrants.length)
+      const jet=this.tape.jetFinish
+      setText(el('rt-place'),jet?'Jet '+formatTime(jet,1):frame.place+' / '+frame.entrants.length)
       setText(el('rt-speed'),optSpeed(frame.car.speed,this.career)+' '+this.career.options.units)
     }
     const cut=this.changed||frame.cut

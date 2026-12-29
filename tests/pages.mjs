@@ -80,7 +80,7 @@ assert.equal(ids.size,0)
 assert.equal(cursor,blocks.length)
 for(const name of ['cars/rolling.webp','cars/soiling.webp','world/hedgerow.webp','world/swell.webp',
     'flight/liveries.webp','flight/plumes.webp','defence/felt.webp','flotilla/deck.webp',
-    'season/svaneke.webp','season/coast.webp','season/wild.webp','season/stone.webp','season/gp.webp']){
+    'season/svaneke.webp','season/runway.webp','season/coast.webp','season/wild.webp','season/stone.webp','season/gp.webp']){
   const bytes=readFileSync(resolve(root,name))
   assert.equal(bytes.toString('ascii',8,12),'WEBP',name)
 }

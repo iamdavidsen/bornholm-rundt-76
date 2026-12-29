@@ -90,7 +90,7 @@ export class Retakes{
   private readonly strip=new StateStrip()
   private readonly frames:Moment[]=[]
   private readonly session:Session
-  constructor(private drive:Drive,private clock:IslandClock,private air:Airspace){
+  constructor(private drive:Drive,private clock:IslandClock,private air?:Airspace){
     const session=this.session=drive.session!
     const strip=this.strip
     strip.add(session)
@@ -105,6 +105,8 @@ export class Retakes{
       for(const w of car.wheels)strip.add(w)
       if(entry.pace)strip.add(entry.pace,['opponent'])
     }
+    // The exhibition jet is sampled directly from the race clock.
+    if(!air)return
     for(const object of [air,air.gate,air.ready,air.stats,...air.cursors])strip.add(object)
     for(const craft of air.aircraft)strip.add(craft,['goal','pursuit'])
     for(const shot of air.shots){
@@ -136,7 +138,7 @@ export class Retakes{
     f.top=p.topSpeed
     f.damage=b.down.length
     f.active=b.active.map(strike=>({...strike}))
-    f.hits=this.air.hits.slice()
+    f.hits=this.air?.hits.slice()??[]
     f.hazard=s.missed||s.offCourse>.25||s.wrongWay>.35||s.impact>2.8
     f.gate=s.player.next
   }
@@ -146,11 +148,12 @@ export class Retakes{
     while(i>0&&this.at(i).elapsed>elapsed+1e-8)i--
     return i
   }
-  resume(index:number,tape:RaceTape,sky:SkyReplay){
+  resume(index:number,tape:RaceTape,sky?:SkyReplay){
     if(!this.ready||!Number.isInteger(index)||index<0||index>=this.length)return
     const d=this.drive,r=this.session,frame=this.at(index)
     if(frame.elapsed<tape.start||frame.elapsed>tape.end+.2)return
-    const previous=sky.sample(frame.elapsed,true),a=this.air
+    if(this.air&&!sky)return
+    const previous=sky?.sample(frame.elapsed,true),a=this.air
     this.last=this.first+index
     this.strip.read(this.last%slots)
     // An AI finisher may be back on the road. Preserve the original
@@ -167,6 +170,7 @@ export class Retakes{
     d.notice=null
     this.clock.seconds=frame.seconds
     d.island.setConditions(this.clock.sample())
+    if(!a){tape.branch();return frame.time}
     a.hits.length=a.cues.length=a.targets.length=0
     a.hits.push(...frame.hits)
     for(const craft of a.aircraft){
@@ -181,7 +185,7 @@ export class Retakes{
       copyWake(s.wake,old&&Math.abs(old.born-s.born)<.002?old.wake:undefined)
     }
     tape.branch()
-    sky.branch(frame.elapsed,a)
+    sky!.branch(frame.elapsed,a)
     return frame.time
   }
 }

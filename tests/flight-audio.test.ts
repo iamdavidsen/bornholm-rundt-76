@@ -60,6 +60,16 @@ test('retarded position remains continuous at 30, 60 and 120 fps, including a fr
   }
 })
 
+test('a microphone climbing alongside its subject keeps pitch and speed matched',()=>{
+  const a=new Flyby()
+  for(let i=0;i<=60;i++)a.record(i/60,{...jet,x:0,y:earHeight+30+40*i/60,vy:40})
+  const ear={...listener,y:40,vy:40}
+  assert.ok(a.sample(1,ear,0))
+  assert.ok(Math.abs(a.pitch-1)<.00001&&Math.abs(a.radial)<.001)
+  assert.ok(a.sample(1,{...ear,vy:0},0))
+  assert.ok(a.pitch<.91&&a.radial>39.9)
+})
+
 test('inbound rocket overrun stays finite and an obstructing hill darkens ground crews',()=>{
   const a=new Flyby()
   for(let i=0;i<60;i++)a.record(i/60,{...jet,x:531-354*i/60,vx:-354})

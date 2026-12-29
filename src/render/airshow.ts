@@ -5,6 +5,8 @@ import {Hangar,loadSquadron} from './hangar'
 import {Defence} from './defence'
 import {Flotilla} from './flotilla'
 import {SkyFire} from './skyfire'
+import {MakoVisual} from './makoVisual'
+import type {MakoFrame} from './makoFrame'
 import {eclipse} from './lighting'
 import {foldShield,liftHeight,openDoors} from '../world/taxi'
 import type {SkyFrame} from '../world/conditions'
@@ -31,6 +33,7 @@ export class AirShow{
   defence?:Defence
   private playback?:Defence
   private effects?:SkyFire
+  private mako?:MakoVisual
   readonly spill=new T.PointLight(0xffcd86,0,85,2)
   private loading?:Promise<void>
   private patrols?:Promise<void>
@@ -51,7 +54,7 @@ export class AirShow{
         const wing=this.hangar=new Hangar(data,this.air)
         wing.group.visible=false
         this.stage.scene.add(wing.group)
-        this.effects=new SkyFire(this.stage.scene,this.spill)
+        this.effects??=new SkyFire(this.stage.scene,this.spill)
       }).catch(e=>{this.retry=this.time+10;this.loading=undefined;console.warn('Flight assets',e)})
     }
     if(mode===2&&!this.patrols){
@@ -62,11 +65,40 @@ export class AirShow{
       }).catch(e=>{this.retry=this.time+15;this.patrols=undefined;console.warn('Island patrols',e)})
     }
   }
-  update(dt:number,car:Listener,sky:SkyFrame,camera:T.PerspectiveCamera,mode:AirMode,show:boolean,tier:number,recorded?:Airspace|null){
-    if(recorded!==undefined)mode=recorded?.mode??0
+  /** Await before entering the exhibition. The featured aircraft is required,
+   * so unavailable flight assets reject here, even with ambient flights off.
+   * Preparing a model does not make it visible or start the island battle. */
+  async exhibit(){
+    const data=await aircraft()
+    if(this.mako)return
+    this.effects??=new SkyFire(this.stage.scene,this.spill)
+    this.mako=new MakoVisual(data)
+    this.stage.scene.add(this.mako.jet)
+  }
+  /** Pass the same sampled Mako frame to camera, renderer and audio during
+   * the exhibition. The first ordinary frame restores the ambient flight. */
+  update(dt:number,car:Listener,sky:SkyFrame,camera:T.PerspectiveCamera,mode:AirMode,show:boolean,tier:number,recorded?:Airspace|MakoFrame|null){
     this.time+=dt
-    if(mode&&this.time>=this.retry)this.preload(mode)
     eclipse.value.w=0
+    if(recorded&&'route' in recorded){
+      if(this.hangar)this.hangar.group.visible=false
+      if(this.defence)this.defence.group.visible=false
+      if(this.playback)this.playback.group.visible=false
+      this.flotilla.hide()
+      this.stage.field.doors(0)
+      if(!show&&this.mako){
+        const range=this.stage.sky.visibility
+        this.mako.update(recorded,camera,range)
+        this.effects?.update(recorded,camera,sky,range,tier)
+      }else{
+        if(this.mako)this.mako.jet.visible=false
+        this.effects?.hide()
+      }
+      return
+    }
+    if(this.mako)this.mako.jet.visible=false
+    if(recorded!==undefined)mode=recorded?.mode??0
+    if(mode&&this.time>=this.retry)this.preload(mode)
     const active=!!mode&&!show
     if(this.hangar)this.hangar.group.visible=active
     if(active&&mode===2&&recorded&&this.defence&&!this.playback){

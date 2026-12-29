@@ -26,7 +26,7 @@ if(monitor){
   const filename='artifacts/'+out+'-usage.csv'
   const read=(name)=>{try{return readFileSync(name,'utf8')}catch{return ''}}
   const stat=k=>+read('/sys/class/drm/card'+(process.env.GPU_INDEX||1)+'/device/'+k)
-  writeFileSync(filename,'time,availMB,busy,vramMB,gttMB,fps,heapMB,geos,tex,gameTime,scale,tier,paint\n')
+  writeFileSync(filename,'time,availMB,busy,vramMB,gttMB,fps,heapMB,geos,tex,gameTime,scale,tier,paint,metres,resets,newFrames,frameMs,over25,maxMs\n')
   let row=[],pending=false
   const born=Date.now()
   page.on('crash',()=>console.error('Page crashed after',Math.round((Date.now()-born)/1000),'seconds'))
@@ -37,8 +37,19 @@ if(monitor){
         const g=window.game
         if(!g)return []
         const r=g.stage.renderer.info, q=g.quality, sample=window.samples?.at(-1)
+        // Keep a rolling record on disk even if a long test is interrupted.
+        const frames=window.samples??[],start=window.lastReport??0
+        let elapsed=0,long=0,worst=0
+        for(let i=start;i<frames.length;i++){
+          const dt=frames[i][1]
+          elapsed+=dt
+          if(dt>25)long++
+          worst=Math.max(worst,dt)
+        }
+        window.lastReport=frames.length
         return [Math.round(q.fps),Math.round(performance.memory.usedJSHeapSize/1e6),r.memory.geometries,r.memory.textures,
-          g.drive.session?.elapsed.toFixed(2),q.scale.toFixed(3),q.tier,sample?.[3]?.toFixed(1)]
+          g.drive.session?.elapsed.toFixed(2),q.scale.toFixed(3),q.tier,sample?.[3]?.toFixed(1),
+          sample?.[9]?.toFixed(2),g.drive.session?.player.resets,frames.length-start,elapsed.toFixed(1),long,worst.toFixed(1)]
       }).then(val=>row=val).catch(()=>{}).finally(()=>{pending=false})
     }
     const cpu=+read('/proc/meminfo').match(/MemAvailable:\s*(\d+)/)?.[1]
@@ -57,9 +68,12 @@ try{
     await page.evaluate(async({id,view,tier,res,override})=>{
       const g=window.game,d=g.drive
       const {Driver}=await import('/src/race/ai.ts')
-      const e=d.events.find(e=>e.id===id)
-      d.career.data.visited.push(id)
-      if(!d.travel(e))throw Error('Travel failed')
+      const e=id==='mako'?d.exhibition:d.events.find(e=>e.id===id)
+      if(!e)throw Error('Unknown event '+id)
+      if(!e.special){
+        d.career.data.visited.push(id)
+        if(!d.travel(e))throw Error('Travel failed')
+      }
       Object.assign(d.career.options,{view,quality:tier,resolution:res})
       if(override)d.career.data.skies[id]=override
       else delete d.career.data.skies[id]
@@ -68,8 +82,9 @@ try{
       g.screenTo('brief')
       await g.begin()
       g.hud.toggleStats()
-      const race=d.session,pace=new Driver(e.line,4,.72,g.island.ground)
-      g.inputOverride=()=>pace.update(d.car,race.player.s,race.cars,race.player.s)
+      const race=d.session,pace=new Driver(e.line,4,id==='mako'?.5:.72,g.island.ground)
+      const launch={throttle:1,brake:0,steer:0,handbrake:false}
+      g.inputOverride=()=>race.grid?launch:pace.update(d.car,race.player.s,race.cars,race.player.s)
       const q=window.samples=[], check=g.quality.check.bind(g.quality)
       let sim=0,paint=0
       for(const field of ['simulation','render']){
@@ -118,5 +133,6 @@ try{
     assert.equal(errors.length,0)
     assert.ok(report.distance>0)
     if(id==='rundt')assert.equal(report.entrants,20)
+    if(id==='mako')assert.equal(report.entrants,1)
   }
 }finally{clearInterval(poll);await browser.close()}

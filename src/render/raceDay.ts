@@ -254,16 +254,17 @@ class Works {
   poles(p:RoutePoint,race:Race,style:'entry'|'control'){
     this.locate(p)
     const b=this.body,entry=style==='entry',cross=!!p.offRoad
+    const mako=entry&&race.special?.kind==='mako'
     const radius=p.width*.5+(cross?2.54:.785)
     for(const side of signs){
       const x=side*radius,y=b.ground(x)
-      const h=cross?5.12:entry?4.07:3.85,w=cross?.946:entry?.909:.753
+      const h=mako?6.32:cross?5.12:entry?4.07:3.85,w=mako?1.27:cross?.946:entry?.909:.753
       const base=y+(cross?1.13:.909)
       this.transponder(x,y,side)
       b.box(x,y+h*.5+.55,0,.109,h+1,.108,steel)
-      this.board(x,base+.5*h,w,h,entry?race.kind:cross?'crossControl':'control')
+      this.board(x,base+.5*h,w,h,mako?'mako':entry?race.kind:cross?'crossControl':'control')
       b.box(x,base+h+.146,0,w+.124,.23,.265,navy)
-      b.box(x,base+h+.137,.151,w*.88,.123,.062,entry?0xffb232:cross?0xf56daa:0xdeff5c,1.56)
+      b.box(x,base+h+.137,.151,w*.88,.123,.062,mako?0x87e3db:entry?0xffb232:cross?0xf56daa:0xdeff5c,1.56)
       b.box(x,base+h+.137,-.151,w*.88,.123,.062,ivory,1.36)
       b.box(x,base+h+.29,0,w+.166,.052,.364,steel)
       if(entry){
@@ -499,6 +500,11 @@ export class RaceDay {
     this.obstacles=drive.obstacles
     const race=drive.session,car=review?.car??drive.car
     if(!race){
+      const flight=drive.exhibition
+      if(!drive.trial&&distSq(car,flight.marker)<358**2){
+        // Stand outside the runway edges, clear of the 400 m practice sprint.
+        this.show('mako/entry',works=>works.poles({...sample(flight.line,0,-9),width:46},flight,'entry'))
+      }
       for(const event of drive.events)if(distSq(car,event.marker)<358**2){
         this.show(event.id+'/entry',works=>works.poles(event.marker,event,'entry'))
       }
@@ -508,7 +514,12 @@ export class RaceDay {
       const start=3+(field-1)*3.94+(field<4?12.42:6.96)
       const active=next===0||(next===1&&t<24)
       if(active&&distSq(car,event.marker)<(start+254)**2){
-        this.show(id+'/launch/'+field,works=>works.portal(event,sample(line,start),'start'),t)
+        this.show(id+'/launch/'+field,works=>{
+          const arch=sample(line,start)
+          // Keep the near support clear of the driver's view of runway 29.
+          if(event.special?.kind==='mako')arch.width=13.8
+          return works.portal(event,arch,'start')
+        },t)
       }
       for(let j=Math.max(0,next-1);j<Math.min(gates.length,next+2);j++){
         const point=gates[j]
