@@ -1,3 +1,4 @@
+import {podium} from './podium'
 import type {Drive} from '../race/drive'
 import {categories,type Event as RaceEvent} from '../race/events'
 import {maxGhostBytes,signed,readGhost,writeGhost,type GhostRun} from '../race/ghost'
@@ -184,23 +185,17 @@ export class Trials{
     const note=!run?'Only runs under 40 minutes can be saved.':!this.files.persistent?
       'Run held in memory. Export it before closing this page.':this.saving?'Saving your best run…':pb?
       'Best run saved on this browser.':'Your earlier best stays on this browser.'
-    return `<div class="veil"></div><div class="dialog trial-sheet">
-      <div class="kicker">${bars} ${s.event.name} &nbsp; / &nbsp; ${this.drive.career.car.model}</div>
-      <h2>${headline}</h2>
-      <div class="trial-body summary">
-        <section><div class="trial-final"><h3>${stamp(q.time)}</h3>${target?compare(q.time-target.time):''}</div>
-          <div class="trial-sector"><small>Sector</small><small>Time</small>${target?`<small>${watch.guest?'vs guest':'vs best'}</small>`:''}</div>
-          ${sectors(watch)}
-          <div class="trial-best"><small>Personal best</small><b>${stamp(this.record?.time??q.time)}</b></div>
-        </section>
-        <section>
-          <p>${note}</p>
-          ${button('replay',target||run?'Race again':'Try again','reset','Enter','primary')}
+    return podium(this.drive,{
+      heading:headline,accent:'var(--turq)',
+      note:target?compare(q.time-target.time)+(watch.guest?' to guest':' to best'):'Solo run',
+      results:`<div class="trial-sector"><small>Sector</small><small>Time</small>${target?`<small>${watch.guest?'vs guest':'vs best'}</small>`:''}</div>
+        ${sectors(watch)}
+        <div class="trial-best"><small>Personal best</small><b>${stamp(this.record?.time??q.time)}</b></div>
+        <p>${note}</p>`,
+      actions:`${button('replay',target||run?'Race again':'Try again','reset','Enter','primary')}
         ${button('watch','Watch replay','cameraView','V')}
-          ${run?button('sendRun','Export this run','save'):''}
-          <div class="shortcuts">${button('trialSetup','Time trials','watch','','bare')}${button('finish','Free roam','exit','Esc','bare')}</div>
-        </section>
-      </div>
-    </div>`
+        ${run?button('sendRun','Export this run','save','','bare'):''}
+        ${button('trialSetup','Time trials','watch','','bare')}${button('finish','Free roam','exit','Esc','bare')}`
+    })
   }
 }

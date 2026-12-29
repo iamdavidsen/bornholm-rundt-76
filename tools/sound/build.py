@@ -2,13 +2,14 @@
 
 Run from the root of the project after the film audio sessions are present:
     .venv-bornholm/bin/python -B game/tools/sound/build.py
-Only the two new PCM files and src/audio/bank.ts are game runtime inputs.
+Publishes the FLAC banks, matching PCM fallbacks and src/audio/bank.ts.
 """
 from pathlib import Path
 import math
 import os
 import sys
 import json
+from lossless import rebuild
 
 os.environ['OPENBLAS_NUM_THREADS'] = '1'
 GAME = Path(__file__).resolve().parents[2]
@@ -109,6 +110,7 @@ class Atlas:
         dither=(RNG.random(y.shape,dtype=F)-RNG.random(y.shape,dtype=F))/65536
         path = PUBLIC / (self.name+'.wav')
         sf.write(path,y+dither,self.rate,subtype='PCM_16')
+        rebuild(path)
         print(f'{path.name}: {len(self.table)} clips, {len(y)/self.rate:.2f} s, {path.stat().st_size/1e6:.3f} MB')
         return path.stat().st_size
 

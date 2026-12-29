@@ -1,3 +1,4 @@
+import {binary} from '../assets'
 import * as T from 'three/webgpu'
 import {attribute,dot,fract,mix,positionGeometry,positionWorld,screenCoordinate,smoothstep,texture,uniform,vec2} from 'three/tsl'
 import type {Drive} from '../race/drive'
@@ -69,13 +70,7 @@ class MotorPool {
   }
 }
 
-async function unpack(){
-  const response=await fetch('./defence/patrol.bin.gz')
-  if(!response.ok)throw Error('Missing patrol models')
-  const data=await response.arrayBuffer()
-  if(new Uint8Array(data)[0]!==31)return data
-  return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-}
+const unpack=()=>binary('./defence/patrol.bin.gz')
 
 // Upper return section and contact run measured from the tracked rig. The
 // lower links move backwards relative to the chassis so they grip the earth.

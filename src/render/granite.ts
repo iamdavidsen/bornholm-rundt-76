@@ -1,3 +1,4 @@
+import {binary} from '../assets'
 import * as T from 'three/webgpu'
 import {attribute,texture,mix,vec2,vec3,vec4,smoothstep,normalWorldGeometry,positionWorld,
   cameraViewMatrix,normalView,normalFlat,positionLocal,faceDirection} from 'three/tsl'
@@ -9,13 +10,7 @@ import {decodeStone,type Exposure} from './cliff'
 import {worldLocked} from './still'
 
 async function geology(){
-  const raw=await fetch('./world/stone.bin.gz')
-  if(!raw.ok)throw Error('Cannot load the Hammer granite.')
-  const packed=await raw.arrayBuffer()
-  const data=new Uint8Array(packed)[0]===31
-    ?await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-    :packed
-  return decodeStone(data)
+  return decodeStone(await binary('./world/stone.bin.gz'))
 }
 
 function layers(exposure:Exposure){

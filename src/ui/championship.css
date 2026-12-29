@@ -50,11 +50,6 @@
 .cup-round.next{background:#e2f6ff0b;box-shadow:inset 3px 0 var(--accent)}
 .cup-round.next .route-badge,.cup-round.next small{color:var(--accent);opacity:1}
 .cup-go{margin-top:.86rem}
-.cup-finish{width:min(68rem,94vw);border-top-color:var(--accent)}
-.cup-finish h2{margin:.65rem 0 1.85rem}
-.cup-finish p{font-size:.72rem;color:var(--muted);margin-top:.7rem}
-.cup-verdict{display:grid;grid-template-columns:1.37fr 1fr;align-items:center;gap:3.18rem}
-.cup-verdict .earnings .bare{margin-top:.65rem;width:100%}
 .league{font-variant-numeric:tabular-nums}
 .league-top{font-size:.63rem;letter-spacing:.119em;color:var(--muted);padding:.28rem .7rem .44rem}
 .league-driver{display:grid;grid-template-columns:1.5rem 2.44rem 1fr 1.32fr 2rem 1.72rem;align-items:center;gap:.68rem;border-top:1px solid var(--line);padding:.34rem .66rem;min-height:2.32rem;font-size:.86rem}
@@ -93,9 +88,8 @@
   .league-driver small{font-size:.58rem}
 }
 @media(max-width:750px),(max-aspect-ratio:1/1){
-  .cup-overview,.cup-verdict{grid-template-columns:100%;gap:1rem}
+  .cup-overview{grid-template-columns:100%;gap:1rem}
   .cup-entry{padding:0;border-left:0}
-  .cup-finish h2{font-size:2.33rem}
   .cup-room .pane-title .kicker,.cup-title b span{display:none}
   .cup-title h2{font-size:min(7.21vw,3rem)}
   .cup-title b{font-size:1.14rem}
@@ -108,7 +102,6 @@
   .cup-round{min-height:3.32rem;padding-block:.36rem}
   .cup-sky{font-size:.69rem!important;gap:.28rem}
   .cup-round b{font-size:.86rem}
-  .cup-verdict .earnings{margin-top:.4rem}
   .league-driver{grid-template-columns:1.25rem 2.44rem 1fr 2.1rem 2.1rem}
   .league-driver small{display:none}
   .cup-entry .kicker{letter-spacing:.02em;gap:.34rem}

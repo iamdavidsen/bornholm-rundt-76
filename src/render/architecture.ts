@@ -7,6 +7,7 @@ import { attribute, materialColor, materialEmissive, mix, positionLocal, texture
 import { twilight } from './lighting'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { binary, buildings, compressedSite } from '../assets'
 import { activeView } from './visibility'
 import { worldLocked } from './still'
 
@@ -218,10 +219,12 @@ export async function loadArchitecture(
   const batches: Batch[] = []
   const shells: Batch[] = []
   const models = new Map<ArchitectureName, Model>()
+  const pack = compressedSite ? binary(base+'blocks.bin.gz').then(buildings) : undefined
   const [material, loaded] = await Promise.all([
     shared,
     Promise.all(Array.from(counts, async ([name, count]) => {
-      const data = await loader.loadAsync(marketAsset(name + '.glb'))
+      const data = pack ? await loader.parseAsync((await pack).get(name)!,base)
+        : await loader.loadAsync(marketAsset(name + '.glb'))
       return { name, count, data }
     })),
   ])

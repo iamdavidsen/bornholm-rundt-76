@@ -43,11 +43,16 @@ try{
         const game=new GameAudio(),fallback=new GameAudio()
         const car=new Car().reset(1200,8000,0)
         const mic={x:car.x,y:2,z:car.z,vx:0,vz:0,heading:0}
-        let ogg=true
+        let pcmOnly=false
         window.fetch=(url,...options)=>{
           const name=String(url).split('/').pop()
           files.push(name)
-          if(!ogg&&name.endsWith('.ogg'))return Promise.reject(Error('Opus unavailable'))
+          if(pcmOnly){
+            if(name.endsWith('.ogg'))return Promise.reject(Error('Opus unavailable'))
+            if(name==='island.flac')return Promise.resolve(new Response(null,{status:404}))
+            // Successful fetch but unreadable data exercises the decoder fallback.
+            if(name==='paddock.flac')return Promise.resolve(new Response('unreadable'))
+          }
           return request(url,...options)
         }
         try {
@@ -73,7 +78,7 @@ try{
           game.replay(car,[],mic,1,true)
           if(game.venues.busy||game.venues.active.length)throw Error('Stale harbour during replay')
           game.dispose()
-          ogg=false
+          pcmOnly=true
           await fallback.resume()
           fallback.update(car)
           if(!fallback.mix?.driver||fallback.venues)throw Error('PCM-only playback failed')
@@ -291,8 +296,8 @@ try{
   })
   await page.click('button')
   const files=await page.evaluate(()=>window.unlocked)
-  assert.deepEqual(files,['paddock.wav','island.wav','rain.ogg','venues.ogg',
-    'paddock.wav','island.wav','rain.ogg'])
+  assert.deepEqual(files,['paddock.flac','island.flac','rain.ogg','venues.ogg',
+    'paddock.flac','island.flac','rain.ogg','island.wav','paddock.wav'])
   if(process.argv.includes('--course'))for(const id of ['harbour','rundt']){
     const {audio,...r}=await page.evaluate(opts=>window.course(opts),{id,save:!!out})
     if(audio)await writeFile(join(out,id+'.wav'),Buffer.from(audio,'base64'))

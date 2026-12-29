@@ -1,3 +1,4 @@
+import {payout,podium} from './podium'
 import type {Drive} from '../race/drive'
 import type {Career} from '../profile'
 import {difficulty} from '../profile'
@@ -99,23 +100,15 @@ export function cupResult(d:Drive){
   const place=drivers.findIndex(d=>d.id===entry.driver)+1
   const team=teams[0].name===VEHICLES[entry.driver].team
   const achievement=place===1?'Champion':team?'Team champions':ordinal(place)+' overall'
-  const payout=(text:string,amount:number)=>`<div><span>${text}</span><b>${money(amount)}</b></div>`
-  return `<div class="veil"></div><div class="dialog cup-finish" style="--accent:${cup.tint}">
-    <div class="pane-title"><div class="kicker">${bars} ${cup.name} &nbsp; / &nbsp; ${done?'Final standings':'Round '+entry.rounds.length+' of '+cup.events.length}</div>${bank(d.career)}</div>
-    <h2>${done?achievement:q.place===1?'Round victory':ordinal(q.place)+' place'}</h2>
-    <div class="cup-verdict">
-      <div>${league(cup,entry)}
-        <p>${done?'Ties go to the most wins, then the better finish in the last round.':'Order at your finish. The next grid starts in reverse order.'}</p>
-      </div>
-      <div class="earnings"><small>${s.event.name} &nbsp; / &nbsp; ${ordinal(q.place)}</small><h3>${stamp(q.time)}</h3>
-        ${payout('Race payout',q.base)}
-        ${done&&place===1?payout('Driver title',cup.prize):''}
-        ${done&&team?payout('Team title',teamPrize(cup)):''}
-        <div class="pay-total"><span>Total</span><b>+${money(q.total)}</b></div>
-        ${button('nextRound',done?'Championships':'Next round','arrow','Enter','primary')}
-        ${button('watch','Watch replay','cameraView','V')}
-        ${button('finish','Free roam','exit','Esc','bare')}
-      </div>
-    </div>
-  </div>`
+  return podium(d,{
+    accent:cup.tint,
+    heading:done?achievement:q.place===1?'Round victory':ordinal(q.place)+' place',
+    label:`${cup.name} &nbsp; / &nbsp; ${done?'Final standings':'Round '+entry.rounds.length+' of '+cup.events.length}`,
+    note:`${s.event.name} &nbsp; / &nbsp; ${ordinal(q.place)}`,
+    results:`${league(cup,entry)}
+      <p>${done?'Ties go to the most wins, then the better finish in the last round.':'Order at your finish. The next grid starts in reverse order.'}</p>`,
+    pay:(done&&place===1?payout('Driver title',cup.prize):'')+(done&&team?payout('Team title',teamPrize(cup)):''),
+    actions:`${button('nextRound',done?'Championships':'Next round','arrow','Enter','primary')}
+      ${button('watch','Watch replay','cameraView','V')}${button('finish','Free roam','exit','Esc','bare')}`
+  })
 }

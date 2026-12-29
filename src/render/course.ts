@@ -88,10 +88,10 @@ export class Course {
     this.group.add(this.raceDay.group,this.guides.mesh)
     scene.add(this.group)
   }
-  update(drive:Drive,_time:number,visible:boolean,review?:Review){
+  update(drive:Drive,_time:number,visible:boolean,review?:Review,finishPhoto=false){
     this.group.visible=visible
     if(!visible)return
-    this.raceDay.update(drive,review)
+    this.raceDay.update(drive,review,finishPhoto)
     this.guides.mesh.visible=false
     if(review||!drive.career.options.racingLine)return
     const race=drive.session,guide=drive.guide

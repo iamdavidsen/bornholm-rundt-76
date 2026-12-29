@@ -1,3 +1,4 @@
+import {binary} from '../assets'
 import * as T from 'three/webgpu'
 import type {Copse,Flora,Plant} from '../world/flora'
 import type {Island} from '../world/terrain'
@@ -180,14 +181,11 @@ class Batch {
 }
 
 export async function makeGrove(flora:Flora,island?:Island){
-  const [materials,metadata,packed]=await Promise.all([
+  const [materials,metadata,data]=await Promise.all([
     makeTreeMaterials(),
     fetch('./world/grove.json').then(r=>r.json() as Promise<Tree[]>),
-    fetch('./world/trees.bin.gz').then(r=>r.arrayBuffer())
+    binary('./world/trees.bin.gz')
   ])
-  const data=new Uint8Array(packed)[0]===31
-    ?await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-    :packed
   const group=new T.Group()
   group.name='Bøg, fyr og krat'
   const templates=nearModels(data)

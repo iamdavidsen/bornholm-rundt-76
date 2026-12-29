@@ -253,6 +253,16 @@ export class Furniture {
     this.index(p)
     return p
   }
+  /** A snapshot of props whose swept reach intersects a horizontal disc.
+   * Position is the centre of mass, including for displaced street lights. */
+  nearby(x:number,z:number,radius:number):readonly Readonly<Prop>[]{
+    const found:Prop[]=[],r=radius+3.32
+    for(let i=(x-r)>>5;i<=(x+r)>>5;i++)for(let j=(z-r)>>5;j<=(z+r)>>5;j++){
+      const list=this.cells.get(i+j*1024)
+      if(list)for(const p of list)if((p.position.x-x)**2+(p.position.z-z)**2<=(radius+p.shape.reach)**2)found.push(p)
+    }
+    return found
+  }
   solve(car:Car){
     if(!this.cells.size)return 0
     const c=Math.cos(car.heading),s=Math.sin(car.heading)

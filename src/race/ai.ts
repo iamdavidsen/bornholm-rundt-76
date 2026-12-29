@@ -495,10 +495,14 @@ export class Driver {
     const sand = this.notes.surface[here.index] === 'sand' ? .93 : 1
     this.targetSpeed = Math.min(plan * linePace * sand, this.speedLimit)
     if (conditions && (conditions.mist || rain || conditions.night)) {
-      // Half-contrast distance from the atmosphere, with a shorter reach
-      // under lamps. Allow half a second to react before using the brakes.
+      // Drivers can read the next reflectors farther ahead with experience.
+      // Combine low contrast and short lamp reach as overlapping sight limits.
+      // On a clear night this allows ~260–330 m to react and brake instead
+      // of forcing every class down to fog pace on unbroken straights.
       const {mist, night} = conditions
-      const sight = 1 / (1 / 600 + .008 * mist ** 1.5 + .0021 * rain + .0057 * night ** 3)
+      const haze = .008 * mist ** 1.5 + .0021 * rain
+      const dark = (.0022 - .00085 * this.difficulty) * night ** 3
+      const sight = 1 / (1 / 600 + Math.sqrt(haze * haze + dark * dark))
       const decel = 6.7 * weatherGrip('asphalt', damp, rain)
       const safe = Math.sqrt(2 * decel * sight + (.5 * decel) ** 2) - .5 * decel
       this.targetSpeed = Math.min(this.targetSpeed, safe * (.8 + .2 * pace))

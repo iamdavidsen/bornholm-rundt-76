@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { Car } from '../src/drive/physics'
 import { bearing, weights } from '../src/audio/motor'
@@ -37,13 +38,13 @@ test('engine bandwidth crossfades conserve power in each open and closed intake 
   }
 })
 
-test('local audio slices are in bounds, independently padded and under 16 MB for ten distinct engines', () => {
-  let total = 0
+test('lossless driving banks match the PCM fallbacks and fit all ten cars and weather in 11 MB', () => {
+  let total = 0, fallback = 0
   for (const [bank,channels,hz,table] of [
     ['paddock',1,32000,dryClips],['island',2,24000,stereoClips]
   ] as const) {
     const wav=readFileSync(new URL('../public/sound/'+bank+'.wav',import.meta.url))
-    total+=wav.length
+    fallback+=wav.length
     assert.equal(wav.toString('ascii',0,4),'RIFF')
     assert.equal(wav.toString('ascii',8,12),'WAVE')
     assert.equal(wav.readUInt16LE(22),channels)
@@ -51,6 +52,20 @@ test('local audio slices are in bounds, independently padded and under 16 MB for
     assert.equal(wav.readUInt16LE(34),16)
     const length=wav.readUInt32LE(40)/(channels*2)
     assert.equal(length*channels*2+44,wav.length)
+    const flac=readFileSync(new URL('../public/sound/'+bank+'.flac',import.meta.url))
+    total+=flac.length
+    assert.ok(flac.length<wav.length && flac.length<8_000_000)
+    assert.equal(flac.toString('ascii',0,4),'fLaC')
+    assert.equal(flac[4]&127,0)
+    assert.equal(flac.readUIntBE(5,3),34)
+    // FLAC STREAMINFO reports rate, channels, bit depth and sample count
+    // in one 64-bit word, followed by the checksum of interleaved PCM.
+    const info=flac.readBigUInt64BE(18)
+    assert.equal(info>>44n,BigInt(hz))
+    assert.equal((info>>41n)&7n,BigInt(channels-1))
+    assert.equal((info>>36n)&31n,15n)
+    assert.equal(info&((1n<<36n)-1n),BigInt(length))
+    assert.deepEqual(flac.subarray(26,42),createHash('md5').update(wav.subarray(44)).digest())
     let end=0
     for (const [start,count] of Object.values(table)) {
       assert.ok(start>end && count>0 && start+count<length)
@@ -59,6 +74,7 @@ test('local audio slices are in bounds, independently padded and under 16 MB for
   }
   const storm=readFileSync(new URL('../public/sound/rain.ogg',import.meta.url))
   total+=storm.length
+  fallback+=storm.length
   assert.equal(storm.toString('ascii',0,4),'OggS')
   const head=storm.indexOf('OpusHead')
   assert.ok(head>0)
@@ -74,7 +90,8 @@ test('local audio slices are in bounds, independently padded and under 16 MB for
   }
   assert.ok(frames-end>=4800)
   assert.equal(Object.keys(motors).length,10)
-  assert.ok(total>5e6 && total<16e6)
+  assert.ok(fallback>5e6 && fallback<16e6)
+  assert.ok(total<11e6 && fallback-total>5e6)
 })
 
 test('fall, roof and screen impacts vary independently of the wet road',()=>{

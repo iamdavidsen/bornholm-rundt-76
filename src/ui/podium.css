@@ -1,0 +1,91 @@
+/* The timing-beam camera reserves the right of a landscape frame and
+   the top of a portrait frame. Nothing on this layer enters the PNG. */
+.plate-shade{position:absolute;inset:0;background:
+ linear-gradient(90deg,#03131ef7,#051a29ed 20%,#061724ce 36%,#04172132 53%,transparent 68%),
+ linear-gradient(0deg,#020912b5,transparent 23%)}
+.plate{position:absolute;left:var(--safe-l);width:min(35rem,37.8vw);max-height:calc(100% - var(--safe-t) - var(--safe-b));display:flex;flex-direction:column;pointer-events:auto;font-variant-numeric:tabular-nums;container-type:inline-size}
+.plate header{padding-bottom:1.04rem}
+.plate .kicker{color:var(--accent);font-size:min(.78rem,2.4cqw)}
+.plate h2{color:var(--accent);font-size:min(4.54rem,14cqw);line-height:.98;margin:.18em 0;letter-spacing:-.049em;animation:classification .47s cubic-bezier(.15,.83,.2,1)}
+@keyframes classification{from{transform:translateX(-1.5rem);opacity:0}to{transform:none;opacity:1}}
+.plate.cup-finish h2,.plate.trial-sheet h2{font-size:min(3.42rem,10cqw)}
+.plate-time,.plate-prize>div,.plate-row{display:flex;justify-content:space-between;align-items:center;gap:.45rem}
+.plate-time time{font:var(--heavy);font-size:min(1.95rem,6.1cqw);letter-spacing:-.03em}
+.plate-time span{text-align:right;font-size:min(.82rem,2.67cqw);font-weight:700}
+.plate-list{overflow-y:auto;max-height:43vh;min-height:0;touch-action:pan-y;scrollbar-color:#658691 transparent;scrollbar-width:thin;border-block:1px solid var(--line);overscroll-behavior:contain}
+.plate-list:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.plate-row{padding:.49rem .65rem;color:var(--muted)}
+.plate-row small{font-size:.64rem}
+.plate-list p{font-size:.78rem;color:#c0d0d2;margin:.75rem 0}
+.plate-list .trial-best{padding-bottom:.43rem}
+.plate-list .result-row{height:2.41rem;font-size:.81rem}
+.plate-list .result-row:last-child{border-bottom:none}
+.plate-list .league-driver{gap:.47rem;min-height:2.19rem;padding:.3rem .6rem}
+.plate-prize{margin:1rem 0 0}
+.plate-prize>div:first-child:not(:last-child){margin-bottom:.49rem;font-size:min(.81rem,2.64cqw);color:#c6d3d5}
+.plate-prize span b{white-space:nowrap;color:var(--paper)}
+.plate-prize>div:last-child>b{font:var(--heavy);font-size:min(1.68rem,5.35cqw);color:var(--gold);letter-spacing:-.03em}
+.plate-prize .bank{font-size:.78rem;background:none;border:0;padding:0}
+.plate-prize .bank:before{content:'Balance';font-size:.61rem;margin-right:.41rem;color:var(--muted)}
+.plate-actions{display:grid;grid-template-columns:repeat(6,1fr);align-items:center;gap:.54rem .8rem;margin-top:1.18rem;padding:0 .22rem}
+.plate-actions button{grid-column:span 3;font-size:min(.84rem,2.66cqw);gap:.59rem}
+.plate-actions button:not(.bare){height:3.47rem;padding-inline:1.09rem;white-space:nowrap;border-radius:0}
+.plate-actions .bare{min-height:2.24rem;justify-content:center}
+.plate-actions .bare:only-of-type,.plate-actions .bare:nth-child(3):last-child{grid-column:1/-1}
+.plate-actions button:only-child{grid-column:1/-1}
+.plate-actions:has(:nth-child(5)) .bare{grid-column:span 2;font-size:min(.78rem,2.38cqw)}
+.plate-actions .bare kbd{opacity:.7}
+.plate-stamp{position:absolute;right:var(--safe-r);bottom:var(--safe-b);display:flex;align-items:center;gap:1.03rem;text-shadow:0 2px 6px #000b}
+.plate-stamp small{display:block;color:#fffbefdc;font-size:.66rem}
+.plate-stamp div>b{display:block;font:var(--heavy);text-transform:uppercase;font-size:1.43rem;letter-spacing:-.02em;margin-top:.14em}
+.plate-stamp .tool{margin-left:1rem;height:3.28rem;padding:0 1.15rem;gap:.74rem;box-shadow:0 0 0 1px #fff3d864}
+.plate-stamp .tool svg{color:var(--gold)}
+@container (width < 29rem){
+ .plate-list .result-row{grid-template-columns:1.28rem 2.45rem 1fr 5.2rem}
+ .plate-list .league-driver{grid-template-columns:1.32rem 2.3rem 1fr 2rem 1.66rem}
+ .plate-list .result-row small,.plate-list .league-driver small{display:none}
+ .plate-actions button:not(.bare){padding-inline:.7rem;gap:.39rem}
+ .plate-actions .bare kbd{display:none}
+}
+@container (width < 24rem){
+ .plate-actions kbd,.plate-prize .bank:before{display:none}
+ .plate-list .result-row,.plate-list .league-driver b:not(.roundel),.plate-list .league-driver{font-size:min(.81rem,3.54cqw);gap:.27rem;padding-inline:.35rem}
+ .plate-list .result-row{grid-template-columns:1rem 2.1rem 1fr 4.77rem}
+}
+@media(min-aspect-ratio:109/100) and (max-width:980px){
+ .plate{width:41vw;left:3vw}
+ .plate-stamp .tool{margin:0;padding:0 .8rem}
+ .plate-stamp .tool span,.plate-stamp .roundel{display:none!important}
+ .plate-stamp small{font-size:.57rem}
+ .plate-stamp div>b{font-size:1.13rem}
+}
+@media(max-aspect-ratio:10899/10000){
+ .plate-shade{background:linear-gradient(180deg,#07142185,transparent 17%,transparent 32%,#051725e3 48%,#071927fb 60%,#06131d)}
+ .plate{top:43%;width:min(92vw,37rem);left:auto;max-height:calc(57% - max(1.1rem,env(safe-area-inset-bottom)))}
+ .plate-stamp{top:max(1.5rem,env(safe-area-inset-top));bottom:auto;left:var(--safe-l);gap:.78rem}
+ .plate-stamp .tool{margin-left:auto;height:2.98rem;padding-inline:.9rem}
+ .plate-stamp small{font-size:.63rem}
+ .plate-stamp div>b{font-size:1.22rem}
+ .plate-list{max-height:none}
+}
+@media(max-height:700px),(max-aspect-ratio:10899/10000) and (max-height:940px){
+ .plate header{padding-bottom:.68rem}
+ .plate h2{font-size:min(3.32rem,12.4cqw)}
+ .plate.cup-finish h2,.plate.trial-sheet h2{font-size:min(2.86rem,9.3cqw)}
+ .plate-prize{margin-top:.59rem}
+ .plate-actions{margin-top:.75rem;row-gap:.22rem}
+ .plate-actions button:not(.bare){height:3.14rem}
+ .plate-list .result-row{height:2.23rem}
+}
+@media(max-width:520px){
+ .plate-stamp .tool span,.plate-stamp .roundel{display:none!important}
+}
+@media(max-height:450px),(max-aspect-ratio:10899/10000) and (max-height:710px){
+ .plate .kicker{font-size:min(.7rem,2.62cqw)}
+ .plate h2,.plate.cup-finish h2,.plate.trial-sheet h2{font-size:min(2.38rem,8.26cqw);margin-block:.18em}
+ .plate-time time,.plate-prize>div:last-child>b{font-size:1.35rem}
+ .plate-list .result-row{height:1.94rem}
+ .plate-stamp .roundel,.plate-stamp div{display:none!important}
+ .plate-actions button:not(.bare){height:2.83rem;min-height:2.55rem}
+ .plate-prize>div:first-child:not(:last-child){margin-bottom:.19rem}
+}

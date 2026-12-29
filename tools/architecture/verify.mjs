@@ -11,9 +11,10 @@ const names=Object.keys(architectureSize)
 const dir=process.env.ARCHITECTURE_CHECK ? '.work/rebuilt/' : '../../public/architecture/'
 const sets=new Set()
 const maps=new Set()
+const fileName=url=>basename(new URL(url,'https://test.invalid/').pathname)
 let fileBytes=0,expanded=0
 function bytes(url) {
-  const b=read(new URL(dir+basename(url),import.meta.url))
+  const b=read(new URL(dir+fileName(url),import.meta.url))
   fileBytes+=b.byteLength
   return b
 }
@@ -22,7 +23,7 @@ function bytes(url) {
 T.TextureLoader.prototype.loadAsync=async function(url) {
   const b=bytes(url)
   assert.equal(b.toString('ascii',8,12),'WEBP')
-  maps.add(basename(url))
+  maps.add(fileName(url))
   return new T.Texture()
 }
 GLTFLoader.prototype.loadAsync=async function(url) {
@@ -34,7 +35,7 @@ GLTFLoader.prototype.loadAsync=async function(url) {
   for(const mesh of gltf.meshes)assert.equal(mesh.primitives.length,1)
   const loaded=await this.parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'')
   assert.equal(loaded.scenes.length,2)
-  sets.add(basename(url,'.glb'))
+  sets.add(basename(fileName(url),'.glb'))
   return loaded
 }
 const placements=names.map((name,i)=>({name,x:i*2200,y:0,z:0}))
@@ -59,6 +60,28 @@ for(const item of world.group.children) {
   geom.computeBoundingBox()
   const b=geom.boundingBox
   assert(b.min.toArray().every(Number.isFinite)&&b.max.toArray().every(Number.isFinite))
+  // Probe horizontal slices through the actual triangle indices on
+  // both detail levels. A total bounding box can hide missing supports.
+  function supports(lo,hi,centre,radius,z=0){
+    for(let y=lo;y<=hi;y+=.072){
+      const ids=geom.index.array
+      let hit=false
+      for(let j=0;j<ids.length&&!hit;j+=3){
+        const a=ids[j],b=ids[j+1],c=ids[j+2]
+        if(Math.min(p.getY(a),p.getY(b),p.getY(c))<=y&&Math.max(p.getY(a),p.getY(b),p.getY(c))>=y&&
+          Math.abs(p.getX(a)-centre)<radius&&Math.abs(p.getZ(a)-z)<radius)hit=true
+      }
+      assert(hit,item.name+' lost structure at '+y.toFixed(2)+' m')
+    }
+  }
+  if(item.name==='farm • near'){
+    for(const x of [-12.285,3.445])supports(8.58,8.87,x,.6,-6.96)
+  }
+  if(item.name.startsWith('gudhjem ')){
+    supports(9.4,11.86,9.21,.85)
+    supports(12.81,21.8,-8.865,2.1)
+  }
+  if(item.name.startsWith('nicolai '))supports(19.8,35.61,-17.041,4.76)
   if(item.name.endsWith('Sails')){
     assert(b.min.x< -9&&b.min.y< -9&&b.max.x>9&&b.max.y>9,item.name+' incomplete sail span')
   }

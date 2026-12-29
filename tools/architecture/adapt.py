@@ -246,8 +246,18 @@ def adapt(name):
         essential=has('beam')|mat('Timber')
     elif name=='redning':
         essential=tagged('box')
+    elif name=='gudhjem':
+        # The little eastern turret is a separate masonry shaft, behind
+        # the eaves from ground level. Preserve the shaft, its stepped cap,
+        # bell posts and the hip surfaces even when reducing the roof.
+        essential=(z1>8.38)&(x>8.24)&tagged('box','plain','cyl')
+        essential|=(x<-6.93)&(z1>9.51)&tagged('box','taper','plain','cyl')
+        essential|=(z0>20.73)&tagged('rod')&mat('Iron')
     elif name=='nicolai':
         essential=has('tilefield')|((longest>4.1)&mat('Whitewash'))
+        # The flared octagonal skirt and needle must meet at both LODs.
+        # Retain the panels and finial, simplify the solder seams.
+        essential|=(z0>19.81)&tagged('plain','cyl','poly_xz')
     elif name in BOATS:
         alternate=has('seaShell','seaCanvas','seaStay')
         essential=(has('rod','cyl')&(longest>1.22)&(z1>2.13)&~has('catenary','canvas'))
@@ -352,6 +362,9 @@ def adapt(name):
     if name in ('klippebris','varevogn','lastvogn','gudhjem','nicolai','baadehavn'):
         # A half-collapsed window leaves an obvious diagonal on a white facade.
         group[mat('Windows')&(girth>.36)]=4
+    # Keep the four small corner supports under each of the farm's stone
+    # chimney caps. Pruning them leaves a slab suspended above the roof.
+    if name=='farm':group[has('stack/box')]=4
     group[essential|alternate]=4
     mode=group[part[selected]]
     raw=WORK/(name+'.cut.npz')

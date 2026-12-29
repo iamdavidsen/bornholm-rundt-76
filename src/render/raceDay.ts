@@ -13,6 +13,15 @@ import {gust,windPhase} from './wind'
 import {twilight} from './lighting'
 
 export type Review={car:Car,next:number,elapsed?:number}
+/** The time control extends onto the verge. In a finish still, omit the
+ * non-solid gantry if the car straddles a tower. Keep the actual pose,
+ * official finish stripe, race timing and replay untouched. */
+export function stripeOnly(line:RoutePoint,car:Car){
+  const side=Math.abs((car.x-line.x)*Math.cos(line.heading)+(car.z-line.z)*Math.sin(line.heading))
+  const turn=car.heading-line.heading
+  const extent=.5*(Math.abs(Math.cos(turn))*car.spec.width+Math.abs(Math.sin(turn))*car.spec.length)
+  return side+extent>line.width*.5+(line.offRoad?.65:.24)
+}
 type Point=[number,number,number]
 type Bridge='start'|'lap'|'finish'
 const navy=0x142737,rubber=0x202323,iron=0x576065,brass=0xb08a4d,steel=0xa9aea9
@@ -411,7 +420,8 @@ class Works {
     b.face([front,top-.805,z],[front,top-.805,-z],[front,top-.049,-z],[front,top-.049,z],white,.419,'ad'+mark)
     b.face([back,top-.805,-z],[back,top-.805,z],[back,top-.049,z],[back,top-.049,-z],white,.224,'ad'+mark)
   }
-  portal(race:Race,p:RoutePoint,style:Bridge){
+  portal(race:Race,p:RoutePoint,style:Bridge,paintOnly=false){
+    if(paintOnly){this.line(p,style);return this.release()}
     this.arch(p,style);this.line(p,style)
     if(style==='start'){
       for(let i=0;i<race.field;i++){
@@ -484,7 +494,7 @@ export class RaceDay {
     }
     cell.frame=this.frame;cell.root.visible=true;cell.lights(elapsed)
   }
-  update(drive:Drive,review?:Review){
+  update(drive:Drive,review?:Review,photo=false){
     this.frame++
     this.obstacles=drive.obstacles
     const race=drive.session,car=review?.car??drive.car
@@ -506,7 +516,8 @@ export class RaceDay {
         const lap=Math.abs(point.s-point.lap*event.lapLength)<.001
         if(point.finish||lap){
           if(!active||distSq(point,event.marker)>70**2){
-            this.show(id+'/line/'+j,works=>works.portal(event,point,point.finish?'finish':'lap'))
+            const edge=!!(photo&&point.finish&&stripeOnly(point,car))
+            this.show(id+'/line/'+j+(edge?'/edge':''),works=>works.portal(event,point,point.finish?'finish':'lap',edge))
           }
         }else this.show(id+'/control/'+j,works=>works.poles(point,event,'control'))
       }

@@ -19,7 +19,7 @@ TYPES = {".glb": "model/gltf-binary", ".gz": "application/gzip",
          ".webp": "image/webp", ".woff": "font/woff", ".svg": "image/svg+xml",
          ".js": "text/javascript", ".css": "text/css", ".html": "text/html;charset=utf-8",
          ".json": "application/json", ".bin": "application/octet-stream",
-         ".ogg": "audio/ogg", ".wav": "audio/wav"}
+         ".ogg": "audio/ogg", ".wav": "audio/wav", ".flac": "audio/flac"}
 
 
 def interval(header, size):
@@ -97,6 +97,14 @@ class LocalGame(BaseHTTPRequestHandler):
                             remaining -= len(chunk)
             except (BrokenPipeError, ConnectionResetError):
                 pass
+
+    def handle(self):
+        # A browser closing a persistent connection can send RST while
+        # HTTPServer waits for its next request, even after a complete track.
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
 
     def do_GET(self):
         self.send_asset(True)

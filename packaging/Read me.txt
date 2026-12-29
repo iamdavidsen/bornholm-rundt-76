@@ -18,7 +18,7 @@ directly skips the server and will prevent assets from loading.
 If you already have Node.js and the project's development dependencies,
 run npm run preview from the source folder after npm run build instead.
 A static HTTP server can also serve the extracted www directory. Serve .gz
-files as ordinary binary data. The game decompresses its own terrain files.
+files as ordinary binary data. The game decompresses the data it needs.
 
 MOVING YOUR SAVE
 
@@ -43,6 +43,8 @@ Press T or controller Y in the garage for the workshop. Use left and right
 to compare Factory, Tarmac, Gravel and Slide. X tests the selected setup.
 Enter fits it to your car for free. Each model remembers its own setup.
 Time trials always use Factory. Your setup returns when you leave.
+Press T at a race briefing to compare setups before the start. Try Gravel
+for White Sands. Esc cancels the comparison and Enter fits the new setup.
 
 Choose Runway to time a standing 400 m sprint. Brake after the chequered line.
 R resets the car and the clock. The skidpad counts sustained donuts and
@@ -66,6 +68,14 @@ Press O and choose Steering. Direct is the default. Quick turns in faster.
 Smooth retains the original response. Handling controls driving assists
 separately. Set Camera motion to zero to disable speed zoom and blur.
 
+SKILL CHAINS
+
+In free roam, link a close pass, power slide, jump, fast straight or broken
+tree or rock. Mix moves to build the multiplier. Stay in control for five
+seconds after your last move or stop safely. A heavy impact or water can
+break a chain. Bank 500, 1,500 and 3,000 points for up to 1,400 kr in total.
+Each tier pays once. O shows the best score and the Skill chains switch.
+
 THE AIR BATTLE
 
 Invasion is on by default. Watch for airborne fighters over the coast,
@@ -76,6 +86,9 @@ or turn it Off. The battle cannot harm your car or change a race result.
 
 Press V while driving, then C in Photo mode to photograph a live jet,
 an alien ship or the Eclipse. Drag to orbit and press Enter to save.
+
+At the finish, press X to save the photo without the timing panel.
+Press V to see a replay or return straight to the island.
 
 QUICK RACE AND REWIND
 

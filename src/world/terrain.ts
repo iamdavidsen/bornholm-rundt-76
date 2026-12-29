@@ -1,3 +1,4 @@
+import {binary} from '../assets'
 import type {Ground, Surface} from '../drive/spec'
 import {clamp,sat} from '../math'
 import type {SkyFrame} from './conditions'
@@ -62,13 +63,7 @@ export class Island {
     this.dirt=new Int8Array(data,CELLS*4,CELLS)
   }
   static async load(){
-    const res=await fetch('./world/terrain.bin.gz')
-    if(!res.ok || !res.body)throw new Error('Cannot load the Bornholm terrain.')
-    const raw=await res.arrayBuffer()
-    const buffer=new Uint8Array(raw)[0]===31
-      ?await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-      :raw
-    return new Island(buffer)
+    return new Island(await binary('./world/terrain.bin.gz',CELLS*5))
   }
   cell(x:number,z:number){
     return clamp(Math.round(x/PITCH),0,WIDTH/PITCH)+STRIDE*clamp(Math.round(z/PITCH),0,DEPTH/PITCH)

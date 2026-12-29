@@ -157,6 +157,9 @@
 #jump{position:absolute;display:flex;align-items:center;top:15.5%;left:50%;transform:translateX(-50%);white-space:nowrap;pointer-events:none;background:#071e2bf0;border-radius:.2rem;box-shadow:0 .2rem .75rem #071e2b30;overflow:hidden}
 #jump .jump-mark{color:var(--ink);background:var(--turq);clip-path:polygon(0 0,100% 0,calc(100% - .8rem) 100%,0 100%);min-width:6.7rem;text-align:center;padding:.39rem 1.28rem .49rem .66rem}
 #jump.scored .jump-mark{background:var(--gold)}
+#jump.chain:after{content:'';position:absolute;inset:auto 0 0;height:.18rem;background:var(--gold);transform-origin:left;transform:scaleX(var(--remaining,1))}
+#jump.lost .jump-mark{background:#ff8064}
+#jump.lost #jump-length{text-decoration:line-through}
 #jump-caption{display:block;font-size:.57rem;letter-spacing:.105em;text-transform:uppercase;font-weight:800}
 #jump-length,#jump-time,#jump-bonus{font:var(--heavy);display:block;letter-spacing:-.03em}
 #jump-length{font-size:1.55rem}

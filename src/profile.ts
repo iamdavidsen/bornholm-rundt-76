@@ -2,6 +2,7 @@ import {broadcast} from './audio/radio'
 import {challengeDefs,starsFor,type ChallengeDef} from './race/challenges'
 import {finishRound,readBook,type SeasonBook} from './race/championship'
 import type {Body} from './drive/spec'
+import {skillReward} from './race/skillPrizes'
 import {setups,type Setup} from './drive/setups'
 import type {Event as RaceEvent} from './race/events'
 import {VEHICLES} from './render/vehicles'
@@ -51,7 +52,7 @@ export const steeringModes=[
 export const airModes=['Off','Flypast','Invasion'] as const
 export const cameraNames=['Chase','Low chase','Bonnet','Cockpit']
 export interface Preferences {
-  volume:number; muted:boolean; radio:number; music:number; quality:number; resolution:number; light:number; wet:boolean; difficulty:number; view:number; racingLine:boolean; spotter:boolean; handling:number; steering:number; manual:boolean; units:'km/h'|'mph'; motion:number; bloom:number; air:0|1|2
+  volume:number; muted:boolean; radio:number; music:number; quality:number; resolution:number; light:number; wet:boolean; difficulty:number; view:number; racingLine:boolean; spotter:boolean; skills:boolean; handling:number; steering:number; manual:boolean; units:'km/h'|'mph'; motion:number; bloom:number; air:0|1|2
 }
 export interface RecordEntry {place:number;time:number;runs:number;earned:number;car:number}
 export interface Location {x:number;z:number;heading:number}
@@ -65,6 +66,7 @@ export interface Progress {
   total:number
   visited:string[]
   spots:string[]
+  chainBest:number
   challenges:Partial<Record<string,number>>
   season:SeasonBook
   records:Record<string,RecordEntry>
@@ -80,8 +82,8 @@ export interface Winnings {
 }
 export function fresh():Progress{
   return {cash:3500,owned:['gt'],setups:{},current:0,mileage:0,topSpeed:0,total:0,
-    visited:['fyr'],spots:[],challenges:{},season:{},records:{},jumps:{},position:null,sky:worldPlan(),skies:{},options:{
-      volume:.84,muted:false,radio:0,music:.5,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,spotter:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65,air:2
+    visited:['fyr'],spots:[],chainBest:0,challenges:{},season:{},records:{},jumps:{},position:null,sky:worldPlan(),skies:{},options:{
+      volume:.84,muted:false,radio:0,music:.5,quality:0,resolution:0,light:0,wet:false,difficulty:0,view:0,racingLine:true,spotter:true,skills:true,handling:1,steering:1,manual:false,units:'km/h',motion:.65,bloom:.65,air:2
     }}
 }
 function num(v:unknown,base=0){return typeof v==='number'&&Number.isFinite(v)?v:base}
@@ -100,6 +102,7 @@ export function restore(raw:string):Progress{
   s.total=Math.max(0,num(data.total))
   s.visited=[...new Set(['fyr',...validStrings(data.visited)])]
   s.spots=validStrings(data.spots)
+  if(Number.isSafeInteger(data.chainBest)&&data.chainBest>0&&data.chainBest<=1e8)s.chainBest=data.chainBest
   for(const def of challengeDefs){
     const value=data.challenges?.[def.id]
     if(Number.isSafeInteger(value)&&value>0&&value<=(def.kind==='speed'?620:1e8))s.challenges[def.id]=value
@@ -125,7 +128,7 @@ export function restore(raw:string):Progress{
     volume:sat(num(opts.volume,.84)),muted:opts.muted===true,quality:clamp(num(opts.quality)|0,0,qualityNames.length-1),resolution:clamp(num(opts.resolution)|0,0,scaleNames.length-1),
     difficulty:clamp(num(opts.difficulty)|0,0,difficulty.length-1),view:clamp(num(opts.view)|0,0,cameraNames.length-1),
     steering:clamp(num(opts.steering,1)|0,0,steeringModes.length-1),
-    air:opts.air===0||opts.air===1?opts.air:2,spotter:opts.spotter!==false,
+    air:opts.air===0||opts.air===1?opts.air:2,spotter:opts.spotter!==false,skills:opts.skills!==false,
     light:clamp(num(opts.light)|0,0,lightNames.length-1),wet:opts.wet===true,manual:opts.manual===true,racingLine:opts.racingLine!==false,handling:clamp(num(opts.handling,1)|0,0,handlingModes.length-1),units:opts.units==='mph'?'mph':'km/h',motion:sat(num(opts.motion,.65)),bloom:sat(num(opts.bloom,.65))
   }
   s.sky=readPlan(data.sky,worldPlan(moments[s.options.light].hour,s.options.wet?'damp':'changing'))
@@ -217,6 +220,16 @@ export class Career {
     if(!def||!Number.isSafeInteger(score)||score<=previous||score>(def.kind==='speed'?620:1e8))return {best:false,bonus:0}
     const bonus=challengePrizes[starsFor(def,score)]-challengePrizes[starsFor(def,previous)]
     this.data.challenges[def.id]=score
+    this.data.cash+=bonus
+    this.data.total+=bonus
+    this.save()
+    return {best:true,bonus}
+  }
+  recordChain(points:number){
+    const previous=this.data.chainBest
+    if(!Number.isSafeInteger(points)||points<=previous||points>1e8)return {best:false,bonus:0}
+    const bonus=skillReward(points)-skillReward(previous)
+    this.data.chainBest=points
     this.data.cash+=bonus
     this.data.total+=bonus
     this.save()

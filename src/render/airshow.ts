@@ -19,7 +19,7 @@ export class AirShow{
   defence?:Defence
   private playback?:Defence
   private effects?:SkyFire
-  private readonly spill=new T.PointLight(0xffcd86,0,85,2)
+  readonly spill=new T.PointLight(0xffcd86,0,85,2)
   private loading?:Promise<void>
   private patrols?:Promise<void>
   private retry=0

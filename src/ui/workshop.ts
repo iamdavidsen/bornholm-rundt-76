@@ -1,3 +1,4 @@
+import type {Event as Race} from '../race/events'
 import type {Career} from '../profile'
 import {catalog} from '../profile'
 import {setups,setupSpec,type Setup} from '../drive/setups'
@@ -7,6 +8,13 @@ import {back,bank,bars,button,icon,optSpeed,tool,type SymbolName} from './elemen
 import {credits} from '../math'
 
 export const setupName:Record<Setup,string>={factory:'Factory',tarmac:'Tarmac',gravel:'Gravel',slide:'Slide'}
+/** Recommend the softer chassis only for a course with sustained loose
+ * surfaces. Opening the comparison never changes the fitted setup. */
+export function suggestedSetup(event:Race,career:Career){
+  const gravel=event.kind==='cross'||(event.special?.kind==='pin'?
+    event.special.gravel>=event.length*.4:event.kind==='rally')
+  return gravel?'gravel':career.tune()
+}
 const choices:Record<Setup,[SymbolName,string]>={
   factory:['car','All roads'],tarmac:['circuit','Road racing'],gravel:['rally','Loose surfaces'],slide:['wheel','Rotation']
 }
@@ -34,7 +42,7 @@ function gearChart(s:CarSpec,stock:CarSpec,c:Career){
       return `<div style="--max:${h}%"><span>${optSpeed(speed/3.6,c)}</span><b>${i+1}</b></div>`
     }).join('')}</div>`
 }
-export function workshop(c:Career,id:number,tune:Setup,confirm:boolean){
+export function workshop(c:Career,id:number,tune:Setup,confirm:boolean,brief=false){
   const v=VEHICLES[id],model=v.body,owned=c.data.owned.includes(model)
   const s=setupSpec(model,tune),base=setupSpec(model,'factory')
   const fitted=c.tune(model)
@@ -47,9 +55,9 @@ export function workshop(c:Career,id:number,tune:Setup,confirm:boolean){
   }).join('')
   const price=catalog[model].price
   const can=owned||price<=c.data.cash
-  const buy=owned?fitted===tune?'Drive':'Fit & drive':(confirm?'Confirm':'Buy')+' · '+credits(price)+' kr'
+  const buy=owned?brief?fitted===tune?'Back to race':'Fit setup':fitted===tune?'Drive':'Fit & drive':(confirm?'Confirm':'Buy')+' · '+credits(price)+' kr'
   return `<div class="shade garage-shade"></div>
-    <div class="topbar">${back(confirm?'Cancel':'Garage')}${bank(c)}</div>
+    <div class="topbar">${back(confirm?'Cancel':brief?'Race':'Garage')}${bank(c)}</div>
     <section class="workshop">
       <div class="kicker">${bars}Workshop <i>/</i> ${v.model}</div>
       <h2>${setupName[tune]}</h2>

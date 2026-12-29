@@ -29,6 +29,7 @@ export function readCareer(text:string,drive:Pick<Drive,'events'|'places'>):Prog
   if(raw.setups!==undefined&&(!raw.setups||typeof raw.setups!=='object'||Array.isArray(raw.setups)||
     Object.keys(raw.setups).some(id=>!p.owned.includes(id as typeof p.owned[number])||
       raw.setups[id]!== (p.setups[id as typeof p.owned[number]]??'factory'))))throw new Error('Invalid car setup')
+  if(raw.chainBest!==undefined&&raw.chainBest!==p.chainBest)throw new Error('Invalid skill record')
   if(raw.challenges!==undefined&&(!raw.challenges||typeof raw.challenges!=='object'||Array.isArray(raw.challenges)||
     Object.keys(raw.challenges).some(id=>!Object.hasOwn(p.challenges,id)||p.challenges[id]!==raw.challenges[id])))throw new Error('Invalid challenge record')
   const events=new Map(drive.events.map(e=>[e.id,e]))

@@ -1,3 +1,4 @@
+import {binary,compressedSite} from '../assets'
 import * as T from 'three/webgpu'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
@@ -287,9 +288,7 @@ function runningLights(clock:T.Node<'float'>,energy:T.Node<'float'>,horizon:T.No
 
 type Hulls=Awaited<ReturnType<typeof readHulls>>
 async function loadShips(){
-  const res=await fetch(base+'hulls.bin')
-  if(!res.ok)throw Error('Missing Baltic squadron')
-  return readHulls(await res.arrayBuffer())
+  return readHulls(await binary(base+(compressedSite?'hulls.bin.gz':'hulls.bin')))
 }
 
 /** The film only shows the closed elevator. Line the exposed well with

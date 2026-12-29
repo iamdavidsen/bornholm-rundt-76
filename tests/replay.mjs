@@ -2,7 +2,7 @@
  * Run with a local dev server. Set FILM=webgl for the fallback. */
 import {openBrowser} from './browser.mjs'
 import {strict as assert} from 'node:assert'
-import {mkdirSync} from 'node:fs'
+import {mkdirSync,readFileSync} from 'node:fs'
 
 const env=process.env,output='artifacts/'+(env.OUT||'replay')
 mkdirSync(output,{recursive:true})
@@ -71,8 +71,45 @@ try{
   console.log(race)
   assert.ok(race.result&&race.recorded>18&&race.sky>17&&race.stats.killed>0)
   await until('results')
-  await snap('result')
+  const still=await snap('result')
   const before=await ledger()
+  if(env.PHOTO){
+    assert.equal(await page.locator('[data-action=capture]').count(),1)
+    const photo=page.waitForEvent('download')
+    await press('x');await render(0,2)
+    const download=await photo
+    assert.match(download.suggestedFilename(),/^Bornholm-76-Finish-.*\.png$/)
+    await download.saveAs(output+'/crossing.png')
+    const bytes=readFileSync(output+'/crossing.png')
+    assert.ok(bytes.length>95000&&bytes.readUInt32BE(16)===1920&&bytes.readUInt32BE(20)===1080)
+    const issues=[]
+    for(const [width,height] of [[2560,1080],[1366,768],[1024,768],[864,620],[844,390],[640,320],[790,810],[390,844],[375,667],[320,568]]){
+      await page.setViewportSize({width,height})
+      await render(0,2)
+      const problems=await page.evaluate(()=>{
+        const panel=document.querySelector('.plate')
+        const rows=document.querySelector('.plate-list')
+        const issues=[]
+        if(panel.scrollHeight>panel.clientHeight+3||rows.clientHeight<32)issues.push(['rows',rows.clientHeight,panel.clientHeight,panel.scrollHeight])
+        if(rows.scrollWidth>rows.clientWidth+3)issues.push(['horizontal',rows.scrollWidth,rows.clientWidth])
+        for(const b of document.querySelectorAll('#menu button:enabled,.plate h2,.plate .kicker,.plate-time,.plate-stamp')){
+          const r=b.getBoundingClientRect()
+          if(r.width&&(b.scrollWidth>b.clientWidth+4||r.top< -2||r.bottom>innerHeight+2||r.left< -2||r.right>innerWidth+2))
+            issues.push([b.dataset.action??b.className,b.scrollWidth,b.clientWidth])
+        }
+        return issues
+      })
+      if(problems.length)issues.push([width,problems])
+      await page.screenshot({path:output+'/results-'+width+'.png'})
+    }
+    await page.setViewportSize({width:1920,height:1080})
+    const after=await render(.01,2)
+    assert.deepEqual(after.eye,still.eye)
+    assert.equal(after.lens,still.lens)
+    assert.equal(await ledger(),before)
+    console.log('PHOTO',JSON.stringify(issues))
+    assert.deepEqual(issues,[])
+  }
   await press('v')
   await until('replay')
   await snap('title')

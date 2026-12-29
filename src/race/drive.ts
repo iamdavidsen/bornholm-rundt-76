@@ -11,6 +11,7 @@ import {Challenges,challengeDestination,type Challenge} from './challenges'
 import {currentRound} from './championship'
 import {Stopwatch,type GhostRun} from './ghost'
 import {Session} from './session'
+import {SkillChain} from './skillChain'
 import {Jumps} from './jumps'
 import {Practice} from './practice'
 import {sights,type Sight} from './sights'
@@ -44,6 +45,8 @@ export class Drive {
   readonly events:RaceEvent[]
   readonly places:Sight[]
   readonly jumps=new Jumps()
+  readonly chain=new SkillChain()
+  chainAward={best:false,bonus:0}
   readonly challenges:Challenges
   readonly meters=new Practice()
   car:Car
@@ -193,7 +196,16 @@ export class Drive {
     g.s=p.s
     g.remaining=route[route.length-1].s-p.s
   }
+  /** Score only final wheel and traffic contacts. Calling before the other
+   * cars have moved would turn a collision into a paid close pass. */
+  tickChain(traffic:readonly {id:number,car:Car}[]){
+    const points=this.chain.tick(this,traffic,this.career.options.skills)
+    if(!points)return false
+    this.chainAward=this.career.recordChain(points)
+    return this.chainAward.best
+  }
   private clearMeters(){
+    this.chain.clear()
     this.jumps.clear()
     this.challenges.clear()
     this.meters.reset(this.car)

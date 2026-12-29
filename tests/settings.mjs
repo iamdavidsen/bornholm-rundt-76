@@ -24,6 +24,7 @@ try{
     Object.assign(career.options,{radio:2,manual:true,quality:4,view:1,handling:2,steering:2})
     career.data.mileage=12345678
     career.data.topSpeed=78
+    career.data.chainBest=1305
     const clock=new IslandClock(career)
     window.showPanel=name=>{
       const menu=document.getElementById('menu')

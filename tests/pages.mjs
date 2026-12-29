@@ -54,7 +54,30 @@ for(const track of ['sprint','signal','vortex','still']){
   assert.ok(head>0&&head<80&&data[head+9]===2,name+' stereo Opus')
   assert.equal(data.readUInt32LE(head+12),48000,name)
 }
-assert.equal([...assets].filter(x=>/^cars\/.*\.glb$/.test(x)).length,10)
+for(const bank of ['island','paddock']){
+  const path='sound/'+bank+'.flac'
+  const stream=readFileSync(resolve(root,path))
+  assert.equal(stream.toString('ascii',0,4),'fLaC',path)
+  assert.ok(stream.length<readFileSync(resolve(root,'sound/'+bank+'.wav')).length)
+}
+const cars=[...assets].filter(x=>/^cars\/.*\.glb\.gz$/.test(x))
+assert.equal(cars.length,10)
+assert.ok(![...assets].some(x=>x.endsWith('.glb')),'uncompressed models in deployed site')
+for(const name of [...cars,'flotilla/hulls.bin.gz']){
+  assert.ok(gunzipSync(readFileSync(resolve(root,name))).equals(readFileSync(resolve('public',name.slice(0,-3)))),name)
+}
+const blocks=gunzipSync(readFileSync(resolve(root,'architecture/blocks.bin.gz')))
+assert.equal(blocks.toString('ascii',0,4),'B76A')
+let cursor=blocks.readUInt32LE(4)
+const ids=new Set(readdirSync('public/architecture').filter(n=>n.endsWith('.glb')))
+for(const [id,size] of JSON.parse(blocks.toString('utf8',8,cursor))){
+  assert.ok(ids.delete(id+'.glb'),id)
+  const original=readFileSync(resolve('public/architecture',id+'.glb'))
+  assert.ok(blocks.subarray(cursor,cursor+size).equals(original),id)
+  cursor+=size
+}
+assert.equal(ids.size,0)
+assert.equal(cursor,blocks.length)
 for(const name of ['cars/rolling.webp','cars/soiling.webp','world/hedgerow.webp','world/swell.webp',
     'flight/liveries.webp','flight/plumes.webp','defence/felt.webp','flotilla/deck.webp',
     'season/coast.webp','season/wild.webp','season/stone.webp','season/gp.webp']){
@@ -67,7 +90,7 @@ assert.equal(squad.toString('ascii',0,4),'BSA1')
 const names=JSON.parse(squad.toString('utf8',8,8+squad.readUInt32LE(4))).map(row=>row[0])
 for(const part of ['mako1','lark1','anvil','needle','talon'])assert.ok(names.includes(part),part)
 assert.ok(names.some(name=>name.startsWith('eclipse')))
-assert.equal(readFileSync(resolve(root,'flotilla/hulls.bin')).toString('ascii',0,4),'B76N')
+assert.equal(gunzipSync(readFileSync(resolve(root,'flotilla/hulls.bin.gz'))).toString('ascii',0,4),'B76N')
 assert.ok(gunzipSync(readFileSync(resolve(root,'defence/patrol.bin.gz'))).length>100000)
 assert.equal(readFileSync(resolve(root,'audio/flight/intercept.wav')).toString('ascii',8,12),'WAVE')
 assert.ok([...assets].some(x=>/^assets\/printstock-.*\.bin$/.test(x)))

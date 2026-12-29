@@ -38,7 +38,6 @@
 #tc-slider{display:block;width:100%;height:2rem;margin:.11rem 0 .45rem;appearance:none;cursor:pointer;background:linear-gradient(90deg,var(--gold) var(--pos),#fff6d962 var(--pos)) center / 100% .23rem no-repeat;outline-offset:0;touch-action:none}
 #tc-slider::-webkit-slider-thumb{appearance:none;box-shadow:0 0 0 .14em #07182152;width:.93em;height:.93em;border-radius:50%;background:var(--paper)}
 #tc-slider::-moz-range-thumb{border:0;width:.93em;height:.93em;border-radius:50%;background:var(--paper)}
-[data-screen=results] .earnings button[data-action=watch]{margin-top:.61rem}
 [data-screen=results] [data-action=watch]{height:3rem;min-height:2.8rem;justify-content:center}
 [data-screen=results] [data-action=watch] svg{color:var(--gold)}
 @media(max-width:750px){

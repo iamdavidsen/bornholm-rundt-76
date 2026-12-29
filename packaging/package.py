@@ -12,14 +12,15 @@ OUT = BASE / "release"
 NAME = "Bornholm-Rundt-76"
 START = ("Play.command", "Play.py", "Play.bat", "Read me.txt")
 RUNTIME = ("index.html", "credits.html", "licenses/Three.txt", "licenses/Meshoptimizer.txt",
+           "architecture/blocks.bin.gz", "sound/paddock.flac", "sound/island.flac",
            "world/routes.json", "world/terrain.bin.gz", "world/trees.bin.gz", "world/stone.bin.gz",
            "sound/paddock.wav", "sound/island.wav", "sound/rain.ogg", "sound/venues.ogg", "audio/flight/intercept.wav",
            "radio/sprint.ogg", "radio/signal.ogg", "radio/vortex.ogg", "radio/still.ogg",
            "flight/squadron.bin.gz", "flight/liveries.webp", "flight/plumes.webp",
-           "defence/patrol.bin.gz", "defence/felt.webp", "flotilla/hulls.bin", "flotilla/deck.webp",
+           "defence/patrol.bin.gz", "defence/felt.webp", "flotilla/hulls.bin.gz", "flotilla/deck.webp",
            "cars/rolling.webp", "cars/soiling.webp", "world/hedgerow.webp", "world/swell.webp",
            "season/coast.webp", "season/stone.webp", "season/wild.webp", "season/gp.webp")
-COMPRESSED = {".webp", ".png", ".jpg", ".jpeg", ".gz", ".woff", ".webm", ".ogg", ".pdf", ".glb"}
+COMPRESSED = {".flac", ".webp", ".png", ".jpg", ".jpeg", ".gz", ".woff", ".webm", ".ogg", ".pdf", ".glb"}
 CODE = {".md", ".py", ".ts", ".c", ".mjs", ".css", ".sh", ".html", ".json", ".bat", ".command", ".txt", ".bin"}
 
 
@@ -97,7 +98,7 @@ def main():
         for name in RUNTIME:
             if not (dist / name).is_file():
                 parser.error("Build with npm run build first. Missing " + name)
-        cars = list((dist / "cars").glob("*.glb"))
+        cars = list((dist / "cars").glob("*.glb.gz"))
         if len(cars) != 10:
             parser.error("The current build must include all ten cars.")
         pack(NAME, game_files())

@@ -1,4 +1,6 @@
-import {setupName} from './workshop'
+import {skillPrizes} from '../race/skillPrizes'
+import {payout,podium} from './podium'
+import {setupName,suggestedSetup} from './workshop'
 import {broadcast} from '../audio/radio'
 import {routeBadge} from './routeBadge'
 import {pinCard} from './pin'
@@ -218,6 +220,7 @@ export function liningUp(d:Drive,e:RaceEvent){
 }
 export function brief(d:Drive,e:RaceEvent){
   const v=d.career.car
+  const compare=suggestedSetup(e,d.career)
   const duel=e.special?.kind==='pin'&&e.rival!==undefined?VEHICLES[e.rival]:undefined
   return `<div class="veil"></div><div class="dialog racecard">
     <div class="pane-title">${back()}${bank(d.career)}</div>
@@ -227,7 +230,8 @@ export function brief(d:Drive,e:RaceEvent){
         ${duel?`<div class="duel-grid">
           <div class="entry">${roundel(v)}<div><small>You · ${setupName[d.career.tune()]}</small><b>${v.model}</b></div></div>
           <div class="entry">${roundel(duel)}<div><small>${duel.driver}</small><b>${duel.model}</b></div></div>
-        </div>`:`<div class="entry">${roundel(v)}<div><small>${v.team} · ${setupName[d.career.tune()]}</small><b>${v.model}</b></div>${tool('garage','garage','Garage','G')}</div>`}
+        </div>`:`<div class="entry">${roundel(v)}<div><small>${v.team} · ${setupName[d.career.tune()]}</small><b>${v.model}</b></div>${tool('garage','garage','Garage','G')}</div>
+        ${button('fitSetup',compare===d.career.tune()?'Compare setups':'Try the Gravel setup','wrench','T','setup-link')}`}
         ${rivals(d.career)}
         ${timing(d.career.forecast(e.id),'Start conditions')}
         <div class="grid-entry">${forward('start','Start race')}${e.special?.kind==='pin'?'':button('trials','Time trials','watch','U','bare')}</div>
@@ -242,19 +246,16 @@ export function finish(d:Drive){
     const time=row.finish?stamp(row.finish):optDistance(e.length-row.s,d.career)+' left'
     return `<div class="result-row ${you?'you':''}"><b>${i+1}</b>${roundel(v)}<span>${you?'You':v.driver}</span><small>${v.model}</small><time>${time}</time></div>`
   }).join('')
-  return `<div class="veil"></div><div class="dialog finish">
-    <div class="finish-head">${title(q.place===1?'Victory':ordinal(q.place)+' place',e.name)}${bank(d.career)}</div>
-    <div class="result-columns">
-      <div class="podium">${rows}</div>
-      <div class="earnings"><small>${q.personalBest?'Personal best':'Finish time'}</small><h3>${stamp(q.time)}</h3>
-        <div><span>Race payout</span><b>${money(q.base)}</b></div>
-        ${q.bonus?`<div><span>First finish</span><b>${money(q.bonus)}</b></div>`:''}
-        <div class="pay-total"><span>Total</span><b>+${money(q.total)}</b></div>
-        ${forward('finish','Free roam')}
-        ${button('watch','Watch replay','cameraView','V')}
-        <div class="shortcuts">${button('replay','Race again','reset','','bare')}${button('garage','Garage','garage','G','bare')}</div>
-      </div>
-    </div></div>`
+  const grid=r.entrants.indexOf(r.player)+1
+  const lead=grid===1?'Started on pole':'Started '+ordinal(grid)
+  return podium(d,{
+    heading:q.place===1?'Victory':ordinal(q.place)+' place',
+    note:`${lead}${q.personalBest?' &nbsp; / &nbsp; Personal best':''}`,
+    results:`<div class="plate-row"><small>At the line</small><small>${r.entrants.length} drivers</small></div>${rows}`,
+    pay:q.bonus?payout('First finish',q.bonus):'',
+    actions:`${forward('finish','Free roam')}${button('watch','Watch replay','cameraView','V')}
+      ${button('replay','Race again','reset','','bare')}${button('garage','Garage','garage','G','bare')}`
+  })
 }
 export function controls(pad:boolean,manual=false){
   return `<div class="controls-list"><div class="kicker">${bars}${pad?'Controller':'Keyboard'}</div>
@@ -286,7 +287,8 @@ export function pause(d:Drive,pad:boolean,help=false){
     <p>Press X on the island map for a Quick race. Pick a finish, choose a route and set the grid. Follow closely on straights for a slipstream, then pull out to pass.</p>
     <p>Press ${pad?'LB':'Backspace'} in a race to rewind. Pick your moment and press ${pad?'A':'Enter'} to drive again. Time trials run without rewind.</p>
     <p>Press ${pad?'Y':'V'} on a result screen to watch the replay. ${pad?'A':'Space'} pauses and ${pad?'Y':'C'} changes cameras. Press ${pad?'LB':'X'} to follow the aircraft. In Settings, choose Air show for Invasion, Flypast or Off.</p>
-    <p>Open Challenges ${pad?'on the map':'with Z'} for speed traps and drift zones. Approach either end and race through both gates. New stars pay up to 1,400 kr per site.</p></div>`:''}
+    <p>Open Challenges ${pad?'on the map':'with Z'} for speed traps and drift zones. Approach either end and race through both gates. New stars pay up to 1,400 kr per site.</p>
+    <p>In free roam, link clean passes, slides, jumps, speed and breakable scenery. Stop safely or drive cleanly for five seconds to bank the score. A heavy hit loses the chain.</p></div>`:''}
     <div class="action-list">
       ${forward('back',help?'Back':'Resume')}
       ${help?'':r?
@@ -296,6 +298,10 @@ export function pause(d:Drive,pad:boolean,help=false){
       ${!r&&!help?button('home','Title screen','exit','','subtle'):''}
     </div>
   </div>${controls(pad,d.career.options.manual)}</div>`
+}
+function skillSummary(c:Career){
+  const best=c.data.chainBest,next=skillPrizes.find(p=>p.target>best)
+  return (best?'Best '+credits(best)+' pts':'Free roam')+(next?' · Next '+credits(next.target):' · All rewards')
 }
 const switcher=(label:string,key:string,value:string,sub='')=>`<div class="setting"><div><b>${label}</b>${sub?'<small>'+sub+'</small>':''}</div>
   <div class="arrows">${tool(key+'Prev','left','Previous '+label)}<strong>${value}</strong>${tool(key+'Next','right','Next '+label)}</div></div>`
@@ -330,6 +336,7 @@ export function settings(d:Drive,backend:string,qualityInfo:string,clock:IslandC
         ${slider('Camera motion','motion',o.motion)}
         ${switcher('Camera','view',cameraNames[o.view])}
         ${switcher('Speed units','units',o.units)}
+        ${switcher('Race cues','spotter',o.spotter?'On':'Off','Blind spots and slipstream')}
       </section>
       <section>
         <h3>${icon('wheel')}Driving</h3>
@@ -337,7 +344,7 @@ export function settings(d:Drive,backend:string,qualityInfo:string,clock:IslandC
         ${switcher('Steering','steering',steeringModes[o.steering].name,steeringModes[o.steering].tip)}
         ${switcher('Gearbox','gearbox',o.manual?'Manual':'Auto',o.manual?'Q / E or D-pad ↓ / ↑ · Auto clutch':'')}
         ${switcher('Racing line','guide',o.racingLine?'On':'Off')}
-        ${switcher('Race cues','spotter',o.spotter?'On':'Off','Blind spots and slipstream')}
+        ${switcher('Skill chains','skills',o.skills?'On':'Off',skillSummary(c))}
         ${rivals(c,!!d.session)}
       </section>
       <section>

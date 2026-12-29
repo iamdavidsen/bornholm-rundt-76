@@ -1,27 +1,60 @@
 import { dryClips, stereoClips } from './bank'
+import { prize } from './prize'
 import { showers } from './showers'
 import { clamp, ease, random, sat, TAU } from '../math'
 
-export type Cue = 'count' | 'go' | 'gate' | 'finish' | 'return' | 'photo' | 'click' | 'back' | 'confirm' | 'error' | 'rewind'
+export type Cue = 'count' | 'go' | 'gate' | 'finish' | 'victory' | 'record' | 'return' | 'photo' | 'click' | 'back' | 'confirm' | 'error' | 'rewind'
 export type Clip = keyof typeof dryClips
 type Sound = Clip | keyof typeof stereoClips | keyof typeof showers
-export type Files = readonly [ArrayBuffer, ArrayBuffer, ArrayBuffer | undefined]
+type Lossless = { data: ArrayBuffer, fallback?: string }
+export type Files = readonly [Lossless, Lossless, ArrayBuffer | undefined]
 export type Banks = readonly [AudioBuffer, AudioBuffer, AudioBuffer | undefined]
 
-export async function loadFiles(): Promise<Files> {
-  const request = async (name: string) => {
-    const file = await fetch('./sound/' + name)
-    if (!file.ok) throw new Error('Missing local sound bank ' + name)
-    return file.arrayBuffer()
+async function request(name: string) {
+  const file = await fetch('./sound/' + name)
+  if (!file.ok) throw new Error('Missing local sound bank ' + name)
+  return file.arrayBuffer()
+}
+
+async function lossless(name: string): Promise<Lossless> {
+  const wav = name + '.wav'
+  try {
+    return { data: await request(name + '.flac'), fallback: wav }
+  } catch {
+    return { data: await request(wav) }
   }
-  return Promise.all([request('paddock.wav'), request('island.wav'), request('rain.ogg').catch(()=>undefined)])
+}
+
+export async function loadFiles(): Promise<Files> {
+  return Promise.all([lossless('paddock'), lossless('island'), request('rain.ogg').catch(()=>undefined)])
+}
+
+// A decoder can return a partial buffer on truncated input. Every marker
+// must fit, including after conversion to the hardware sample rate.
+const dryEnd = Math.max(...Object.values(dryClips).map(([start,n])=>start+n)) / 32000
+const stereoEnd = Math.max(...Object.values(stereoClips).map(([start,n])=>start+n)) / 24000
+
+async function decodeBank(ctx: BaseAudioContext, file: Lossless, channels: number, end: number) {
+  async function read(data: ArrayBuffer) {
+    const bank = await ctx.decodeAudioData(data)
+    if (bank.numberOfChannels !== channels || bank.duration < end) throw new Error('Incomplete sound bank')
+    return bank
+  }
+  // HTML media support can differ from Web Audio. Try the actual bank,
+  // then fetch just its PCM copy if this decoder cannot read it.
+  try {
+    return await read(file.data)
+  } catch (error) {
+    if (!file.fallback || ctx.state === 'closed') throw error
+    return read(await request(file.fallback))
+  }
 }
 
 export function decode(ctx: BaseAudioContext, files: Files): Promise<Banks> {
   // Older Web Audio implementations may not decode Ogg Opus. Keep engines
   // and a softer PCM wash available if this optional bank is unsupported.
   const rain = files[2] && ctx.decodeAudioData(files[2]).catch(()=>undefined)
-  return Promise.all([ctx.decodeAudioData(files[0]), ctx.decodeAudioData(files[1]), rain])
+  return Promise.all([decodeBank(ctx,files[0],1,dryEnd), decodeBank(ctx,files[1],2,stereoEnd), rain])
 }
 
 export function gain(bus: AudioNode, amount: number) {
@@ -329,11 +362,13 @@ export function playCue(bus: AudioNode, banks: Banks | undefined, type: Cue, at:
       ping(bus, at + .047, 1760, .226, .076, 1760, .021)
       break
     case 'finish':
-      if (banks) shot(bus, banks, 'shutter', at, .39, 1.06, -.14)
-      for (const [i, hz] of [587.33, 739.99, 880, 1174.66].entries()) {
-        ping(bus, at + i * .074, hz, .65 + i * .13, .113)
-        ping(bus, at + i * .074, hz * 2.01, .23, .046)
-      }
+    case 'victory':
+      if (banks) shot(bus, banks, 'shutter', at, .385, 1.025, -.10)
+      prize(bus,at,type)
+      break
+    case 'record':
+      if (banks) shot(bus, banks, 'relay', at, .071, 1.32)
+      prize(bus,at,type)
       break
     case 'photo':
       if (banks) shot(bus,banks,'shutter',at,.39,1)

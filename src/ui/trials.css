@@ -4,7 +4,7 @@
 .racecard .elevation{color:var(--turq);margin-top:1.24rem}
 .elevation{color:var(--turq)}
 .elevation svg{height:3.47rem;width:100%}
-.elevation>div,.trial-opponent,.trial-best,.trial-final{display:flex;align-items:center;justify-content:space-between}
+.elevation>div,.trial-opponent,.trial-best{display:flex;align-items:center;justify-content:space-between}
 .elevation>div{margin-top:.39rem;font-size:.81rem}
 .elevation small{letter-spacing:.07em;color:var(--muted);font-size:.64rem}
 .trial-sheet{border-color:var(--turq);width:min(59rem,94vw)}
@@ -37,12 +37,7 @@
 .trial-sector>small{color:var(--muted);font-size:.63rem}
 .trial-sector>*:nth-child(3){text-align:right}
 .trial-sector+.trial-sector{border-top:1px solid var(--line)}
-.trial-body.summary{font-variant-numeric:tabular-nums}
 .trial-sector+.trial-best{margin-top:.7rem}
-.trial-final h3{font-size:2.6rem;color:var(--gold)}
-.trial-final{margin-bottom:.81rem}
-.trial-body.summary p{margin-top:0}
-.trial-body.summary .secondary{margin-top:.65rem}
 .quicker{color:#8bf2cc}
 .slower{color:#ff9979}
 #pace-clock{height:3.3rem;display:flex;align-items:flex-start;justify-content:center;flex-direction:column;background:#0b1c29b8;border-left:3px solid var(--turq);padding:.41rem .79rem;font-variant-numeric:tabular-nums;gap:.19rem}

@@ -348,7 +348,10 @@ export class Hud {
         n.invitation.style.setProperty('--cat',category.color)
         n.invitation.innerHTML=`<i>${icon(e.kind)}</i><div><small>${category.name} &nbsp; / &nbsp; ${optDistance(e.length,d.career)}</small><b>${e.name}</b></div>${kbd(up)}<em>${manual?'Race':'Enter'}</em>`
       }
-      const show=!d.trial&&!d.atAirfield&&this.intro>0&&this.clock<this.intro+18&&!this.controls.touch&&d.career.data.mileage<420
+      // After a confident launch keep the road clear for passes and
+      // awards. Braking at the first corner should not bring hints back.
+      if(c.speed>25&&!d.trial&&this.intro>0)this.intro=-1
+      const show=!foe&&!d.trial&&!d.atAirfield&&this.intro>0&&this.clock<this.intro+18&&!this.controls.touch&&d.career.data.mileage<420
       n.hints.hidden=!show
       if(show&&n.hints.dataset.pad!==String(pad)){
         n.hints.dataset.pad=String(pad)
@@ -360,9 +363,22 @@ export class Hud {
     this.target(camera)
     if((this.positionTick+=dt)>.1){this.arrows();this.positionTick=0}
     const note=d.notice
-    const j=d.jumps,p=d.meters
-    n.jump.hidden=!!r||!!note||j.visible<=0&&p.visible<=0
-    if(!n.jump.hidden&&j.visible<=0){
+    const j=d.jumps,p=d.meters,chain=d.chain
+    const skill=chain.visible>0&&j.visible<=0&&p.visible<=0&&d.challenges.phase==='idle'
+    n.jump.hidden=!!r||!!note||!skill&&j.visible<=0&&p.visible<=0
+    const live=skill&&chain.state==='live',lost=skill&&chain.state==='lost'
+    n.jump.classList.toggle('chain',live)
+    n.jump.classList.toggle('lost',lost)
+    if(!n.jump.hidden&&skill){
+      const award=d.chainAward
+      this.text('jump-caption',live?'Skill chain':lost?'Chain lost':award.best?'New best':'Banked')
+      this.text('jump-length',chain.points+' pts')
+      this.text('jump-time',live||lost?chain.name:award.bonus?'+'+credits(award.bonus)+' kr':'Skill chain')
+      this.text('jump-bonus',!live||chain.multiplier===1?'':'×'+chain.multiplier)
+      n.jump.classList.toggle('scored',!live&&!lost&&award.best)
+      if(live)n.jump.style.setProperty('--remaining',String(Math.round(chain.remaining*40)/200))
+      n.jump.style.opacity=String(sat(chain.visible*5))
+    }else if(!n.jump.hidden&&j.visible<=0){
       const sprintLength=airfield.sprint.length
       const spun=p.state==='spin'||p.state==='result',done=p.state==='finish'
       const metric=d.career.options.units==='km/h'

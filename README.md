@@ -16,8 +16,10 @@ For offline play, use the [local launch instructions](packaging/Read%20me.txt) i
 - Press **M** for the map. Select an event to set a route, or click open terrain to place a waypoint. **L** shows the illustrated landmark cards. Each discovery earns 450 kr and unlocks fast travel. A first race finish adds 1,200 kr to your payout.
 - Press **M**, then **X** for a Quick race. Click a road or use **← / →** to choose a town. Compare the quick route with a scenic detour when available. Choose 2, 6, 10 or 20 cars where the road has room. Set the forecast, race through the checkpoints and earn a distance-based payout. The finish becomes your new free-roam location. Custom courses leave time-trial records and championship standings alone.
 - In free roam, catch a driver moving your way. Press **Enter** or **A** when their number appears to challenge that exact driver. Check the course and prize, then race for the next stretch of road. **Esc** returns you to the encounter. An event flag always takes priority.
+- In free roam, link a clean pass, a powered slide, a jump, a fast straight or a broken tree or rock. Every new kind adds 0.5 to the multiplier. Stay in control for five seconds after the last move or come to a safe stop to bank it. A heavy crash or deep water breaks the chain. Reach 500, 1,500 and 3,000 points to earn a total of 250, 700 and 1,400 kr respectively. Each tier pays once across the whole garage. **O → Skill chains** shows your best and lets you disable scoring.
 - Press **G** for the garage. Use **← →** for cars and **↑ ↓** for liveries. **X** starts a free two-minute test. **K** changes the test area, **R** resets and **Esc** returns. Your cash, records, route and position are preserved.
 - In the garage, press **T** or the controller’s **Y** to open the workshop. Press **← →** to compare Factory, Tarmac, Gravel and Slide. **X** lets you try any setup before buying a car. **Enter** fits it for free on an owned car. All team colours share one setup per model. The competition keeps its own equipment and time trials use Factory.
+- Press **T** directly from a race briefing to compare setups. Loose courses like White Sands open on Gravel. **Esc** returns to the briefing with your tyres unchanged. **Enter** fits the selected setup. A spontaneous one-on-one challenge uses the cars as they meet.
 - In your own car, **K** opens Rønne Airfield. Choose the runway, skidpad or dirt jumps. Hold **W** to hit the ramps. Tap **A** on the approach for the taller left split. In free roam, clean landings at 10, 20 and 40 metres pay 250, 500 and 850 kr once each, anywhere on Bornholm.
 - Choose **Runway** to time a 400 m sprint and your 0–100 km/h split. Stand on the throttle from rest, stay between the cones and brake after the chequered line. Press **R** to repeat. The skidpad counts consecutive powered donuts and shows peak slide angle.
 - Press **J** for the weather and clock. You can set an independent forecast from a race briefing. **I** cycles time presets. **H** switches headlights. **C** changes cameras, **Shift** looks back and **V** opens photo mode.
@@ -46,6 +48,7 @@ Press **V** while driving to freeze the action. In Photo mode, **C** or **← / 
 - **Z** shows four speed traps and four drift zones. Pick a run-up and enter from either end. New stars pay a total of up to 1,400 kr per site.
 - Tuck in behind another car on a straight for a slipstream. Both you and your rivals get less air resistance in a tow. The side arrows warn of cars approaching or alongside. **O → Race cues** hides these indicators.
 - **Backspace** or **LB** during a race reviews up to eight seconds. Use the slider or **← / →**, then press **Enter** or **A** to drive from that point. **Esc** or **B** keeps your original run. Time trials have no rewind.
+- The results screen shows your car crossing the line. Press **X** or select the camera to save a clean finish photo as a PNG. The camera can hide a timing arch if you straddle a post at the edge of a gate.
 - On a result screen, press **V** or choose **Watch replay**. **C** cycles Director, Trackside, Chase, Aerial and Cockpit. **Space** pauses or resumes. **← / →** seek five seconds and **↑ / ↓** change playback speed. **R** returns to the start, **L** shows the last eight seconds, **V** hides the controls, and **Esc** returns to the result. A controller can open the replay with **Y**, toggle playback with **A**, change cameras with **Y** and leave with **B**.
 - Press **X** or **LB** during a replay to watch the recorded air show. This camera can follow a catapult launch, frame an incoming missile and its target, or chase a ship through the formation. The sound follows the camera. **X** or **C** brings you back to the race. This option appears when the recording has flight data at the current time.
 
@@ -80,6 +83,8 @@ Above 100 km/h the chase camera moves closer and lower as the field of view open
 
 Rain, surface moisture, mist, clouds, wind, sunlight and night lighting share one simulation clock. Tyres sample the current surface under each wheel. A race has its own clock and weather sequence. Leaving it restores your free-roam forecast. Photo mode provides a temporary preview. Audio is a spatially panned stereo mix with dynamic engine load, wind, tyres, suspension, traffic, weather, breakaway objects and a separate cockpit perspective.
 
+After dark, the faster opponents make better use of clear straights. A damp road demands earlier braking. Fog and heavy rain reduce the advantage of choosing Pro.
+
 ### Performance checks
 
 In the Quick race release, a Radeon RX 9070 XT ran these 52-second starts at native 3840 × 2160, Ultra, After rain at 21:30. An ordinary AI driver supplied steering, braking and throttle. The harness measured frame intervals after the first 0.25 seconds of racing in an isolated Chromium process with hardware WebGPU, including graphics, sound and the invasion. The figures exclude loading and the grid countdown. The test browser used Vulkan flags local to that process. No browser settings are changed by the game.
@@ -92,6 +97,8 @@ In the Quick race release, a Radeon RX 9070 XT ran these 52-second starts at nat
 | Rønne Grand Prix | 7 | 59.98 | 16.8 ms | 16.8 ms |
 
 The forest run slowed when the CPU test suite ran concurrently. The repeat used the same route, time, conditions and settings. Scene switches can briefly take longer than a racing frame. Results depend on the browser, hardware, driver and background load. To repeat with a local development server, run `WIDTH=3840 HEIGHT=2160 RESOLUTION=1 TIER=4 WEATHER=damp HOUR=21.5 EVENTS=rundt,forest,town SECONDS=52 node tests/grid.mjs`.
+
+In paired cold starts with the local launcher and a simulated 60 Mbps, 45 ms connection, the packed edition used 96.6 MB across 88 requests through the opening grid at 1080p. The previous edition used 116.7 MB across 141. These are local encoded resource sizes. GitHub Pages also compresses individual models on older builds, so the public site's saving is smaller. To measure a production build on the default preview port, use `MBPS=60 RTT=45 node tests/startup.mjs`.
 
 ## Develop
 
@@ -109,7 +116,7 @@ npm run build
 npm run preview
 ```
 
-The checked-in `public` assets are sufficient for both builds. The runtime has no third-party service or network data requirement. Serve the contents of `dist` over HTTP on loopback or HTTPS. Leave the precompressed world data as ordinary `.gz` files. The loader handles decompression. Once built, `python3 packaging/package.py` creates ZIPs under `release` for the game and source.
+The checked-in `public` assets are sufficient for both builds. The runtime has no third-party service or network data requirement. Serve the contents of `dist` over HTTP on loopback or HTTPS. The production build packs the architectural models together and compresses the car models, ships and world data. Prefer serving `.gz` as binary files. The loader also accepts a response decompressed by the host. FLAC sound banks preserve the original loop cuts. The matching WAV bank is available as a fallback. Once built, `python3 packaging/package.py` creates ZIPs under `release` for the game and source.
 
 ## Publish to GitHub Pages
 
@@ -133,6 +140,8 @@ The full season check uses the shipped surface and weather, and keeps the simula
 With the development server running, use `node tests/airshow.mjs` to check the portal, land and sea launches. `node tests/replay.mjs` drives a race to completion, exercises the cameras, seeks and checks for changes to scoring and live state. Set `CUP=1` or `SOLO=1` for the other formats. Set `FILM=webgl` to check the fallback. `node tests/flight-audio.mjs` and `node tests/replay-audio.mjs` measure the sound in a temporary browser. `node tests/quick.mjs` drives a map race through the finish and replay. `node tests/retake.mjs` checks a live rewind, with `CUP=1` for the series or `SOLO=1` to verify protection. `node tests/visibility.mjs` compares the same streets with and without visibility filtering.
 
 Run `node tests/workshop.mjs` to fit a setup, try unowned cars, reload the career, verify time-trial rules and use the radio. `node tests/duel.mjs` tests a spontaneous challenge through to the finish. `node tests/aircamera.mjs` captures the flight subjects and checks photo mode when the air show is disabled. `node tests/radio.mjs` listens for four crossfades and silent startup. `python3 -B tests/offline.py` checks the local launcher’s media responses.
+
+Use `node tests/skills.mjs` to link a high-speed pass using a rolling start and the normal traffic, bank the reward and reload with scoring off. Run `PHOTO=1 node tests/replay.mjs` to check finish photos, results and replay switching. Add `SOLO=1` or `CUP=1` to cover trials or championships.
 
 ## Files
 

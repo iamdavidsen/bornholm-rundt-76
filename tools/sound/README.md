@@ -1,6 +1,13 @@
 # Bornholm Rundt ’76 · interactive sound
 
-The Web Audio mix has stereo output. The three driving banks in `public/sound` use about 15.8 MB. Two PCM banks hold game edits of original OpenAI Sound performances from the film. A stereo Opus bank contains the rain and breakaway impacts made for the game. A further 279 KB of mono Opus clips in `venues.ogg` covers harbours, church towers and race gates. These edits also come from the film session. The optional aircraft mix has a separate bank in `public/audio/flight`. `public/radio` contains four stereo Opus tracks. They are never decoded into the driving banks.
+The Web Audio mix has stereo output. With sound enabled, the three driving banks in `public/sound` normally download 10.64 MB. The lossless FLAC banks hold game edits of original OpenAI Sound performances from the film. A stereo Opus bank contains the rain and breakaway impacts made for the game. A further 279 KB of mono Opus clips in `venues.ogg` covers harbours, church towers and race gates. These edits also come from the film session. The optional aircraft mix has a separate bank in `public/audio/flight`. `public/radio` contains four stereo Opus tracks. They are never decoded into the driving banks.
+
+| Bank | Channels and source rate | PCM frames | FLAC bytes | WAV fallback bytes |
+|---|---|---:|---:|---:|
+| `paddock` | Mono, 32 kHz | 6,196,272 | 7,986,973 | 12,392,588 |
+| `island` | Stereo, 24 kHz | 676,656 | 1,961,482 | 2,706,668 |
+
+Both formats contain the same 16-bit samples, including the guard samples around each loop. The clip table works with either format. Web Audio tries FLAC first. If a file is missing, fails to decode, has the wrong channel count or ends before the last clip, the game requests the WAV for that bank alone. A normal start saves 5,150,801 bytes. Both copies ship in the offline package.
 
 ## Wiring
 
@@ -59,7 +66,7 @@ Sprint ’76 draws on the Bornholm instrumental score. Signal Fire uses the fron
 
 ## Checks
 
-Run these checks from `game/`. Each browser script in this group starts its own temporary loopback server and uses muted, headless Chromium.
+Run these checks from `game/`. Each browser script in this group starts its own temporary loopback server and uses muted, headless Chromium. The paddock test also checks the requests on a normal launch and exercises both a missing FLAC and an unreadable FLAC.
 
 ```sh
 npm run check
@@ -84,4 +91,8 @@ node tests/sound.mjs dune-timber pickup-boulder sprint-drive muscle-drive arrow-
 
 The browser checks use headless, muted Chromium. They exercise user activation, pause, volume, mute and disposal, then mix stereo samples in an offline context. The three route tests drive the current Session on actual terrain with an in-memory career. They exercise all camera views, the survey of roadside positions, the race grid, the start and gate signals. Add `--keep` to save listening renders under `tools/sound/monitor`.
 
-The authoring process needs the private film session. The finished game already includes the runtime banks. To recut them from the project root, run `.venv-bornholm/bin/python -B game/tools/sound/build.py`. This updates the two WAV files and their matching clip table in `game/src/audio/bank.ts`. The rain editor `game/tools/sound/showers.py` uses the private rain takes, SciPy, SoundFile and FFmpeg with libopus to export `rain.ogg` and `game/src/audio/showers.ts`. Run `.venv-bornholm/bin/python -B game/tools/sound/venues.py` to rebuild `venues.ogg` and `game/src/audio/venueBank.ts` with the same dependencies. Rebuilding audio is optional.
+## Rebuilding the banks
+
+The finished game includes the runtime banks. From `game/`, run `python3 tools/sound/lossless.py --check` with FFmpeg on the path to decode both FLACs and compare every sample with the public WAVs. Omit `--check` to regenerate the FLACs from those WAVs. This step uses only Python's standard library and FFmpeg. It preserves the exact dither and quantization already in the game.
+
+Recutting the game edits requires the private film session. From the project root, `.venv-bornholm/bin/python -B game/tools/sound/build.py` updates the WAVs, their FLAC copies and the matching clip table in `game/src/audio/bank.ts`. The rain editor `game/tools/sound/showers.py` uses the private rain takes, SciPy, SoundFile and FFmpeg with libopus to export `rain.ogg` and `game/src/audio/showers.ts`. Run `.venv-bornholm/bin/python -B game/tools/sound/venues.py` to rebuild `venues.ogg` and `game/src/audio/venueBank.ts` with the same dependencies. Rebuilding audio is optional.

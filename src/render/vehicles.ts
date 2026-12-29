@@ -2,6 +2,7 @@
  * All entries of a marque share decoded geometry. A fresh instance owns its
  * suspension, cockpit, gauges, brake lights and a reference to its livery.
  */
+import {binary,compressedSite} from '../assets'
 import * as THREE from 'three/webgpu'
 import {wetness,twilight} from './lighting'
 import {rollingWheel,wheelProfiles,axleSample} from './rolling'
@@ -274,7 +275,7 @@ async function request(name: string) {
 function library(key: VehicleBody) {
   let load = libraries.get(key)
   if (!load) {
-    load = Promise.all([request(key+'.glb').then(r=>r.arrayBuffer()), MeshoptDecoder.ready])
+    load = Promise.all([binary(basePath+key+(compressedSite?'.glb.gz':'.glb')), MeshoptDecoder.ready])
       .then(([data])=>new BodyLibrary(data))
       .catch(error=>{ libraries.delete(key); throw error })
     libraries.set(key, load)

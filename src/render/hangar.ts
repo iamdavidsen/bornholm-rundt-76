@@ -1,3 +1,4 @@
+import {binary} from '../assets'
 import * as T from 'three/webgpu'
 import {attribute,float,mix,smoothstep,texture,uv,vec2,vec3} from 'three/tsl'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
@@ -78,12 +79,9 @@ function skin(atlas:T.Texture){
   return m
 }
 export async function loadSquadron(){
-  const [raw,atlas]=await Promise.all([fetch('./flight/squadron.bin.gz').then(r=>{
-    if(!r.ok)throw Error('Squadron unavailable')
-    return r.arrayBuffer()
-  }),new T.TextureLoader().loadAsync('./flight/liveries.webp')])
-  const data=new Uint8Array(raw)[0]===31?await new Response(new Blob([raw]).stream()
-    .pipeThrough(new DecompressionStream('gzip'))).arrayBuffer():raw
+  const [data,atlas]=await Promise.all([
+    binary('./flight/squadron.bin.gz'),new T.TextureLoader().loadAsync('./flight/liveries.webp')
+  ])
   return {frames:readFlight(data),material:skin(atlas)}
 }
 export type Squad=Awaited<ReturnType<typeof loadSquadron>>

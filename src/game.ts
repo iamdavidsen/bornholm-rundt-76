@@ -1,8 +1,9 @@
 import {setups,type Setup} from './drive/setups'
-import {setupName,workshop} from './ui/workshop'
+import {setupName,suggestedSetup,workshop} from './ui/workshop'
 import {broadcast} from './audio/radio'
 import type {Stage} from './render/stage'
 import {Quality} from './render/quality'
+import {FinishCamera} from './render/finishCamera'
 import {Director} from './render/camera'
 import {RenderPoses} from './render/poses'
 import {Retakes} from './race/retake'
@@ -77,6 +78,7 @@ export class Game {
   private preview:Car
   private shopping=0
   private tune?:Setup
+  private fitting=false
   private readonly trials:Trials
   private readonly ghost:GhostCar
   private cupIndex=0
@@ -100,6 +102,7 @@ export class Game {
   private recording?:{tape:RaceTape,air:SkyReplay,plan:SkyPlan,base:number,start:number,states?:Retakes}
   private playback?:Playback
   private broadcast?:Telecast
+  private readonly finishCam:FinishCamera
   private readonly skyCam:SkyDirector
   private airborne=false
   private replayRunning=false
@@ -123,6 +126,7 @@ export class Game {
     this.fleet=new Fleet(stage.scene,hero,island,net)
     this.course=new Course(stage.scene,island)
     this.airshow=new AirShow(stage,this.drive)
+    this.finishCam=new FinishCamera(stage.camera,island,stage.obstacles,stage.roadside.survey)
     this.skyCam=new SkyDirector(stage.camera,island)
     this.gates=new ChallengeGates(stage.scene,island,this.drive.challenges)
     this.effects=new TyreEffects(stage.scene,island)
@@ -287,7 +291,7 @@ export class Game {
       case 'trials':html=this.trials.view();break
       case 'season':html=cupHub(d,this.cupIndex,this.cupScores,this.cupRestart);break
       case 'home':html=panels.home(c);break
-      case 'garage':html=this.tune?workshop(c,this.shopping,this.tune,this.buying):panels.garage(c,this.shopping,this.buying);break
+      case 'garage':html=this.tune?workshop(c,this.shopping,this.tune,this.buying,this.fitting):panels.garage(c,this.shopping,this.buying);break
       case 'brief':html=panels.brief(d,this.event);break
       case 'map':html=panels.mapView(d);break
       case 'photo':html=panels.photo(this.clock,this.subjects.length?this.skyCam.title(this.subject):undefined);break
@@ -319,7 +323,7 @@ export class Game {
     const card=row?.querySelector<HTMLElement>('.chosen')
     if(row&&card)row.scrollLeft=card.offsetLeft-(row.clientWidth-card.offsetWidth)/2
   }
-  private screenTo(screen:Menu,root=false,push=true){
+  private screenTo(screen:Menu,root=false,push=true,fitting=false){
     if(root){
       this.mode=[]
       if(this.clock.draft)this.clock.cancel()
@@ -341,6 +345,7 @@ export class Game {
       this.effects.clear()
       this.island.setConditions(this.clock.sample())
     }
+    if(this.screen!==screen)this.capturing=false
     this.screen=screen
     this.controls.setPointer(['garage','photo','play'].includes(screen))
     this.controls.lookX=this.controls.lookY=0
@@ -357,7 +362,8 @@ export class Game {
       this.hud.leave()
       if(screen==='garage'&&push){
         this.shopping=this.career.data.current
-        this.tune=undefined
+        this.fitting=fitting
+        this.tune=fitting?suggestedSetup(this.event,this.career):undefined
         this.buying=false
       }
       if(screen==='map'&&(push||!this.atlas.pin.active)){
@@ -385,7 +391,10 @@ export class Game {
     if(this.screen==='season'&&this.cupRestart){this.cupRestart=false;this.paint();return}
     if(this.screen==='forecast'&&this.clock.draft)this.clock.cancel()
     if(this.screen==='garage'&&this.buying){this.buying=false;this.paint();return}
-    if(this.screen==='garage'&&this.tune){this.tune=undefined;this.paint();return}
+    if(this.screen==='garage'&&this.tune){
+      this.tune=undefined
+      if(!this.fitting){this.paint();return}
+    }
     const back=()=>this.screenTo(this.mode.pop()??'play',false,false)
     if(this.screen==='garage')void this.withCar(this.career.data.current,back)
     else back()
@@ -531,6 +540,7 @@ export class Game {
       case 'sound':o.muted=!o.muted;this.syncAudio();break
       case 'guide':o.racingLine=!o.racingLine;break
       case 'spotter':o.spotter=!o.spotter;break
+      case 'skills':o.skills=!o.skills;if(!o.skills)this.drive.chain.clear();break
       case 'gearbox':o.manual=!o.manual;break
       case 'air':o.air=mod(o.air+delta,3) as 0|1|2;break
       case 'assist':o.handling=mod(o.handling+delta,handlingModes.length);break
@@ -664,6 +674,10 @@ export class Game {
       return
     }
     if(key==='space')return
+    if(sc==='results'&&r&&(key==='tryCar'||pad&&key==='reset'||key==='capture')){
+      this.capturing=true
+      return
+    }
     if(sc==='results'&&r&&(key==='watch'||key==='photo'||pad&&key==='camera')){
       const tape=this.recording?.tape
       if(!tape?.ready)return
@@ -816,9 +830,18 @@ export class Game {
       this.lens.zoom=1
       this.audio.cue('click');this.paint();return
     }
-    if(sc==='brief'&&this.event.special?.kind==='pin'&&this.event.rival!==undefined&&key==='garage')return
+    if(sc==='brief'){
+      const fit=key==='fitSetup'||key==='telemetry'||pad&&key==='camera'
+      if(this.event.special?.kind==='pin'&&this.event.rival!==undefined&&(key==='garage'||fit))return
+      if(fit){
+        this.screenTo('garage',false,true,true)
+        this.audio.cue('click')
+        return
+      }
+    }
     if(sc==='garage'&&(key==='workshop'||key==='telemetry'||pad&&key==='camera')){
       this.buying=false
+      if(this.fitting&&this.tune){this.closePanel();return}
       this.tune=this.tune?undefined:c.tune(VEHICLES[this.shopping].body)
       this.audio.cue('click');this.paint();return
     }
@@ -934,10 +957,13 @@ export class Game {
   private saveImage(){
     this.capturing=false
     this.audio.cue('photo')
+    const shot=this.screen==='results'?'Finish-'+this.drive.session!.event.name:
+      (this.subject?this.skyCam.title(this.subject)+'-':'')+this.drive.town
+    const name=`Bornholm-76-${shot.replace(/[^\p{L}\p{N}-]+/gu,'-')}-${Date.now()}.png`
     this.stage.renderer.domElement.toBlob(blob=>{
       if(!blob)return
       const link=document.createElement('a')
-      link.download='Bornholm-76-'+(this.subject?this.skyCam.title(this.subject)+'-':'')+this.drive.town+'-'+Date.now()+'.png'
+      link.download=name
       link.href=URL.createObjectURL(blob)
       link.click()
       setTimeout(()=>URL.revokeObjectURL(link.href),2000)
@@ -958,14 +984,19 @@ export class Game {
       const prize=d.jumps.bonus||d.challenges.bonus
       d.tick(motion)
       if(d.session)this.recording?.tape.record()
-      if(!prize&&(d.jumps.bonus||d.challenges.bonus))this.audio.cue('gate')
-      if(!d.session)this.cruise.tick(d.car,FIXED_DT)
-      else for(const event of d.session.signals.splice(0)){
-        this.audio.cue(event)
+      if(!d.session){
+        this.cruise.tick(d.car,FIXED_DT)
+        if(d.tickChain(this.cruise.entrants))this.audio.cue('record')
+        else if(!prize&&(d.jumps.bonus||d.challenges.bonus))this.audio.cue('gate')
+      }else for(const event of d.session.signals.splice(0)){
+        this.audio.cue(event==='finish'&&d.session.result?.place===1&&d.session.event.field>1?'victory':event)
         if(event==='return'){this.effects.clear();this.camera.reset()}
       }
       if(d.trial?.time===0){this.returnCar();break}
       if(d.session?.result){
+        // Seal both recordings once at the official finish time. Results and
+        // subsequent camera switches are readers, never recording ticks.
+        this.recording?.air.record(d.session.result.time,this.airshow.air)
         if(d.watch)this.trials.finish()
         this.screenTo('results',true);break
       }
@@ -975,7 +1006,9 @@ export class Game {
     const opt=this.career.options,d=this.drive
     const show=this.display,playing=this.screen==='play',photo=this.clock.photography
     const playback=this.screen==='replay'?this.playback:undefined
-    const review=playback?.advance(dt)??this.retake?.advance(dt),frame=review?.frame
+    const finish=this.screen==='results'&&this.recording?.tape.ready?this.recording.tape:undefined
+    const review=playback?.advance(dt)??this.retake?.advance(dt)
+    const frame=review?.frame??finish?.sample(finish.end)
     const sceneDt=review?.dt??(playing?dt:0)
     if(show||playing)this.time+=dt
     let time=this.time,sky=this.clock.sample()
@@ -1017,6 +1050,10 @@ export class Game {
         c.lookX=c.lookY=0
         cut=this.skyCam.shoot(this.airshow.air,0,!previous,this.subject!,l.orbit,l.pitch,l.zoom)
       }else cut=this.skyCam.shoot(battle!,sceneDt,!previous||!!review?.edit,'director')
+    }else if(finish){
+      hero.setCockpit(false)
+      this.finishCam.shoot(d.session!.event,finish,car,this.fleet.cars,sky)
+      cut=true
     }else if(this.retake&&review){
       cut=review.cut
       if(cut)this.camera.reset()
@@ -1028,9 +1065,9 @@ export class Game {
     }else if(photo)this.camera.photo(car,hero,dt,this.controls)
     else this.camera.drive(car,hero,opt.view,this.controls,playing?dt:0,opt.motion,d.playerChanged)
     playback?.flight(wing,this.skyCam.label)
-    this.stage.grove.sightline(camera,!show&&!photo&&!airborne&&(review?!hero.cockpit:opt.view<2||this.controls.rear)?car:undefined)
+    this.stage.grove.sightline(camera,!show&&!photo&&!airborne&&(frame?!hero.cockpit:opt.view<2||this.controls.rear)?car:undefined)
     updateWind(time,sky.wind)
-    this.course.update(d,windPhase.value,!show&&!photo,frame)
+    this.course.update(d,windPhase.value,!show&&!photo,frame,!!finish)
     this.gates.update(car,!show&&!d.session&&!d.trial,sky.night)
     if(this.effectStamp!==d.playerChanged||review?.cut){this.effects.clear();this.effectStamp=d.playerChanged}
     this.effects.setConditions(sky,hero.cockpit,show?{rig:hero,car}:undefined)
@@ -1041,16 +1078,17 @@ export class Game {
       this.subjects=this.skyCam.subjects(this.airshow.air)
       if(this.subjects.length)this.paint()
     }
-    if(d.session&&this.recording&&(playing||this.screen==='results'&&this.recording.tape.ready)){
-      this.recording.air.record(d.session.result?.time??d.session.elapsed,this.airshow.air)
-      if(playing)this.recording.states?.capture(this.time)
+    if(d.session&&this.recording&&playing){
+      this.recording.air.record(d.session.elapsed,this.airshow.air)
+      this.recording.states?.capture(this.time)
     }
     shadows.update(this.fleet.cars,camera)
     probe.update(hero,this.fleet.visible,time,film.distance)
     this.stage.headlights.update(camera,this.fleet.visible,show||this.fleet.lights,opt.light,film.distance,sky)
     this.stage.mirror.watch(hero,this.fleet.visible,time,this.quality.tier,playing||this.screen==='wait'||!!review,review?this.reviewGeneration:d.playerChanged)
     const shutter=!cut&&!airborne&&sceneDt>0?roadShutter(car.speed,opt.motion,dt):0
-    this.stage.render(time,film.distance,shutter)
+    if(finish)this.finishCam.expose(this.airshow.spill,car,sky,()=>this.stage.render(time,film.distance,shutter))
+    else this.stage.render(time,film.distance,shutter)
     if(playback){
       const mic=airborne?this.skyCam.mic:this.broadcast!.mic
       if(this.replayRunning!==!!playback.rate)this.syncRadio()
