@@ -6,7 +6,7 @@ import type {Network,Snap} from '../world/network'
 import type {Obstacles} from '../world/obstacles'
 import {angle,distance,type XZ} from '../math'
 import {project,sample,type RouteSample} from './line'
-import {makeEvents,type Event as RaceEvent} from './events'
+import {makeEvents,thirdLight,type Event as RaceEvent} from './events'
 import {Challenges,challengeDestination,type Challenge} from './challenges'
 import {currentRound} from './championship'
 import {Stopwatch,type GhostRun} from './ghost'
@@ -45,6 +45,10 @@ export interface Guidance {
 }
 export class Drive {
   readonly events:RaceEvent[]
+  /** Selectable road starts include the exhibition. The championship
+   * and time trial calendar remains the same on an existing save. */
+  readonly starts:RaceEvent[]
+  readonly eclipse:RaceEvent
   readonly exhibition:RaceEvent
   readonly places:Sight[]
   private itineraries?:Trip[]
@@ -76,6 +80,8 @@ export class Drive {
   private travelled=0
   constructor(readonly island:Island,readonly net:Network,readonly obstacles:Obstacles,readonly career:Career){
     this.events=makeEvents(net)
+    this.eclipse={...makeEvents(net,[thirdLight])[0],special:{kind:'eclipse'}}
+    this.starts=[...this.events,this.eclipse]
     this.exhibition=makoEvent(net)
     this.challenges=new Challenges(net)
     this.places=sights(net)
@@ -156,9 +162,8 @@ export class Drive {
     this.atJumps=!this.session&&q.u>playground.west-56&&q.u<playground.east+98&&q.v>-163&&q.v<-54
     this.atAirfield=this.atJumps||!this.session&&airfield.contains(c.x,c.z)
     this.town=this.atAirfield?airfield.name:this.net.town(c).name
-    const before=this.closest
     let best=Infinity
-    for(const e of this.events){
+    for(const e of this.starts){
       const d=distance(c,e.marker)
       if(d<best){best=d;this.closest=e}
     }

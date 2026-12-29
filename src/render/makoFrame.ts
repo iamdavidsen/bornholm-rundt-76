@@ -17,7 +17,7 @@ export class MakoFrame implements FlightFrame {
   readonly shots:Shot[]=[]
   readonly hits:Impact[]=[]
   readonly cues:AirCue[]=[]
-  readonly gate={x:0,y:0,z:0,heading:0,tilt:0,radius:0,pulse:0,age:0,closing:false,serial:0}
+  readonly gate={x:0,y:0,z:0,heading:0,tilt:0,radius:0,pulse:0,age:0,closing:false,serial:0,showcase:0,finale:false}
   readonly ignition:AirCue
   private readonly point={x:0,y:0,z:0}
   car?:Readonly<XYZ>

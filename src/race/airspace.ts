@@ -1,5 +1,6 @@
 import {angle,clamp,damp,distSq,distance,ease,mix,nextRandom,random,sat,type XYZ} from '../math'
 import {sample,type RouteSample} from './line'
+import {LightRun,type LightPlan} from './thirdLight'
 import {threshold} from '../world/taxi'
 import {catapult,launchCells} from '../world/flotilla'
 import type {Island} from '../world/terrain'
@@ -11,7 +12,7 @@ export type AirMode=0|1|2
 export type Origin='ronne'|'deck'|'gate'
 export type Phase='hangar'|'launch'|'climb'|'inbound'|'breach'|'combat'
 export type Weapon='aaa'|'tank'|'sam'|'missile'|'gun'|'plasma'|'pulse'
-export type CueKind=Weapon|'jet'|'rupture'|'detonation'|'breach'|'takeoff'|'flare'
+export type CueKind=Weapon|'jet'|'rupture'|'detonation'|'breach'|'takeoff'|'flare'|'awaken'|'cross'|'collapse'
 export interface Listener extends XYZ {vx:number;vz:number;heading:number}
 interface Terrain {height:Island['height']}
 export interface AirCue extends XYZ {kind:CueKind; time:number; size:number; id:number}
@@ -144,7 +145,7 @@ export class Airspace {
   readonly hits:Impact[]=[]
   readonly cues:AirCue[]=[]
   readonly targets:Craft[]=[]
-  readonly gate={x:0,y:0,z:0,heading:0,tilt:0,radius:0,pulse:0,age:0,closing:false,serial:0}
+  readonly gate={x:0,y:0,z:0,heading:0,tilt:0,radius:0,pulse:0,age:0,closing:false,serial:0,showcase:0,finale:false}
   readonly ready={ronne:0,deck:0}
   readonly stats={killed:0,jetsLost:0,breaches:0,deck:0,ronne:0,rockets:0,bursts:0}
   readonly terrain:Terrain
@@ -152,6 +153,8 @@ export class Airspace {
   mode:AirMode=0
   private count=0
   private signal=0
+  private plan?:LightPlan
+  private readonly show=new LightRun()
   private gateNext=0
   private gateBehind=0
   private entryBearing=.235
@@ -162,7 +165,7 @@ export class Airspace {
   private readonly sequence={seed:76}
   private pick=()=>nextRandom(this.sequence)
   /** Nested mutable cursors for the race rewind buffer. */
-  get cursors(){return [this.focus,this.reference,this.sequence] as const}
+  get cursors(){return [this.focus,this.reference,this.sequence,this.show] as const}
   private focus={x:0,y:0,z:0,heading:0}
   private reference={x:0,y:0,z:0}
   private barrel={x:0,y:0,z:0}
@@ -186,6 +189,13 @@ export class Airspace {
   }
   private locateGate(p:Listener,first=false){
     const gate=this.gate
+    const plan=this.plan,act=plan&&this.show.shot(plan,this.time)
+    if(plan&&act){
+      this.show.open(gate,plan,act)
+      this.gateBehind=0;this.gateNext=this.time+2.55
+      return
+    }
+    gate.showcase=0;gate.finale=false;this.show.act=0
     const h=p.heading+(first?this.entryBearing:(this.pick()<.5?1:-1)*(.183+.336*this.pick()))
     const range=first?642:606+this.pick()*176
     const gap=first?138:135+this.pick()*26
@@ -199,7 +209,10 @@ export class Airspace {
     gate.serial++;gate.closing=false;this.gateBehind=0
     this.gateNext=this.time+(first?1.8:2.71)
   }
-  reset(p:Listener,mode:AirMode){
+  reset(p:Listener,mode:AirMode,plan?:LightPlan,progress=0){
+    this.plan=plan
+    this.show.reset(progress)
+    this.gate.showcase=0;this.gate.finale=false
     this.mode=mode;this.time=0;this.count=0;this.gate.serial=0
     this.cues.length=this.hits.length=this.targets.length=0
     this.ready.ronne=this.ready.deck=0
@@ -253,7 +266,7 @@ export class Airspace {
       place(11,136,-41,66,-18,130,3.4)
       place(12,-198,477,111,-142,114,4.27)
       this.aircraft[13].respawn=2.28
-      place(14,-183,522,134,104,34,8.52)
+      if(!plan||this.show.passed)place(14,-183,522,134,104,34,8.52)
       this.aircraft[0].pursuit=this.aircraft[8]
       this.aircraft[1].pursuit=this.aircraft[9]
       this.aircraft[8].pursuit=this.aircraft[1]
@@ -271,11 +284,53 @@ export class Airspace {
     const g=this.gate
     g.age+=dt;g.pulse*=Math.exp(-dt*1.72)
     const range=distance(p,g)
+    // Switching the show on just short of the ridge may leave too little
+    // time for a breach. Return the reserved Anvil to the normal queue.
+    if(this.plan&&!this.show.passed&&!this.show.crossing&&this.show.s>=1935){
+      this.show.passed=true
+      this.aircraft[14].respawn=this.time
+    }
     if(g.closing){
+      if(g.finale){
+        g.radius=ease(1-g.age/1.55)
+        // Keep the recoil fixed through the finish. A driver who parks
+        // here should still get reinforcements after the show.
+        if(g.age>=12){
+          this.show.concluded=true
+          this.locateGate(p)
+        }
+        return
+      }
       g.radius=ease(1-g.age/1.94)
       if(!g.radius)this.locateGate(p)
     }else{
       g.radius=ease(g.age/2.42)
+      const plan=this.plan,q=this.show
+      if(plan){
+        const shot=q.shot(plan,this.time)
+        if(shot!==q.act){
+          // A rushed arrival can catch an ambient portal mid-expansion.
+          // Mirror that aperture to start its fade at the same radius.
+          g.closing=true;g.age=1.94*(1-sat(g.age/2.42))
+          return
+        }
+        if(shot===1&&!q.awakened&&g.age>=.16){
+          q.awakened=true
+          this.cue('awaken',g)
+        }
+        if(shot===2&&q.ready(plan)&&g.radius>=.999){
+          q.launch(this.aircraft[14],plan,g,this.time)
+          this.stats.breaches++
+          this.gateNext=this.time+3.9
+          g.pulse=1.52
+          this.cue('breach',g,g.pulse)
+        }
+        if(g.finale&&g.radius>=.999&&plan.length-q.s<132){
+          g.closing=true;g.age=0;g.pulse=1
+          this.cue('collapse',g)
+        }
+        if(shot)return
+      }
       this.gateBehind=forward(p,g)<0?this.gateBehind+dt:0
       if(g.age>6.2&&(range>1010||this.gateBehind>4.8||range<159)&&this.time>this.gateNext-.6){
         g.closing=true;g.age=0
@@ -296,14 +351,25 @@ export class Airspace {
     this.stats[kind]++
     this.impact(f,'takeoff',kind==='deck'?1:.72)
   }
+  // A slot's index must not decide who gets the next catapult or breach.
+  // Check only while an origin is actually clear for a departure.
+  private nextInLine(f:Craft){
+    for(const waiting of this.aircraft){
+      if(!waiting.active&&waiting.origin===f.origin&&waiting.respawn<f.respawn)return false
+    }
+    return true
+  }
   private scramble(f:Craft,p:Listener){
     const {time:t,gate:g}=this
     if(f.respawn>t)return
     if(f.origin!=='gate'){
-      if(this.ready[f.origin]<=t)this.depart(f,f.origin)
+      if(this.ready[f.origin]<=t&&this.nextInLine(f))this.depart(f,f.origin)
       return
     }
     if(this.mode!==2||t<this.gateNext||g.closing||g.radius<.999)return
+    if(this.plan&&this.show.act===2&&!this.show.passed&&
+      (this.show.speed>2||this.show.crossing))return
+    if(!this.nextInLine(f))return
     const big=f.kind==='anvil',pos=localPoint(g,g.heading,(this.pick()-.5)*8,4,0)
     f.start('breach',t);f.size=.01
     f.x=pos.x;f.y=pos.y;f.z=pos.z
@@ -363,19 +429,28 @@ export class Airspace {
     const t=this.time,big=f.kind==='anvil',fast=f.kind==='talon',age=t-f.since
     let yaw=f.heading,alt=f.y,speed=f.speed,roll=0
     const toCentre=distance(f,this.focus)
+    if(this.plan&&big&&this.show.crossing){
+      if(this.show.transit(this.plan,f,t,dt))this.cue('cross',f,-1)
+      return
+    }
     if(f.phase==='breach'){
       f.size=ease((age+.023)/(big?2.36:.46))
       roll=(big?.09:.91)*sin(age*4.2)
       alt+=f.vy*.8
       if(age>(big?2.42:.86)){f.phase='combat';f.since=t}
     }else if(f.phase==='inbound'){
-      yaw=Math.atan2(this.focus.x-f.x,f.z-this.focus.z)
-      speed=toCentre>1300?296:173
-      alt=Math.max(108,this.focus.y+99)
-      if(toCentre<531){
-        f.phase='combat';f.since=t
-        f.turnAt=t+.37;f.goal=localPoint(this.focus,this.focus.heading,0,180,51)
-        f.nextFire=t+.53
+      const guided=this.plan&&this.show.intercept(this.plan,f,this.gate)
+      if(guided){
+        yaw=guided.yaw;alt=guided.alt;speed=guided.speed
+      }else{
+        yaw=Math.atan2(this.focus.x-f.x,f.z-this.focus.z)
+        speed=toCentre>1300?296:173
+        alt=Math.max(108,this.focus.y+99)
+        if(toCentre<531){
+          f.phase='combat';f.since=t
+          f.turnAt=t+.37;f.goal=localPoint(this.focus,this.focus.heading,0,180,51)
+          f.nextFire=t+.53
+        }
       }
     }else{
       if(t>=f.turnAt||distSq(f,f.goal)<75**2||toCentre>640&&distSq(this.focus,f.goal)>462**2)this.patrol(f)
@@ -603,9 +678,11 @@ export class Airspace {
   }
   /** Teleports start a new establishing shot. A normal reset or a turn
    * never drags an aircraft around with the camera. */
-  advance(dt:number,p:Listener,mode:AirMode){
-    if(mode!==this.mode||distSq(p,this.reference)>875**2)this.reset(p,mode)
+  advance(dt:number,p:Listener,mode:AirMode,plan?:LightPlan,progress=0){
+    if(mode!==2)plan=undefined
+    if(plan!==this.plan||mode!==this.mode||distSq(p,this.reference)>875**2)this.reset(p,mode,plan,progress)
     if(!mode||dt<=0)return
+    if(plan)this.show.progress(progress,Math.hypot(p.vx,p.vz),dt)
     this.reference.x=p.x;this.reference.y=p.y;this.reference.z=p.z
     const steps=Math.ceil(dt*60)
     for(let i=0;i<steps;i++)this.step(dt/steps,p)

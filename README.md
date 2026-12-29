@@ -6,7 +6,7 @@
 
 A single-player, open-world driving game based on the original short film. Start at Svaneke Fyr in a rear-drive Sund Vind 6. Take a road to an event, race the other drivers on the same island, or head into the dunes, woods and fields.
 
-The island uses about a quarter of the real horizontal distances. Its **203 connected road sections cover 127.16 km**, including 32.55 km of gravel. There are **19 race starts** and **23 discoverable places**. The longest event puts 20 cars from ten two-driver teams on a 29.57 km lap. Teammates have their own skill, grid position, steering and pace.
+The island uses about a quarter of the real horizontal distances. Its **203 connected road sections cover 127.16 km**, including 32.55 km of gravel. There are **19 calendar races**, **two exhibitions** and **23 discoverable places**. The longest event puts 20 cars from ten two-driver teams on a 29.57 km lap. Teammates have their own skill, grid position, steering and pace.
 
 ## Play
 
@@ -44,7 +44,15 @@ Run west beside the jet, brake for the right turn past the hangars and race 3.15
 
 The exhibition has a single Mako even with ambient flights turned off. Your Air show setting takes over again in free roam. At the finish, **X** goes straight to the car photo, even during the flyby. Turn motion effects down to zero or enable reduced motion on your device to skip the flyby. Press **V**, then **X** for the jet camera in replay.
 
-## Third Light and Inversion
+## Third Light
+
+Press **B** on the title screen, choose the coral ring on the island map or pull up to the flags north of Hasle. The 4.71 km race takes you over the Vang ridge and finishes at Helligdommen. Brake before the two tight right turns. Leave room to land on the way into Tejn. Use **T** to compare setups or **J** to change the 21:15 start.
+
+You start third. L. Vang and E. Holm both have a shot at winning. If you enter one of their cars, K. Møller takes the vacant Sund spot or P. Birk brings a second Skarv. Beat both opponents to earn a medal. Each model keeps its best time and highest medal, with **1,200 kr** extra for its first win.
+
+Choose **Invasion** to see a portal over Hasle, an Anvil sweep across the ridge and two fighters converge at the finish. You can play the same race with **Flypast** or **Off**. Press **V** at the results and **X** for the aerial replay. Try rewinding before the ridge to see the flyover from another car camera.
+
+## The air battle
 
 **O → Air show** has three settings. **Invasion** is on by default. Larks and Makos intercept Needles, Talons and the heavy Anvil. Look for an Eclipse opening over the next stretch of road. When a ship is lost, its replacement comes through the opening. The jets launch from Hangar 01 at Rønne or the deck of Carrier 87. Moving tank, anti-aircraft and missile patrols engage the ships. The driver has no weapons and can finish a race without participating in the battle.
 
@@ -167,6 +175,8 @@ Run `node tests/streaming.mjs` to force terrain, verge, mirror and course object
 Run `node tests/clips.mjs` for replay export, video playback, audio, cancellation, display restoration, inputs and fallback. Set `LONG=1` to include the 30-second limit.
 
 Run `node tests/trips.mjs` for the atlas, all 23 clickable trip pins, road trip layout, GPS, bookmarks, rewards and replay.
+
+Run `node tests/third-light.mjs` through Vite to drive the exhibition, rewind across a flyover and check the recorded battle, rewards, route and settings. Add `OFF=1 FILM=webgl` to start with flights disabled on WebGL. Use `EVENTS=eclipse SCHEDULE=1 COMPLETE=1 node tests/grid.mjs` to measure the full race at wall-clock speed.
 
 Run `node tests/mako-game.mjs` to exercise a Runway 29 win and loss, rewind, jet replay, photo and payout. Set `AIR_OFF=1 FILM=webgl` to start without ambient flights and test cancelling and retrying an interrupted aircraft download. Use `EVENTS=mako SCHEDULE=1 COMPLETE=1 node tests/grid.mjs` for a real-time test with the event forecast.
 

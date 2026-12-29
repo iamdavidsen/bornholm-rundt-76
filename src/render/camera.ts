@@ -143,7 +143,7 @@ export class Director {
     this.boom(car,car.heading+this.orbit,distance*Math.cos(angle),.64+distance*Math.sin(angle),angle)
     this.lens(.04,this.photoFov)
   }
-  drive(car:Car,rig:VehicleVisual,view:number,input:Controls,step:number,motion:number,stamp:number){
+  drive(car:Car,rig:VehicleVisual,view:number,input:Controls,step:number,motion:number,stamp:number,launchTime=0){
     const dt=clamp(step,0,.1)
     const c=this.camera
     const v=sat(car.speed/66)
@@ -240,7 +240,20 @@ export class Director {
     const glance=lookIn*.97*Math.max(0,Math.cos(this.orbit))*(turn?0:1)
     this.heading+=glance
     c.rotation.y=-this.heading
-    this.lens(.088,(low?52:54)+wide+lens+surge*.28*motion)
+    // On the Third Light grid, start just over the right shoulder.
+    // Settle into the ordinary chase boom before the lights go out.
+    const peek=rear||low||launchTime>=0?0:ease((-launchTime-.16)/2.07)*ease(motion/.65)*(1-orbiting)
+    let gridLens=0
+    if(peek>0){
+      const narrow=ease((1.36-c.aspect)/.78),side=(1.55-.48*narrow)*peek,back=.82*narrow*peek
+      c.position.x+=side*Math.cos(h)-back*Math.sin(h)
+      c.position.z+=side*Math.sin(h)+back*Math.cos(h)
+      c.position.y-=.77*peek
+      c.rotation.x+=.14*peek
+      this.heading-=(.192+.03*narrow)*peek;c.rotation.y=-this.heading
+      gridLens=(7-6.3*narrow)*peek
+    }
+    this.lens(.088,(low?52:54)+wide+lens+surge*.28*motion-gridLens)
   }
 }
 

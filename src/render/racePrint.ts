@@ -140,6 +140,17 @@ export function racePrint(){
     p.closePath();p.fill()
     rake(166,0,22,h,red)
   })
+  press('eclipse',1766,1346,266,153,(_p,w,h)=>{
+    rect(0,0,w,h,ink)
+    rect(0,0,49,h,'#ff9877')
+    p.scale(.35,1)
+    type('76',66,110,111,97,ink)
+    type('THIRD LIGHT',379,109,410,85,cream)
+    p.fillStyle='#ff9877'
+    p.beginPath();p.arc(667,76,53,0,2*Math.PI);p.fill()
+    p.fillStyle=ink
+    p.beginPath();p.arc(672,74,45,0,2*Math.PI);p.fill()
+  })
   // An unfimbriated Dannebrog with correct hoist and fly proportions.
   rect(720,1330,246,192,'#c71630')
   rect(721+12*6,1342,24,168,'#fffaf2')

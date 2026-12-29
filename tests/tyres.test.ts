@@ -423,3 +423,27 @@ test('a wet-to-dry transition during a parked cockpit shot removes the weather b
   assert.equal(scene.children.length,0)
 })
 
+test('after-rain tyre sheets vary smoothly with road drainage and build to full size in a downpour',t=>{
+  const {world,draw,car,spray}=setup(t)
+  world.wet=true
+  function sheet(z:number,rain=0,grade=0,surface:Surface='asphalt'){
+    world.height=(_x,z)=>z*grade
+    car.reset(0,z,0,(x,z)=>({height:world.height(x,z),surface,damp:1,rain}),52)
+    draw(0) // Freeze animation and load so only the water at this spot changes.
+    assert.equal(size(spray),6)
+    const p=spray.geometry.getAttribute('position'),rgba=spray.geometry.getAttribute('color')
+    return {length:p.getZ(9)-p.getZ(8),opacity:rgba.getW(8)}
+  }
+  const road=Array.from({length:121},(_,i)=>sheet(i).opacity)
+  assert.ok(Math.max(...road)-Math.min(...road)>.12)
+  for(let i=1;i<road.length;i++)assert.ok(Math.abs(road[i]-road[i-1])<.05)
+  const z=road.indexOf(Math.max(...road))
+  const slope=sheet(z,0,.14),level=sheet(z),shower=sheet(z,.54),storm=sheet(z,1)
+  for(const key of ['length','opacity'] as const){
+    assert.ok(slope[key]<level[key]&&level[key]<shower[key]&&shower[key]<storm[key])
+  }
+  assert.equal(level.opacity,road[z])
+  // Paved-road drainage never thins the off-road spray.
+  for(const kind of ['sand','grass','gravel','rock'] as const)
+    assert.deepEqual(sheet(z,0,.14,kind),sheet(z,1,.14,kind))
+})

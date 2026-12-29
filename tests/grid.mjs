@@ -72,7 +72,7 @@ try{
     await page.evaluate(async({id,view,tier,res,override})=>{
       const g=window.game,d=g.drive
       const {Driver}=await import('/src/race/ai.ts')
-      const e=id==='mako'?d.exhibition:d.events.find(e=>e.id===id)
+      const e=id==='mako'?d.exhibition:d.starts.find(e=>e.id===id)
       if(!e)throw Error('Unknown event '+id)
       if(!e.special){
         d.career.data.visited.push(id)
@@ -88,7 +88,8 @@ try{
       g.hud.toggleStats()
       const race=d.session,pace=new Driver(e.line,4,id==='mako'?.5:.72,g.island.ground)
       const launch={throttle:1,brake:0,steer:0,handbrake:false}
-      g.inputOverride=()=>race.grid?launch:pace.update(d.car,race.player.s,race.cars,race.player.s)
+      if(race.light)pace.reset(race.player.s)
+      g.inputOverride=()=>race.grid||race.light&&race.elapsed<2.2?launch:pace.update(d.car,race.player.s,race.cars,race.player.s)
       const q=window.samples=[], check=g.quality.check.bind(g.quality)
       let sim=0,paint=0
       for(const field of ['simulation','render']){

@@ -5,6 +5,7 @@ import { Flyby, obstruction, soundSpeed, travel } from './acoustics'
 import { tapePitch, type CameraEar } from './trackside'
 import { flightBank,flightHz } from './flightBank'
 import { filter,gain,move,pan,type Stage } from './voices'
+import { isEclipse,playEclipse,prepareEclipse,type EclipseCue } from './eclipse'
 
 type Clip=keyof typeof flightBank
 type Kind=FlightKind|'rocket'
@@ -138,7 +139,7 @@ class Voice {
 }
 
 // source gain, characteristic radius, minimum gap between similar reports
-const reports:Record<CueKind,readonly [number,number,number]>={
+const reports:Record<Exclude<CueKind,EclipseCue>,readonly [number,number,number]>={
   aaa:[.328,99,.173],gun:[.204,94,.207],tank:[.41,126,.363],
   sam:[.322,97,.208],missile:[.252,119,.166],
   plasma:[.152,124,.141],pulse:[.252,147,.246],
@@ -169,7 +170,7 @@ export class FlightMix {
   private rate=1
   private pitch=1
   private serial=0
-  constructor(stage:Stage,private bank:AudioBuffer){
+  constructor(stage:Stage,public bank?:AudioBuffer){
     this.canopy=filter(stage.world,11150)
     const hi=filter(this.canopy,34,'highpass',.61)
     this.bus=gain(hi,0)
@@ -208,7 +209,7 @@ export class FlightMix {
     else e.record(t,{x:source.x,y:source.y,z:source.z,vx:source.vx,vy:source.vy,vz:source.vz,power:1})
   }
   private strike(clip:Clip,at:number,volume:number,pitch:number,side:number,hz:number){
-    if(volume<.006||this.sounded.length>=16)return
+    if(!this.bank||volume<.006||this.sounded.length>=16)return
     pitch*=this.pitch
     const level=gain(pan(this.bus,side),volume)
     const voice=play(filter(level,hz),this.bank,clip,at,pitch)
@@ -237,7 +238,22 @@ export class FlightMix {
     e.lastVelocity=e.radial
   }
   private report(at:number,air:FlightFrame,ear:Listener,heading:number,cue:AirCue,d:number){
-    const kind=cue.kind,[level,base,gap]=reports[kind]
+    const kind=cue.kind
+    if(isEclipse(kind)){
+      if(air.mode!==2||this.sounded.length>=16)return
+      // The portal is fixed in the world. The Anvil crosses overhead, so
+      // its signed size records the side from which it entered the shot.
+      const near=kind==='cross'?130:420
+      const fade=1-ease((d-near)/near)
+      if(!fade)return
+      const side=kind==='cross'?.55*cue.size:
+        ((cue.x-ear.x)*Math.cos(heading)+(cue.z-ear.z)*Math.sin(heading))/d
+      const strength=fade*(1-.65*obstruction(air.terrain,ear,cue))*Math.abs(cue.size)
+      const shot=playEclipse(this.bus,kind,side,strength,at,this.pitch)
+      if(shot)this.sounded.push(shot)
+      return
+    }
+    const [level,base,gap]=reports[kind]
     if(at-(this.last.get(kind)??-1)<gap)return
     const m=clamp(Math.sqrt(cue.size),.33,1.51)
     const range=d/(base*m)
@@ -257,7 +273,12 @@ export class FlightMix {
     for(const cue of air.cues){
       if(cue.id<=this.cueId)continue
       this.cueId=cue.id
-      if(this.pending.length<72&&travel(cue,ear)<1100)this.pending.push(cue)
+      if(this.pending.length>=72||travel(cue,ear)>=1100)continue
+      if(isEclipse(cue.kind)){
+        if(air.mode!==2)continue
+        void prepareEclipse(this.bus.context,cue.kind)
+      }
+      this.pending.push(cue)
     }
     let keep=0
     for(const cue of this.pending){
@@ -292,6 +313,7 @@ export class FlightMix {
     for(const s of this.sounded)if(s.end>at)this.sounded[keep++]=s
     this.sounded.length=keep
     this.events(at,air,ear,heading)
+    if(!this.bank)return
     const t=air.time
     for(const f of air.aircraft)this.track(f,f.kind,f.epoch,t,f.active)
     for(const s of air.shots){

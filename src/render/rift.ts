@@ -33,6 +33,7 @@ export class Rift{
   private readonly shells:{m:T.Mesh,speed:number}[]=[]
   private readonly clock=uniform(0)
   private readonly pulse=uniform(0)
+  private readonly aperture=uniform(new T.Vector3())
   constructor(squad:Squad){
     this.group.name='Inversion • Eclipse'
     for(const [name,{geo,rate}] of squad.frames){
@@ -62,8 +63,27 @@ export class Rift{
       .mul(depth).add(veils.b.mul(1.85))
     const lens=mix(vec3(.26,.64,2.1),vec3(.94,.29,1.5),float(.5).add(v.x.mul(.5)))
       .mul(arc).mul(flash)
-    mat.colorNode=voidColor.add(fog).add(lens)
+    const starfield=voidColor.add(fog).add(lens)
       .add(vec3(.07,.51,.89).mul(this.pulse).mul(r.oneMinus().max(0).pow(1.2)))
+    // Inversion's collector. A bright raised edge hangs around a nearly
+    // black pupil. The interior peels open after the crown. When it fails,
+    // the hot edge turns blue before it pinches out.
+    const show=this.aperture.x,open=this.aperture.y,quench=this.aperture.z
+    const iris=open.mul(.516).add(.146).add(sin(t.mul(1.71)).mul(.017))
+    const vein=n.g.sub(.5).mul(.129).add(veils.g.sub(.48).mul(.108))
+    const gap=r.sub(iris).add(vein)
+    const hot=exp(gap.abs().mul(-49)).mul(3.21)
+    const arcLight=exp(gap.abs().mul(-11)).mul(1.06)
+    const inside=smoothstep(-.051,.045,gap)
+    const ray=smoothstep(.47,.675,veils.r.add(n.g.sub(.48).mul(.421)))
+    const amber=mix(vec3(2.32,.401,.038),vec3(.035,1.08,2.1),quench)
+    const pearl=mix(vec3(1,.73,.407),vec3(.5,.91,1),quench)
+    const disc=vec3(.002,.001,.004).add(fog.mul(.087).mul(inside))
+      .add(vec3(.068,.041,.44).mul(arc).mul(.243).mul(inside))
+      .add(amber.mul(arcLight).mul(ray.mul(1.14).add(.18)).mul(inside).mul(flash))
+      .add(pearl.mul(hot).mul(flash))
+      .add(vec3(.14,.096,.61).mul(inside).mul(ray).mul(.38))
+    mat.colorNode=mix(starfield,disc,show)
     const horizon=new T.Mesh(new T.CircleGeometry(239,96),mat)
     horizon.name='Breach';horizon.position.z=2
     this.group.add(horizon)
@@ -74,8 +94,11 @@ export class Rift{
     if(!this.group.visible)return
     this.group.position.set(g.x,g.y,g.z)
     this.group.rotation.set(-g.tilt,-g.heading,.061*Math.sin(air.time*.16),'YXZ')
-    this.group.scale.setScalar(.141*g.radius)
-    for(const {m,speed} of this.shells)m.rotation.z=air.time*speed
+    const scale=g.showcase||1,show=!!g.showcase,fold=1-g.radius
+    this.group.scale.setScalar(.141*g.radius*scale)
+    const wind=show?(g.closing?6.1:-4.8)*fold*fold:0
+    for(const {m,speed} of this.shells)m.rotation.z=(air.time+wind)*speed
+    this.aperture.value.set(show?1:0,g.radius,g.closing?1-g.radius*g.radius:0)
     this.clock.value=air.time;this.pulse.value=g.pulse
   }
 }

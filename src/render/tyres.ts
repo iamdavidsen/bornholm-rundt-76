@@ -39,6 +39,19 @@ class Contact {
   }
 }
 
+// Wheel heights give the road grade independently of acceleration and
+// braking. As in roadSurface, standing water drains off a steep slope.
+// Vary broad patches smoothly in metres rather than changing per cell or
+// relying on a GPU readback of the fine puddle texture.
+function roadWater(car:Car,w:Wheel){
+  if(w.surface!=='asphalt'||w.rain>=1)return 1
+  const wheels=car.wheels,a=wheels[0].y,b=wheels[1].y,c=wheels[2].y,d=wheels[3].y
+  const grade=(a+b-c-d)/2/car.spec.wheelbase,bank=(b+d-a-c)/2/car.spec.track
+  const level=1-ease((grade*grade+bank*bank-.0007)/.0111)
+  const basin=.5+.3*Math.sin(w.x*.147+w.z*.093)+.2*Math.sin(w.z*.24-w.x*.16)
+  return mix(.36+.34*basin*level,1,w.rain)
+}
+
 class Tracks {
   readonly batch:Quads
   private readonly time=uniform(0)
@@ -395,7 +408,7 @@ export class TyreEffects {
         const width=(w.front?.145:.165)*(sand?1.56:road?1.1:1.28)
         const water=ease((w.damp-.076)/.87)
         this.tracks.trace(p,w,width,alpha*load*(road?water:1),false)
-        this.atomize(p,w,car,dt,lod,load*Math.sqrt(water),w.front?-1:d.rig.spec.id)
+        this.atomize(p,w,car,dt,lod,load*Math.sqrt(water*roadWater(car,w)),w.front?-1:d.rig.spec.id)
       }else p.marking=false
       p.x=w.x;p.z=w.z;p.ground=w.grounded&&w.wet?w.surface:null
     }
@@ -500,14 +513,15 @@ export class TyreEffects {
       const r=(this.tint.r+ruby+cone*.59)*light
       const g=(this.tint.g+cone*.47)*light*(paved?1:.58)
       const b=(this.tint.b+cone*.29)*light*(paved?1:.26)
-      const scale=(.39+.61*force)*(.66+Math.min(speed,48)*.013)
-      const intensity=force*lod*(w.front?.67:1)*(paved?1:.77)
+      const water=roadWater(car,w)
+      const scale=(.39+.61*force)*(.66+Math.min(speed,48)*.013)*(.44+.56*water)
+      const intensity=force*water*lod*(w.front?.67:1)*(paved?1:.77)
       // Two water sheets leave each contact, one grazing the ground and
       // one climbing the tread. Cross the axis with the current eye ray
       // to retain a slim silhouette in chase, orbit and oncoming views.
       for(let j=0;j<(w.front||range>26?1:2);j++){
         const phase=this.clock*(28+3.86*i)+i*4.43+d.rig.spec.id*2.35+6*j
-        const wave=.5+.36*Math.sin(phase)+.14*Math.sin(phase*2.13)
+        const wave=.5+water*(.36*Math.sin(phase)+.14*Math.sin(phase*2.13))
         const length=(w.front?1.26:j?1.93:2.86)*scale*(.86+.33*wave)
         const side=outer*(w.front?.74:j?.29:.48)*scale*(1+.66*w.slip)
         const base=(j?.117:.057)

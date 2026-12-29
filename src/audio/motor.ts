@@ -422,9 +422,22 @@ export class Motor {
     }
     this.resonance(at,rpm*doppler,voice,load,cabin,doppler,dip)
     const coast = this.hero ? .89 * ease((rpm-1520)/1160) * (1-load)**1.25 : 0
+    // At high revs the GT's intake masks its six-cylinder firing note.
+    // Bring back the third take under load, after its normal crossfade.
+    // The cockpit already favours the lower orders, so it needs less.
+    let carry = 0
+    if (this.shaft && car.body === 'gt' && load && rpm > this.profile[3][1]) {
+      // Available source bandwidth falls in fast replay and at low output
+      // rates. Back off before upper harmonics fold into the engine note.
+      const bandwidth = this.bus.context.sampleRate * this.profile[2][1] / (2 * rpm * doppler)
+      carry = (cabin ? .119 : .195) * load * ease((rpm - this.profile[3][1]) / 1250)
+        * ease((bandwidth - 5000) / 4000)
+    }
+    // Allow for the extra energy through the tuned exhaust peak.
+    const trim = carry ? Math.sqrt(1 - 2.78 * carry * carry) : 1
     for (let j = 0; j < this.loops.length; j++) {
       const taper = j < 6 ? Math.sqrt(1-coast*coast) : coast
-      const weight = weights(rpm, j, this.profile) * taper
+      const weight = taper * (carry && j === 2 ? carry : weights(rpm, j, this.profile) * trim)
       const speed = rpm * doppler / this.profile[j][1]
       this.loops[j].set(at, weight, speed, .018, dip ? .010 : .019)
     }

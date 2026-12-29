@@ -26,14 +26,14 @@ export function brakeLimit(plan:Plan,s:number,v:number){
   return Math.min(plan.limit(s),plan.limit(preview(s,v)))
 }
 
-const kinks=new WeakMap<readonly RouteSample[],Bend[]>()
+const kinks=new WeakMap<Plan,Bend[]>()
 /** Short bends can require braking at speed despite having
  * too little total angle to warrant a sign. Find them once in the fixed
  * road geometry. Merge the tiny ripples in a long, sweeping corner. */
 function shortBends(line:readonly RouteSample[]){
-  const cached=kinks.get(line)
+  const road=pacePlan(line),cached=kinks.get(road)
   if(cached)return cached
-  const road=pacePlan(line),list:Bend[]=[]
+  const list:Bend[]=[]
   const end=line.at(-1)?.s??0
   for(let s=40;s<end-22;s+=PACE_STEP){
     const speed=road.limit(s)
@@ -50,7 +50,7 @@ function shortBends(line:readonly RouteSample[]){
     }
     list.push({s,speed,direction:Math.sign(delta),angle:Math.abs(delta)})
   }
-  kinks.set(line,list)
+  kinks.set(road,list)
   return list
 }
 

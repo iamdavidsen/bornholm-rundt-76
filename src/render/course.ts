@@ -32,13 +32,21 @@ class RacingLine {
       for(const k of [0,1,5,1,4,5,1,2,4,2,3,4])indices.push(n+k)
     }
     g.setIndex(indices);g.setAttribute('position',this.points);g.setAttribute('color',this.colours)
-    this.mesh=new T.Mesh(g,new T.MeshBasicMaterial({vertexColors:true,transparent:true,side:T.DoubleSide,
-      polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-6,depthWrite:false,toneMapped:false,forceSinglePass:true}))
-    this.mesh.frustumCulled=false;this.mesh.renderOrder=2
+    const ink=new T.MeshBasicMaterial({vertexColors:true,transparent:true,side:T.DoubleSide,
+      polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-6,depthWrite:false,toneMapped:false,forceSinglePass:true})
+    // On the opaque scene alpha stores transmission for the later bloom
+    // composite. Draw above the lamp flares (3), below the windscreen (5).
+    // Colours and depth still blend against actual traffic and spray.
+    ink.blending=T.CustomBlending
+    ink.blendSrcAlpha=T.ZeroFactor
+    ink.blendDstAlpha=T.OneMinusSrcAlphaFactor
+    this.mesh=new T.Mesh(g,ink)
+    this.mesh.frustumCulled=false;this.mesh.renderOrder=4
     this.mesh.name='Brake guide'
   }
   update(line:RouteSample[],s:number,speed:number,tyres:CarSpec,guide=false){
     const plan=pacePlan(line,this.ground.damp,this.ground.rain,tyres)
+    const wet=ease((this.ground.damp-.15)/.7)
     let n=0
     const end=line.at(-1)!.s
     for(let k=0;k<this.count;k++){
@@ -46,14 +54,16 @@ class RacingLine {
       const at=i*PACE_STEP
       if(at<=s+.4||at>end-1)continue
       const p=sample(line,at),d=at-s
-      const width=guide?.46:p.offRoad?.83:.64
+      // Counter foreshortening without changing the guide's metre marks.
+      const relief=ease((d-9)/54)
+      const width=(guide?.46:p.offRoad?.83:.64)*(1+relief*.034)
       let lift=.046
       if(p.offRoad&&this.ground.surface(p.x,p.z)==='grass'){
         const cover=this.ground.land(p.x,p.z)
         lift=(cover==='wheat'||cover==='grain')?1.02:.52
       }
       const a=Math.sin(p.heading),b=Math.cos(p.heading)
-      const opacity=(guide?.8:.91)*ease((d-.4)/5)*(1-ease((d-94)/108))
+      const opacity=(guide?.8+.18*wet:.91+.08*wet)*ease((d-.4)/5)*(1-ease((d-94)/108))
       if(opacity<.003)continue
       const caution=speed/brakeLimit(plan,at,speed)
       const tint=this.tint.copy(guide?this.free:this.fast)
@@ -64,14 +74,15 @@ class RacingLine {
       const boost=1.42
       for(let j=0;j<6;j++){
         const side=j===0||j===5?-width:j===2||j===3?width:0
-        const u=(j===1||j===4?.72:0)+(j<3?0:-.43)
+        const u=((j===1||j===4?.72:0)+(j<3?0:-.43))*(1+relief*.32)
         const x=p.x+b*side+a*u,z=p.z+a*side-b*u
-        const v=n*12+j,outer=side*1.14,edge=u+(j<3?.104:-.104)-(side!==0?.096:0)
+        const v=n*12+j,outer=side*(1.14+.047*wet)
+        const edge=u+(j<3?1:-1)*(.104+.034*wet)-(side!==0?.096+.022*wet:0)
         const ex=p.x+b*outer+a*edge,ez=p.z+a*outer-b*edge
         this.points.setXYZ(v,x,this.ground.height(x,z)+lift,z)
         this.points.setXYZ(v+6,ex,this.ground.height(ex,ez)+lift,ez)
         this.colours.setXYZW(v,tint.r*boost,tint.g*boost,tint.b*boost,opacity)
-        this.colours.setXYZW(v+6,.003,.009,.012,opacity*.72)
+        this.colours.setXYZW(v+6,.003,.009,.012,opacity*(.72+.27*wet))
       }
       n++
     }

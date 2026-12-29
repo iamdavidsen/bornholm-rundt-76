@@ -1,6 +1,7 @@
 import type {Event as RaceEvent} from './events'
+import {lightPlan,type LightPlan} from './thirdLight'
 import {makoPlan,makoSplits,type MakoPlan} from './makoFlight'
-import {sample,project} from './line'
+import {sample,project,type Projection} from './line'
 import {Car,collideCars,FIXED_DT,type DriveInput} from '../drive/physics'
 import {chassisHeightGap} from '../drive/collision'
 import {updateTow} from '../drive/slipstream'
@@ -10,6 +11,7 @@ import {angle,clamp,distance,random,shuffled} from '../math'
 import {VEHICLES} from '../render/vehicles'
 import {Career,difficulty,type Winnings} from '../profile'
 import {Driver} from './ai'
+import {prepareCrests} from './pace'
 import {currentRound,entrants as cupEntries,grid as cupGrid} from './championship'
 import type {Island} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
@@ -42,6 +44,9 @@ function invitations(event:RaceEvent):readonly Body[]{
 }
 
 export function entryList(event:RaceEvent,player:number){
+  // Vang and Holm are both front runners. When the driver chooses one
+  // of their actual cars, put another entrant on that chassis in the grid.
+  if(event.special?.kind==='eclipse')return player===0?[1,4,0]:player===1?[0,6,1]:[0,1,player]
   if(event.field===1)return [player]
   const paired=event.field===20
   const headliner=event.rival??1
@@ -91,6 +96,7 @@ export function entryList(event:RaceEvent,player:number){
 export class Session {
   /** One contest clock, fixed before the grid. The pilot never reads the car. */
   readonly mako?:MakoPlan
+  readonly light?:LightPlan
   readonly ids:number[]
   readonly entrants:Competitor[]
   readonly player:Competitor
@@ -111,7 +117,9 @@ export class Session {
   private prevAngle=0
   constructor(readonly event:RaceEvent,private career:Career,private island:Island,
       private obstacles:Obstacles,ids?:number[]){
+    if(event.kind!=='cross')prepareCrests(event.line,island)
     const round=currentRound(career.data.season??{},event,career.data.current)
+    if(event.special?.kind==='eclipse')this.light=lightPlan(event.line,island)
     if(event.special?.kind==='mako'){
       this.mako=makoPlan(career.car.body,career.tune(),career.options.difficulty,island.damp,island.rain)
     }
@@ -129,7 +137,7 @@ export class Session {
       const spec=id===career.data.current&&event.special?.kind!=='solo'?
         setupSpec(body,career.data.setups?.[body]??'factory'):undefined
       const car=new Car(body,spec).reset(p.x,p.z,p.heading,island.ground)
-      const pace=id===career.data.current?undefined:new Driver(event.line,i,dif,island.ground,id,id===rival)
+      const pace=id===career.data.current?undefined:new Driver(event.line,i,dif,island.ground,id,id===rival||event.special?.kind==='eclipse')
       return {id,s,car,pace,next:0,finish:0,timeLost:0,resets:0,hiddenFor:0,gateTimes:[]}
     })
     this.player=this.entrants.find(e=>e.id===career.data.current)!
@@ -217,6 +225,28 @@ export class Session {
     }
     return true
   }
+  // A slow car can be wedged against the seaward face of a guardrail
+  // while still inside the normal checkpoint allowance. Look for an
+  // actual barrier beside the car and continuing along its route.
+  private trapped(near:Projection){
+    const c=this.player.car,{kind,line}=this.event,road=line[near.index]
+    if(kind==='cross'||kind==='rally'||road.surface!=='asphalt'||road.offRoad||
+        !c.grounded||c.surface==='asphalt'||c.controls.reverse||c.speed>14&&!this.offCourse)return false
+    const verge=Math.abs(near.offset)-road.width*.5
+    if(verge<1.7||verge>3.7)return false
+    const cs=Math.cos(near.heading),sn=Math.sin(near.heading),side=Math.sign(near.offset)
+    if((c.vx*cs+c.vz*sn)*side>1.3||c.vx*sn-c.vz*cs<-1)return false
+    // Probe just past the inboard tyre. A gap ahead leaves the exit open.
+    const reach=side*(c.spec.width*.5+.24)
+    const rail=this.obstacles.at(c.x-cs*reach,c.z-sn*reach,.48)
+    if(rail?.kind!=='rail'||c.y>rail.top||c.y+1.6<rail.y-.8||
+        Math.abs(sn*rail.cos+cs*rail.sin)<.9)return false
+    for(let d=4.5;d<=18;d+=4.5){
+      const ahead=sample(line,near.s+d,near.offset-reach)
+      if(ahead.surface!=='asphalt'||ahead.offRoad||this.obstacles.at(ahead.x,ahead.z,.68)?.kind!=='rail')return false
+    }
+    return true
+  }
   private locate(entry:Competitor,dt:number,previousNormal:number,previousSide:number){
     const c=entry.car
     const {line,gates}=this.event
@@ -234,7 +264,8 @@ export class Session {
     const crossed=previousNormal<=0&&normal>=0&&normal>previousNormal
     const u=crossed?-previousNormal/(normal-previousNormal):0
     const side=previousSide+(lateral-previousSide)*u
-    if(crossed&&entry.s>gate.s-Math.max(3.1,gate.radius)&&Math.abs(side)<=gate.radius){
+    const trapped=entry===this.player&&this.trapped(near)
+    if(crossed&&!trapped&&entry.s>gate.s-Math.max(3.1,gate.radius)&&Math.abs(side)<=gate.radius){
       const split=this.elapsed-dt*(1-u)
       entry.next++
       entry.gateTimes.push(split)
@@ -261,7 +292,7 @@ export class Session {
     // their approach to the next gate, including a wider entry to a bend.
     const corridor=this.event.kind==='cross'&&!entry.pace?68:25
     const dry=c.y-this.island.waterline(c.x,c.z)
-    const off=missed||near.distance>corridor||dry<-.12
+    const off=missed||trapped||near.distance>corridor||dry<-.12
     if(entry===this.player){
       this.missed=missed
       const wrong=Math.abs(angle(c.heading-near.heading))>1.92&&c.speed>4&&c.forwardSpeed>0

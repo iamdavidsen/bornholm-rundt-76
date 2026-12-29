@@ -309,7 +309,7 @@ export class Game {
       case 'season':html=cupHub(d,this.cupIndex,this.cupScores,this.cupRestart);break
       case 'home':html=panels.home(c);break
       case 'garage':html=this.tune?workshop(c,this.shopping,this.tune,this.buying,this.fitting):panels.garage(c,this.shopping,this.buying);break
-      case 'brief':html=this.event.special?.kind==='mako'?flightBrief(d):panels.brief(d,this.event);break
+      case 'brief':html=this.event.special?.kind==='mako'||this.event.special?.kind==='eclipse'?flightBrief(d,this.event):panels.brief(d,this.event);break
       case 'map':html=panels.mapView(d);break
       case 'photo':html=panels.photo(this.clock,this.subjects.length?this.skyCam.title(this.subject):undefined);break
       case 'forecast':html=conditionsSheet(this.clock,this.clock.editing?this.event.name:d.session?.event.name??d.town);break
@@ -379,7 +379,7 @@ export class Game {
     this.pacer.reset()
     document.body.dataset.screen=screen
     this.syncAudio()
-    if(screen==='brief'&&this.event.special?.kind==='mako')void this.audio.preloadFlight()
+    if(screen==='brief'&&(this.event.special?.kind==='mako'||this.event.special?.kind==='eclipse'&&this.career.options.air))void this.audio.preloadFlight(this.event===this.drive.eclipse&&this.career.options.air===2)
     if(screen==='play'){
       this.hud.enter()
       if(document.activeElement instanceof HTMLElement)document.activeElement.blur()
@@ -395,8 +395,8 @@ export class Game {
       }
       if(screen==='map'&&(push||!this.atlas.pin.active)){
         this.atlas.centre()
-        const i=this.drive.events.findIndex(e=>this.drive.guide?.target.id===e.id)
-        this.atlas.select(i>=0?i:this.drive.events.indexOf(this.drive.closest))
+        const i=this.drive.starts.findIndex(e=>this.drive.guide?.target.id===e.id)
+        this.atlas.select(i>=0?i:this.drive.starts.indexOf(this.drive.closest))
         const target=this.drive.guide?.target
         if(target?.trip&&this.drive.trip)this.atlas.selectTrip(this.drive.trip)
         else if(target?.name===airfield.name||(!target&&this.drive.atAirfield))this.atlas.selectPractice()
@@ -572,7 +572,7 @@ export class Game {
     else if(a.custom){
       const name=a.practice?airfield.name:a.selectedSpot<0?'Waypoint':d.places[a.selectedSpot].name
       d.setDestination(a.exploring?destination(d.places[a.selectedSpot]):{x:a.custom.x,z:a.custom.z,name})
-    }else d.routeTo(d.events[a.selected])
+    }else d.routeTo(d.starts[a.selected])
     this.play()
   }
   private cycleOption(key:string){
@@ -742,10 +742,12 @@ export class Game {
       return
     }
     if(key==='trials'){
-      if(sc==='brief'&&(this.event.special?.kind==='pin'||this.event.special?.kind==='mako'))return
+      if(sc==='brief'&&(this.event.special?.kind==='pin'||this.event.special?.kind==='mako'||this.event.special?.kind==='eclipse'))return
       if(sc==='trials')this.closePanel()
       else if(!d.trial&&!r&&(play||sc==='pause'||sc==='home'||sc==='season'||sc==='brief')){
-        this.trials.select(sc==='brief'?this.event:d.closest)
+        const target=sc==='brief'?this.event:d.closest
+        this.trials.select(target===d.eclipse?d.events.reduce((a,b)=>
+          distance(d.car,a.marker)<=distance(d.car,b.marker)?a:b):target)
         this.screenTo('trials')
         this.audio.cue('click')
       }
@@ -823,6 +825,12 @@ export class Game {
       const label=this.clock.step(1,sc==='brief'?this.event.id:undefined)
       if(play)d.message(label??'Event forecast','',1.2)
       if(sc==='options'||sc==='photo'||sc==='brief')this.paint()
+      return
+    }
+    if(!r&&!d.trial&&key==='eclipse'&&sc==='home'){
+      this.event=d.eclipse
+      this.screenTo('brief')
+      this.audio.cue('click')
       return
     }
     if(!r&&!d.trial&&(
@@ -920,6 +928,11 @@ export class Game {
       this.audio.cue('click');this.paint();return
     }
     if(sc==='brief'){
+      if(key==='invasion'&&this.event.special?.kind==='eclipse'){
+        c.options.air=2
+        c.save();this.airshow.preload(2);void this.audio.preloadFlight(true)
+        this.audio.cue('click');this.paint();return
+      }
       const fit=key==='fitSetup'||key==='telemetry'||pad&&key==='camera'
       if(this.event.special?.kind==='pin'&&this.event.rival!==undefined&&(key==='garage'||fit))return
       if(fit){
@@ -948,7 +961,7 @@ export class Game {
       }
       if(sc==='home'){this.play();return}
       if(sc==='pause'||sc==='options'||sc==='controls'||sc==='credits'||sc==='saves'){this.closePanel();return}
-      if(sc==='map')key=this.atlas.pin.active?'pinStart':this.atlas.practice?'skidpad':!this.atlas.custom&&distance(d.car,d.events[this.atlas.selected].marker)<39?'race':'route'
+      if(sc==='map')key=this.atlas.pin.active?'pinStart':this.atlas.practice?'skidpad':!this.atlas.custom&&distance(d.car,d.starts[this.atlas.selected].marker)<39?'race':'route'
       if(sc==='forecast'){this.adjustForecast('weatherApply');return}
       if(sc==='brief')key='start'
       if(sc==='garage')key=this.tune&&!this.root.querySelector('[data-action=selectCar]')?'tryCar':'selectCar'
@@ -1024,8 +1037,8 @@ export class Game {
         case 'skidpad':case 'runway':case 'jumps':if(d.practice(key==='jumps'?'jumps':key==='runway')){this.traffic();this.play()}return
         case 'retryChallenge':if(d.retryChallenge(d.challenges.sites[this.atlas.selectedChallenge])){this.traffic();this.play()}return
         case 'visit':if(d.visit(d.places[this.atlas.selectedSpot])){this.traffic();this.play()}return
-        case 'travel':if(d.travel(d.events[this.atlas.selected])){this.traffic();this.play()}return
-        case 'race':this.event=d.events[this.atlas.selected];this.screenTo('brief');return
+        case 'travel':if(d.travel(d.starts[this.atlas.selected])){this.traffic();this.play()}return
+        case 'race':this.event=d.starts[this.atlas.selected];this.screenTo('brief');return
       }
     }
     switch(key){
@@ -1166,7 +1179,8 @@ export class Game {
       if(this.screen==='home')this.attract.show(this.camera,car,hero.spec,this.showroomTime,dt,this.controls,opt.motion)
       else this.camera.showroom(car,this.showroomTime,dt,this.controls,this.screen==='garage')
     }else if(photo)this.camera.photo(car,hero,dt,this.controls)
-    else this.camera.drive(car,hero,opt.view,this.controls,playing?dt:0,opt.motion,d.playerChanged)
+    else this.camera.drive(car,hero,opt.view,this.controls,playing?dt:0,opt.motion,d.playerChanged,
+      d.session?.light&&opt.air===2?d.session.elapsed:0)
     playback?.flight(wing,this.skyCam.label)
     this.stage.grove.sightline(camera,!show&&!photo&&!airborne&&!finale&&(frame?!hero.cockpit:opt.view<2||this.controls.rear)?car:undefined)
     updateWind(time,sky.wind)

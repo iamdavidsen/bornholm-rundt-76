@@ -30,6 +30,7 @@ try{
     window.showPanel=name=>{
       const menu=document.getElementById('menu')
       const exhibition={id:'mako',length:3147,prize:5200,special:{kind:'mako'}}
+      if(name==='third'){Object.assign(exhibition,{id:'eclipse',length:4708,prize:7000,special:{kind:'eclipse'},description:'Chase two rivals over the ridge to Helligdommen. Brake early for the right turns above Vang and south of Allinge.'});name='brief'}
       menu.innerHTML=name==='home'?home(career):name==='brief'?flightBrief({career,exhibition}):settings({career},'WebGPU','Ultra · 3840 × 2160',clock)
       document.body.dataset.screen=name
     }
@@ -38,7 +39,7 @@ try{
   })
   for(const [width,height] of [[3840,2160],[2560,1440],[1920,1080],[1366,768],[1280,720],[1052,592],[1024,612],[910,690],[844,390],[740,360],[680,1000],[600,900],[390,844],[360,740],[320,640],[3440,1440],[2560,1080]]){
     await page.setViewportSize({width,height})
-    for(const mode of ['options','home','brief']){
+    for(const mode of ['options','home','brief','third']){
       const measure=await page.evaluate(async mode=>{
         showPanel(mode)
         await document.fonts.ready

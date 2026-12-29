@@ -1,5 +1,7 @@
 import type {Drive} from '../race/drive'
 import {makoPlan,makoSplits} from '../race/makoFlight'
+import {entryList} from '../race/session'
+import {VEHICLES} from '../render/vehicles'
 import {difficulty,showroom} from '../profile'
 import {skyAt} from '../world/conditions'
 import {back,bank,bars,button,icon,money,optDistance,roundel,stamp,tool} from './elements'
@@ -7,18 +9,26 @@ import {timing} from './forecast'
 import {payout,podium} from './podium'
 import {setupName} from './workshop'
 
-export function flightBrief(d:Drive){
-  const c=d.career,v=c.car,e=d.exhibition,kit=c.tune()
+export function flightBrief(d:Drive,e=d.exhibition){
+  const c=d.career,v=c.car,kit=c.tune(),show=e.special?.kind==='eclipse'
   const plan=c.forecast(e.id),weather=skyAt(plan),level=c.options.difficulty
-  const flight=makoPlan(v.body,kit,level,weather.damp,weather.rain)
-  const record=c.data.mako[v.body],prize=c.prize(e)
-  return `<div class="veil"></div><section class="dialog exhibition">
+  const record=c.data[show?'eclipse':'mako'][v.body],prize=c.prize(e)
+  const timingBar=show?
+    `<div class="opponents">${entryList(e,v.id).slice(0,2).map(i=>{
+      const rival=VEHICLES[i]
+      return `<span>${roundel(rival)}${rival.driver}</span>`
+    }).join('')}</div>`:
+    `<div class="flight-clock">${icon('aircraft')}<span>Time to beat</span><strong>${stamp(makoPlan(v.body,kit,level,weather.damp,weather.rain).finish)}</strong></div>`
+  const hint=show?c.options.air===2?'The portal opens over Hasle. Beat both cars to the line for a medal in this car.':
+    'Race with your current sky settings or <button class="sky-choice" data-action="invasion">enable Invasion</button> for the full battle.':
+    'The pilot sets a flight plan for your car and the weather. Once you launch, the time is fixed.'
+  return `<div class="veil"></div><section class="dialog exhibition${show?' third-light':''}">
     <div class="mako-cover">
       ${back()}
       <div>
-        <div class="kicker">${bars} Exhibition <i>/</i> Rønne Airfield</div>
-        <h2>Runway <em>29</em></h2>
-        <p>Launch beside the Mako. Turn right off the runway and race down Kystvejen to Boderne. The jet crosses your road twice before the finish.</p>
+        <div class="kicker">${bars} Exhibition <i>/</i> ${show?'Hasle':'Rønne Airfield'}</div>
+        <h2>${show?'Third <em>Light</em>':'Runway <em>29</em>'}</h2>
+        <p>${show?e.description:'Launch beside the Mako. Turn right off the runway and race down Kystvejen to Boderne. The jet crosses your road twice before the finish.'}</p>
         <div class="mako-data">
           <div><small>Road</small><b>${optDistance(e.length,c)}</b></div>
           <div><small>Car best</small><b>${record?stamp(record.best):'—'}</b></div>
@@ -27,13 +37,13 @@ export function flightBrief(d:Drive){
       </div>
     </div>
     <div class="flight-data">
-      <div class="pane-title"><div class="kicker">Race the Mako</div>${bank(c)}</div>
+      <div class="pane-title"><div class="kicker">${show?'Rivals':'Race the Mako'}</div>${bank(c)}</div>
       <div>
         <div class="entry">${roundel(v)}<div><small>${setupName[kit]} setup</small><b>${v.model}</b></div>
           ${tool('fitSetup','wrench','Compare setups','T')}${tool('garage','garage','Garage','G')}</div>
-        <div class="flight-clock">${icon('aircraft')}<span>Time to beat</span><strong>${stamp(flight.finish)}</strong></div>
+        ${timingBar}
         <div class="switches">${difficulty.map(({name},i)=>`<button data-action="difficulty-${i}" class="${level===i?'on':''}" aria-pressed="${level===i}">${name}</button>`).join('')}</div>
-        <p data-flight-status aria-live="polite">The pilot sets a flight plan for your car and the weather. Once you launch, the time is fixed.</p>
+        <p data-flight-status aria-live="polite">${hint}</p>
       </div>
       ${timing(plan,'Start conditions')}
       <div>

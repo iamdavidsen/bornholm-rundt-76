@@ -32,7 +32,8 @@ test('a held clock and changing weather can run independently across midnight',(
   for(const [i,m] of moments.entries())assert.equal(nearestMoment(m.hour),i)
 })
 test('forecast blend channels stay finite and continuous on the island and in every event',()=>{
-  assert.equal(Object.keys(forecasts).length,20)
+  assert.equal(Object.keys(forecasts).length,21)
+  assert.deepEqual(eventPlan('eclipse'),{hour:21.25,weather:'damp',course:'eclipse',phase:0,cycle:48})
   assert.equal(eventPlan('mako').weather,'damp')
   for(const p of [worldPlan(),...Object.keys(forecasts).map(eventPlan)]){
     let before=skyAt(p)

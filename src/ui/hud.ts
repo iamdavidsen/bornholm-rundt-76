@@ -384,9 +384,10 @@ export class Hud {
         n.invitation.classList.remove('duel')
         this.promptId=key
         const exhibition=e.special?.kind==='mako'
-        const category=exhibition?{name:'Race the Mako',color:'#87e3db'}:categories[e.kind]
+        const light=e.special?.kind==='eclipse'
+        const category=light?{name:'Exhibition',color:'#ff9579'}:exhibition?{name:'Race the Mako',color:'#87e3db'}:categories[e.kind]
         n.invitation.style.setProperty('--cat',category.color)
-        n.invitation.innerHTML=`<i>${icon(exhibition?'aircraft':e.kind)}</i><div><small>${category.name} &nbsp; / &nbsp; ${optDistance(e.length,d.career)}</small><b>${e.name}</b></div>${kbd(up)}<em>${manual?'Race':'Enter'}</em>`
+        n.invitation.innerHTML=`<i>${icon(light?'eclipse':exhibition?'aircraft':e.kind)}</i><div><small>${category.name} &nbsp; / &nbsp; ${optDistance(e.length,d.career)}</small><b>${e.name}</b></div>${kbd(up)}<em>${manual?'Race':'Enter'}</em>`
       }
       // After a confident launch keep the road clear for passes and
       // awards. Braking at the first corner should not bring hints back.

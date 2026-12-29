@@ -7,13 +7,13 @@ import {Airspace,type AirCue,type AirMode,type CueKind,type FlightKind,type Impa
 // followed by only the live projectiles. Page boundaries never split a frame.
 const hz=12,pageWords=16384,pageCount=192,slots=8192
 const stats=['ronne','deck','killed','jetsLost','breaches','rockets','bursts'] as const
-// Frame header: clock/mode/segment/event index/round count, ten portal
+// Frame header: clock/mode/segment/event index/round count, twelve portal
 // fields, two service timers, then the director counters (including paint).
-const header=17+stats.length
+const header=19+stats.length
 const phases:Phase[]=['hangar','launch','climb','inbound','breach','combat']
 const species:FlightKind[]=['lark','mako','needle','talon','anvil']
 const weapons:Weapon[]=['aaa','tank','sam','missile','gun','plasma','pulse']
-const sounds:CueKind[]=[...weapons,'jet','rupture','detonation','breach','takeoff','flare']
+const sounds:CueKind[]=[...weapons,'jet','rupture','detonation','breach','takeoff','flare','awaken','cross','collapse']
 const motion=['x','y','z','vx','vy','vz','speed'] as const
 const flight=[...motion,'pitch','bank','turn','power','gear','size'] as const
 const trail=8+flight.length,wing=trail+7,ordnance=header+15*wing,round=10+motion.length
@@ -56,6 +56,7 @@ function write(data:Float32Array,i:number,a:Airspace,segment:number,tail:number,
   data[i++]=a.time;data[i++]=a.mode;data[i++]=segment;data[i++]=tail;data[i++]=count
   data[i++]=g.x;data[i++]=g.y;data[i++]=g.z;data[i++]=g.heading;data[i++]=g.tilt
   data[i++]=g.radius;data[i++]=g.pulse;data[i++]=g.age;data[i++]=+g.closing;data[i++]=g.serial
+  data[i++]=g.showcase;data[i++]=+g.finale
   data[i++]=a.ready.ronne;data[i++]=a.ready.deck
   for(const key of stats)data[i++]=a.stats[key]
   for(const f of a.aircraft){
@@ -201,7 +202,10 @@ export class SkyReplay {
     while(this.last>=this.first&&this.times[this.last%slots]>=elapsed)this.last--
     for(let n=this.last+1;n<=old;n++){
       const page=this.pages[Math.floor(this.addresses[n%slots]/pageWords)]
-      page.last=Math.min(page.last,this.last)
+      // These pages will be overwritten as the new take grows. Their
+      // previous end no longer owns any frames. Only the page containing
+      // the retained prefix gets a new watermark below.
+      page.last=-1
     }
     if(this.last<this.first){
       this.last=-1;this.first=this.page=this.cursor=0
@@ -230,8 +234,9 @@ export class SkyReplay {
     g.pulse=b[j+11]>a[i+11]?a[i+11]:mix(a[i+11],b[j+11],v)
     g.age=a[i+13]===b[j+13]?mix(a[i+12],b[j+12],v):a[i+12]
     g.closing=!!a[i+13];g.serial=a[i+14]
-    out.ready.ronne=a[i+15];out.ready.deck=a[i+16]
-    let k=i+17
+    g.showcase=a[i+15];g.finale=!!a[i+16]
+    out.ready.ronne=a[i+17];out.ready.deck=a[i+18]
+    let k=i+19
     for(const key of stats)out.stats[key]=a[k++]
     out.targets.length=0
     i+=header;j+=header

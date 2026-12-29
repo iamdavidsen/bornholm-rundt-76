@@ -38,9 +38,12 @@ function stroke(c:Pen,p:Path2D,color:string,w:number){
 function circle(c:Pen,x:number,y:number,r:number,fill:string){
   c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=fill;c.fill()
 }
-export function flagMark(c:Pen,kind:Category){
+export function flagMark(c:Pen,kind:Category|'eclipse'){
   c.lineWidth=2;c.fillStyle=c.strokeStyle=colours.ink;c.lineJoin=c.lineCap='round'
-  if(kind==='rally'){
+  if(kind==='eclipse'){
+    circle(c,0,0,5.25,colours.ink)
+    c.stroke(new Path2D('M8 -2A8 8 0 1 1 4 -7 M6 -9v4 M4 -7h4'))
+  }else if(kind==='rally'){
     c.stroke(new Path2D('M-9 5 -3 -6 3 5H-9M0 -1 4 -5 9 5H3'))
   }else if(kind==='cross'){
     circle(c,-5,-6,3,colours.ink)
@@ -92,7 +95,7 @@ class Model {
   constructor(readonly drive:Drive){
     this.roads=drive.net.roads.map(r=>({p:path(r.line),r}))
     this.coast=path(drive.net.coast);this.coast.closePath()
-    this.eventPaths=drive.events.map(e=>path(e.line.slice(0,1+lineIndex(e.line,e.lapLength))))
+    this.eventPaths=drive.starts.map(e=>path(e.line.slice(0,1+lineIndex(e.line,e.lapLength))))
   }
   bake(){
     if(this.map.width===WIDTH/4)return
@@ -329,7 +332,7 @@ export class Atlas {
     if(!race)for(const p of d.places){
       const selected=guide?.target.spot===p.id
       if(!selected&&d.career.data.spots.includes(p.id)||distance(car,p)>r/k*1.1)continue
-      if(!selected&&d.events.some(e=>distance(e.marker,p)*k<37))continue
+      if(!selected&&d.starts.some(e=>distance(e.marker,p)*k<37))continue
       const size=selected?20:15
       circle(c,p.x,p.z,size/k,colours.dark)
       c.save();c.translate(p.x,p.z);c.rotate(car.heading)
@@ -347,12 +350,12 @@ export class Atlas {
       challengePin(c,site,0,0,selected?20:16,starsFor(site,d.career.data.challenges[site.id]??0),selected)
       c.restore()
     }
-    if(!race)for(const e of d.events){
+    if(!race)for(const e of d.starts){
       const {x,z}=e.marker
       if(distance(car,e.marker)>r/k*1.26)continue
       circle(c,x,z,23/k,colours.dark)
-      circle(c,x,z,18/k,categories[e.kind].color)
-      c.save();c.translate(x,z);c.rotate(car.heading);c.scale(1.48/k,1.48/k);flagMark(c,e.kind);c.restore()
+      circle(c,x,z,18/k,e===d.eclipse?'#ff9579':categories[e.kind].color)
+      c.save();c.translate(x,z);c.rotate(car.heading);c.scale(1.48/k,1.48/k);flagMark(c,e===d.eclipse?'eclipse':e.kind);c.restore()
     }
     if(guide){
       const target=guide.target
@@ -387,7 +390,7 @@ export class Atlas {
   togglePin(){
     const d=this.drive,pin=this.pin
     if(pin.active){pin.active=false;return}
-    const race=d.events[this.selected]
+    const race=d.starts[this.selected]
     const point=d.places[this.selectedSpot]?.approach??this.custom??(distance(d.car,race.marker)>500?race.marker:undefined)
     this.selectedSpot=this.selectedChallenge=-1
     this.custom=null
@@ -474,7 +477,7 @@ export class Atlas {
   select(i:number){
     this.travel=undefined
     this.pin.active=false
-    const list=this.drive.events
+    const list=this.drive.starts
     this.selected=(i+list.length)%list.length;this.selectedSpot=this.selectedChallenge=-1;this.custom=null
     if(this.zoom>1.1){const m=list[this.selected].marker;this.cx=m.x;this.cz=m.z}
   }
@@ -494,7 +497,7 @@ export class Atlas {
   label(id:number){
     if(id===PAD_ID)return airfield.name
     if(id<=CHALLENGE_ID)return this.drive.challenges.sites[CHALLENGE_ID-id].name
-    return id>=0?this.drive.events[id].name:this.drive.places[-id-1].name
+    return id>=0?this.drive.starts[id].name:this.drive.places[-id-1].name
   }
   hit(x:number,y:number){
     return this.icons.filter(i=>Math.hypot(i.x-x,i.y-y)<i.r+6)
@@ -548,7 +551,7 @@ export class Atlas {
     c.save()
     c.translate(ox,oy);c.scale(k,k);c.translate(-this.cx,-this.cz)
     this.model.draw(c,this.cx,this.cz,w,h,k)
-    const race=d.events[this.selected]
+    const race=d.starts[this.selected]
     const sight=d.places[this.selectedSpot]
     const planning=this.pin.active,plan=planning?this.pin.route:undefined
     const road=travel?path(travel.approach):planning?path(plan?.line??[]):this.custom?path(d.net.navigate(d.car,sight?.approach??this.custom)):this.model.eventPaths[this.selected]
@@ -610,7 +613,7 @@ export class Atlas {
         taken.push({x,y,r,id:CHALLENGE_ID-i})
         challengePin(c,site,x,y,r,starsFor(site,d.career.data.challenges[site.id]??0),i===this.selectedChallenge)
       })
-    }else if(!planning&&!this.exploring)d.events.forEach((e,id)=>{
+    }else if(!planning&&!this.exploring)d.starts.forEach((e,id)=>{
       const x=sx(e.marker.x),y=sy(e.marker.z)
       const r=this.selected===id&&!this.custom?size+4:size
       taken.push({x,y,r,id})
@@ -728,16 +731,16 @@ export class Atlas {
     }
     for(const {id,x,y,r} of taken){
       if(id<0)continue
-      const e=d.events[id]
+      const e=d.starts[id]
       const active=!this.custom&&id===this.selected
-      const completed=d.career.data.records[e.id]
+      const completed=e===d.eclipse?Object.values(d.career.data.eclipse).sort((a,b)=>b.medal-a.medal)[0]:d.career.data.records[e.id]
       if(active){circle(c,x,y,r+6,'#fffae5');circle(c,x,y,r+4,'#0e2131')}
       circle(c,x,y,r+2,'#0a1f2c')
-      circle(c,x,y,r,categories[e.kind].color)
-      c.save();c.translate(x,y);c.scale(r/14,r/14);flagMark(c,e.kind);c.restore()
+      circle(c,x,y,r,e===d.eclipse?'#ff9579':categories[e.kind].color)
+      c.save();c.translate(x,y);c.scale(r/14,r/14);flagMark(c,e===d.eclipse?'eclipse':e.kind);c.restore()
       if(completed){
         circle(c,x+r*.67,y-r*.69,7,'#10212c')
-        c.font='bold 11px sans-serif';c.fillStyle=completed.place===1?'#ffc844':'#f9fdea'
+        c.font='bold 11px sans-serif';c.fillStyle=('medal' in completed?completed.medal:completed.place===1)?'#ffc844':'#f9fdea'
         c.fillText('✓',x+r*.67,y-r*.69+4)
       }
     }

@@ -93,7 +93,7 @@ export const program:Card[]=[
 ]
 export type Gate=RoutePoint&{radius:number,finish:boolean,lap:number}
 export type Event=Card & {
-  special?:{kind:'cup',id:string,round:number,difficulty:number}|{kind:'solo'}|{kind:'pin',gravel:number}|{kind:'mako'}
+  special?:{kind:'cup',id:string,round:number,difficulty:number}|{kind:'solo'}|{kind:'pin',gravel:number}|{kind:'mako'}|{kind:'eclipse'}
   line:RouteSample[]
   length:number
   lapLength:number
@@ -120,8 +120,17 @@ export function checkpoints(line:RouteSample[],length:number,card:Card) {
   }
   return gates
 }
-export function makeEvents(net:Network):Event[]{
-  return program.map(card=>{
+/** The exhibition takes the Vang–Olsker cut across the ridge instead
+ * of sending a tight three-car pack over Sandvig's blind crest. */
+export const thirdLight:Card={
+  id:'eclipse',name:'Third Light',place:'Hasle',kind:'sprint',start:188,end:26,
+  legs:[[0,'hasle','klippe',true],[9,'klippe','olsker'],[0,'olsker','hellig',true]],
+  field:3,prize:7000,
+  description:'Chase two rivals over the ridge to Helligdommen. Brake early for the right turns above Vang and south of Allinge.'
+}
+
+export function makeEvents(net:Network,cards:readonly Card[]=program):Event[]{
+  return cards.map(card=>{
     const route=card.kind==='cross'?crossCountry[card.id](net):net.course(card.legs)
     if(route.length<3)throw new Error('Empty course '+card.id)
     const total=route.at(-1)!.s

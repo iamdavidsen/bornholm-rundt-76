@@ -37,6 +37,7 @@ export function home(career:Career){
       ${forward('play',career.data.mileage>300?'Continue driving':'Start driving')}
       ${button('season','Championships','cup','Y','cup-link')}
       ${button('exhibit','Race the Mako','aircraft','X','cup-link mako-link')}
+      ${button('eclipse','Third Light','eclipse','B','cup-link eclipse-link')}
       <div class="shortcuts">
         ${button('map','Island map','map','M','bare')}
         ${button('garage','Garage','garage','G','bare')}
@@ -94,17 +95,19 @@ export function garage(career:Career,id:number,confirm=false){
 }
 const progress=(d:Drive)=>{
   const c=d.career.data
-  const won=Object.values(c.records).filter(a=>a.place===1).length
-  return `<div class="career-row">${stats(won+' / '+d.events.length,'Wins')}${stats(c.visited.length+' / '+d.events.length,'Starts found')}${stats(c.spots.length+' / '+d.places.length,'Landmarks')}</div>`
+  const won=Object.values(c.records).filter(a=>a.place===1).length+Number(Object.values(c.eclipse).some(v=>v.medal>0))
+  return `<div class="career-row">${stats(won+' / '+d.starts.length,'Wins')}${stats(c.visited.length+' / '+d.starts.length,'Starts found')}${stats(c.spots.length+' / '+d.places.length,'Landmarks')}</div>`
 }
 export function eventDetails(d:Drive,e:RaceEvent,full=false){
-  const a=categories[e.kind]
+  const show=e.special?.kind==='eclipse'
+  const a=show?{name:'Exhibition',color:'#ff9275'}:categories[e.kind]
   const career=d.career
-  const result=career.data.records[e.id]
+  const record=show?career.data.eclipse[career.car.body]:undefined
+  const result=show?undefined:career.data.records[e.id]
   const surface=e.special?.kind==='pin'?surfaceName(e.length,e.special.gravel):e.kind==='cross'?(e.terrain==='sand'?'Sand':'Fields'):
     e.kind==='rally'?'Gravel':e.kind==='tour'?'Mixed':'Road'
   return `<div class="event-copy" style="--cat:${a.color}">
-    <div class="tag">${icon(e.kind)}${e.special?.kind==='pin'?e.rival!==undefined?'Head to head':'Quick race':a.name}<i>/</i>${e.place}</div>
+    <div class="tag">${icon(show?'eclipse':e.kind)}${e.special?.kind==='pin'?e.rival!==undefined?'Head to head':'Quick race':a.name}<i>/</i>${e.place}</div>
     <h3>${e.name}</h3>
     <p>${e.description}</p>
     <div class="specs">
@@ -113,6 +116,7 @@ export function eventDetails(d:Drive,e:RaceEvent,full=false){
       ${e.laps&&e.laps>1?stats(String(e.laps),'Laps'):stats(surface,'Surface')}
     </div>
     ${full?'':`<div class="event-sky">${icon(weatherMark(career.forecast(e.id)))}${skySummary(career.forecast(e.id),true)}</div>`}
+    ${record?`<div class="record">${icon('watch')} Car best &nbsp; ${stamp(record.best)}${record.medal?`<b>${difficulty[record.medal-1].name}</b>${icon('cup')}`:''}</div>`:''}
     ${result?`<div class="record">${icon('watch')} Best &nbsp; ${stamp(result.time)}<b>${ordinal(result.place)}</b></div>`:''}
     <div class="purse"><span>${icon('cup')} Win payout</span> <b>${money(prize(career,e))}</b></div>
     ${full&&!result&&!e.special?'<small class="bonus">Includes your 1,200 kr first finish bonus</small>':''}
@@ -121,7 +125,7 @@ export function eventDetails(d:Drive,e:RaceEvent,full=false){
 export function legend(exploring:boolean,challenging=false){
   if(challenging)return `<span style="color:#ffca44">${icon('bolt')}Speed trap</span><span style="color:#66ebe0">${icon('route')}Drift zone</span>`
   if(exploring)return `<span>${icon('sight')}Landmark</span><span style="color:#ffca44">${icon('sight')}Discovered</span>`
-  return Object.entries(categories).map(([k,a])=>`<span style="color:${a.color}">${icon(k as SymbolName)} ${a.short}</span>`).join('')
+  return Object.entries(categories).map(([k,a])=>`<span style="color:${a.color}">${icon(k as SymbolName)} ${a.short}</span>`).join('')+`<span style="color:#ff9579">${icon('eclipse')} Exhibition</span>`
 }
 export function mapView(d:Drive){
   return `<div class="map-layout">
@@ -146,11 +150,11 @@ export function mapView(d:Drive){
 }
 export function mapCard(d:Drive,a:Atlas){
   if(a.pin.active)return pinCard(d,a.pin)
-  const e=d.events[a.selected]
+  const e=d.starts[a.selected]
   const visited=d.career.data.visited.includes(e.id)
   const clear=d.guide?button('clear','Clear GPS','x','','subtle'):''
   const here=distance(e.marker,d.car)<39
-  const tabs=`<div class="map-tabs">${tool('previous','left','Previous event')}<strong>Event &nbsp; ${String(a.selected+1).padStart(2,'0')} &nbsp; / &nbsp; ${d.events.length}</strong>${tool('next','right','Next event')}</div>`
+  const tabs=`<div class="map-tabs">${tool('previous','left','Previous event')}<strong>Event &nbsp; ${String(a.selected+1).padStart(2,'0')} &nbsp; / &nbsp; ${d.starts.length}</strong>${tool('next','right','Next event')}</div>`
   if(a.challenging){
     const site=d.challenges.sites[a.selectedChallenge]
     const score=d.career.data.challenges[site.id]
@@ -256,7 +260,7 @@ export function finish(d:Drive){
     heading:q.place===1?'Victory':ordinal(q.place)+' place',
     note:`${lead}${q.personalBest?' &nbsp; / &nbsp; Personal best':''}`,
     results:`<div class="plate-row"><small>At the line</small><small>${r.entrants.length} drivers</small></div>${rows}`,
-    pay:q.bonus?payout('First finish',q.bonus):'',
+    pay:q.bonus?payout(e.special?.kind==='eclipse'?'First win in this car':'First finish',q.bonus):'',
     actions:`${forward('finish','Free roam')}${button('watch','Watch replay','cameraView','V')}
       ${button('replay','Race again','reset','','bare')}${button('garage','Garage','garage','G','bare')}`
   })
@@ -289,6 +293,7 @@ export function pause(d:Drive,pad:boolean,help=false){
     <p>Open Explore ${pad?'on the map':'with L'} to find ${d.places.length} landmarks. Each discovery earns 450 kr. Choose Road trips to drive a series of scenic stops. The game saves each stop as you go. Visit race starts and landmarks to unlock fast travel.</p>
     <p>Open the Garage and press ${pad?'Y':'T'} to tune a car for road, gravel or slides. Test a setup before you buy. Time trials use the factory setup.</p>
     <p>Choose Race the Mako at Rønne Airfield or press X on the title screen. Take the right turn past the hangars and beat the jet to Boderne. Your first win in each car earns an extra 1,200 kr.</p>
+    <p>Choose Third Light on the title screen or find its flags north of Hasle. Beat both rivals to Helligdommen. Choose Invasion under Air show to see the full sky battle.</p>
     <p>Press X on the island map for a Quick race. Pick a finish, choose a route and set the grid. Follow closely on straights for a slipstream, then pull out to pass.</p>
     <p>Press ${pad?'LB':'Backspace'} in a race to rewind. Pick your moment and press ${pad?'A':'Enter'} to drive again. Time trials run without rewind.</p>
     <p>Press ${pad?'Y':'V'} on a result screen to watch the replay. ${pad?'A':'Space'} pauses and ${pad?'Y':'C'} changes cameras. Press ${pad?'LB':'X'} to follow the aircraft. In Settings, choose Air show for Invasion, Flypast or Off.</p>

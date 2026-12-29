@@ -6,21 +6,27 @@ import {Motor} from '../src/audio/motor'
 
 // Follow the clip markers and gains at the source, before the room and
 // compressor. A short aftershock must not be mistaken for another shift.
-function listen(body:Body,fps=60,rate=1) {
+function listen(body:Body,fps=60,rate=1,sampleRate=48000,hero:boolean|'trackside'=true) {
   const events:{name:string,time:number,gain:number}[]=[]
-  const param=()=>({value:0,setTargetAtTime(){},setValueAtTime(){},
+  const loops=new Map<string,{gain:AudioParam,pitch:{value:number}}>()
+  const param=()=>({value:0,setTargetAtTime(target:number){this.value=target},setValueAtTime(){},
     linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}})
   const context={
-    sampleRate:48000,
+    sampleRate,
     createGain:()=>({context,gain:param(),connect(){}}),
     createBiquadFilter:()=>({context,gain:param(),frequency:param(),Q:param(),connect(){}}),
     createStereoPanner:()=>({context,pan:param(),connect(){}}),
     createOscillator:()=>({frequency:param(),connect(){},start(){}}),
     createBufferSource(){
       let output:GainNode
-      return {playbackRate:param(),loop:false,connect(node:GainNode){output=node},stop(){},
+      return {playbackRate:param(),loop:false,loopStart:0,connect(node:GainNode){output=node},stop(){},
         start(at:number,offset:number){
-          if(this.loop)return
+          if(this.loop){
+            const start=Math.round(this.loopStart*32000)
+            const take=motors[body].find(([name])=>dryClips[name][0]===start)
+            if(take)loops.set(take[0],{gain:output.gain,pitch:this.playbackRate})
+            return
+          }
           const name=Object.entries(dryClips).find(([,region])=>region[0]===Math.round(offset*32000))?.[0]
           if(name)events.push({name,time:at*rate,gain:output.gain.value})
         }}
@@ -29,7 +35,7 @@ function listen(body:Body,fps=60,rate=1) {
   const car=new Car(body).reset(0,0,0,undefined,24)
   car.gear=2
   car.rpm=car.spec.redline*.86
-  const motor=new Motor(car,{context} as unknown as AudioNode,[{} as AudioBuffer,{} as AudioBuffer,undefined],0,0,true)
+  const motor=new Motor(car,{context} as unknown as AudioNode,[{} as AudioBuffer,{} as AudioBuffer,undefined],0,0,hero)
   let frame=0
   function hold(seconds:number,throttle:number,cabin=false){
     const start=events.length
@@ -40,8 +46,56 @@ function listen(body:Body,fps=60,rate=1) {
     }
     return events.slice(start)
   }
-  return {car,hold}
+  return {car,hold,loops}
 }
+
+test('the GT firing note follows crank speed and softens in the cabin and on lift-off',()=>{
+  const {car,hold,loops}=listen('gt')
+  const gain=(name:string)=>loops.get(name)?.gain.value??0
+  car.rpm=motors.gt[2][1]
+  hold(.2,1)
+  assert.ok(gain('gt2')>.999)
+  car.rpm=motors.gt[3][1]
+  hold(.2,1)
+  assert.ok(gain('gt2')<.03 && gain('gt3')>.999)
+  for(const rpm of [4800,5200,5600,6200,6800,7400]){
+    car.rpm=rpm
+    hold(.2,1)
+    const rpm2=loops.get('gt2')!.pitch.value*motors.gt[2][1]
+    for(const [name,marker] of motors.gt.slice(3,6)){
+      if(gain(name)>.01)assert.ok(Math.abs(loops.get(name)!.pitch.value*marker-rpm2)<2.5)
+    }
+    const level=gain('gt2')
+    if(rpm===4800)assert.ok(level>0 && level<.05)
+    if(rpm>=6200)assert.ok(level>.18 && level<.20)
+  }
+  const chase=gain('gt2')
+  assert.ok(gain('gt5')>.93 && gain('gt5')<.97)
+  hold(.2,1,true)
+  assert.ok(gain('gt2')>.5*chase && gain('gt2')<.7*chase)
+  hold(.2,.3)
+  assert.ok(gain('gt2')>0 && gain('gt2')<.3*chase)
+  hold(.3,0)
+  assert.equal(gain('gt2'),0)
+})
+
+test('only the player GT reinforces the upper revs and backs off when playback bandwidth falls',()=>{
+  function level(body:Body,hz:number,rate:number,hero:boolean|'trackside'=true){
+    const {car,hold,loops}=listen(body,60,rate,hz,hero)
+    car.rpm=car.spec.redline*.98
+    hold(.2,1)
+    return loops.get(motors[body][2][0])?.gain.value??0
+  }
+  const normal=level('gt',48000,1)
+  assert.ok(normal>.18)
+  assert.equal(level('gt',44100,1),normal)
+  assert.equal(level('gt',48000,.5),normal)
+  assert.ok(level('gt',32000,1)<normal*.6)
+  assert.ok(level('gt',32000,3)<normal*.03)
+  assert.equal(level('gt',48000,1,false),0)
+  assert.equal(level('gt',48000,1,'trackside'),0)
+  for(const body of Object.keys(motors) as Body[])if(body!=='gt')assert.equal(level(body,48000,1),0,body)
+})
 
 test('loaded upshifts and full lifts keep the flame clock while taps spend less fuel',()=>{
   for(const body of Object.keys(motors) as Body[])for(const [fps,rate] of [[30,1],[60,1],[120,1],[60,.5]]){

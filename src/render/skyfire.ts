@@ -11,6 +11,7 @@ const ice=[.225,1.53,2.64] as const, flare=[2.6,.89,.217] as const
 const ember=[2.66,.196,.059] as const, violet=[1.43,.327,2.5] as const
 const pearl=[1.34,1.27,1.08] as const, charcoal=[.29,.243,.18] as const
 const blue=[.51,.91,2.41] as const, green=[.18,1.61,.71] as const
+const ion=[2.5,1.22,.58] as const
 const {cos,sin,sqrt,exp,abs}=Math
 const fireColor=(f:Craft)=>f.alien?f.kind==='needle'?ice:f.kind==='talon'?ember:violet:flare
 const explosion=(i:Impact)=>i.species==='needle'?ice:i.species==='talon'?ember:i.species==='anvil'?violet:flare
@@ -64,6 +65,8 @@ export class SkyFire {
   private readonly look=new T.Vector3()
   private readonly pivot=new T.Vector3()
   private rank=0
+  private readonly gateLight:[number,number,number]=[0,0,0]
+  private readonly arcTint:[number,number,number]=[0,0,0]
   private time=0
   private fog=1200
   private scale=1
@@ -379,6 +382,90 @@ export class SkyFire {
       }
     }
   }
+  /** Scripted portal, local to the physical ring. No independent clock:
+   * photo, rewind and replay land on the same electrical discharge. */
+  private inversion(g:FlightFrame['gate']){
+    const size=g.showcase
+    const r=g.radius,pulse=sat(g.pulse),fold=1-r,collapse=g.closing?1-r*r:0
+    const lift=sat((r-.41)*1.78)
+    const burst=g.closing?4*r*fold:4*lift*(1-lift)
+    // At 1.55 seconds the material shell has gone. The last .95 s
+    // belong to the wave itself, even though its source is at radius 0.
+    const recoil=g.finale&&g.closing?g.age-1.55:-1
+    const charge=ease((recoil+.37)*2.92)*(1-ease((recoil-.035)*1.17))
+    // The light radiates from the column of ionised air just ahead of
+    // the lens. Centring it inside the shell bleaches out all the blades.
+    // This is the ordinary air-battle spill. A closer burst can still win.
+    const c=this.gateLight
+    c[0]=1.06-collapse*.78;c[1]=.356+collapse*.54;c[2]=1.17+collapse*.64
+    const h=g.heading,u=sin(h),w=cos(h),v=sin(g.tilt),b=cos(g.tilt)
+    const source=this.pivot.set(g.x-u*b*109,g.y+v*109,g.z+w*b*109)
+    this.illuminate(source,c,(13100+13200*burst+8750*pulse)*ease(r*2.35)+28900*charge,423)
+    const d=this.range(g,recoil>0?308:158*size+70)
+    if(!d)return
+    const light=this.transmit(d),scale=size*r
+    const shift=Math.min(.32,38*scale/d)
+    const center=this.pivot.copy(g).lerp(this.camera,shift)
+    if(charge>.002)this.recoil(center,recoil,size,light*charge*ease(d/84))
+    if(r<=.002)return
+    const span=scale*(1-shift),tint=this.arcTint
+    for(let i=0;i<3;i++)tint[i]=ion[i]+(ice[i]-ion[i])*collapse
+    const energy=(.003+.114*burst+pulse*.096)*light
+    this.flash(center,121*span,g.closing?ice:violet,energy)
+    this.haze(this.light,18,center.x,center.y,center.z,198*span,2.77*span,
+      tint,light*(.001+.28*burst+.41*pulse),.57)
+    if(burst>.016||pulse>.007){
+      const arc=size*(1-shift)*(g.closing?16+r*112:26+lift*118+(1-pulse)*12)
+      this.haze(this.light,19,center.x,center.y,center.z,arc,arc*.927,
+        g.closing?blue:violet,light,burst*(g.closing?.231:.327)+pulse*.32)
+    }
+    if(this.tier<2||d>805||scale<.095)return
+    // Filaments run from the iris into the orbiting contacts. Keep them
+    // in the actual tilted plane, behind the emerging hull and any roofs.
+    const t=this.time,roll=.061*sin(t*.16)
+    for(let i=0;i<7;i++){
+      const phase=t*3.48+i*2.39996
+      const power=ease((cos(phase)+.12)*.881)*(.154+burst*.79+pulse*.51)
+      if(power<.05)continue
+      // Three glowing electrodes on the static crown. Lower bolts track
+      // the rotating commutator below them.
+      const theta=roll+(i===0?1.5708:i===1?2.91:i===2?.232:-2.68+(i-3)*.74+.32*sin(t*.481))
+      const rim=i===0?62:i<3?67:44
+      let x=0,y=0,z=0
+      for(let j=0;j<=7;j++){
+        const k=j/7,q=sin(k*Math.PI),reach=(20+(rim-20)*k)*scale
+        const a=theta+.31*(k-1)+.128*sin(j*4.68+i*11+t*7.9)*q
+        const l=cos(a)*reach,m=sin(a)*reach,n=scale*(7+k*(i===0?25:i<3?15:6)+18*q)
+        const X=g.x+w*l+u*(v*m-b*n),Y=g.y+b*m+v*n,Z=g.z+u*l-w*(v*m-b*n)
+        if(j)this.line(this.light,x,y,z,X,Y,Z,1.12*scale,.89*scale,
+          i%3===0?ice:tint,power*light*4.71,.81)
+        if(j===0||j===7)this.haze(this.light,18,X,Y,Z,7*scale,7*scale,
+          tint,power*light*1.78,.78)
+        x=X;y=Y;z=Z
+      }
+    }
+  }
+  /** The collector collapses to a point, then the shock front outruns
+   * it. Every splinter follows the same ballistic arc on a replay seek. */
+  private recoil(p:Vertex,age:number,size:number,light:number){
+    const hot=light*exp(-abs(age)*4.1)
+    this.flash(p,32*size,pearl,hot*14.8)
+    this.flash(p,191*size,ice,hot*.637)
+    this.haze(this.light,18,p.x,p.y,p.z,354*size,6.32*size,ice,hot*5.61,.91)
+    if(age<=0)return
+    const r=size*(9+441*age),power=light*ease(age*22)
+    this.haze(this.light,19,p.x,p.y,p.z,r,r*.973,ice,power,.972)
+    this.haze(this.light,19,p.x,p.y,p.z,r*.864,r*.81,blue,power,.33)
+    const n=this.tier<2?0:this.tier<3?15:35
+    for(let i=0;i<n;i++){
+      const a=i*2.39996,speed=size*(224+143*sin(i*3.617))
+      const x=cos(a)*speed,y=sin(a)*speed,z=sin(i*4.67)*speed*.412
+      const dt=age*.047+.018
+      const X=p.x+x*age,Y=p.y+y*age-9.2*age*age,Z=p.z+z*age
+      this.line(this.light,X,Y,Z,X-x*dt,Y-y*dt,Z-z*dt,.58,.095,
+        i%4===0?pearl:ice,power*2.97,.94,.13)
+    }
+  }
   hide(){this.rank=this.spill.intensity=0;this.light.clear();this.vapor.clear()}
   update(air:FlightFrame,camera:T.PerspectiveCamera,sky:SkyFrame,range:number,tier:number){
     this.hide()
@@ -396,7 +483,8 @@ export class SkyFire {
     for(const s of air.shots)if(s.live||s.wake.count)this.projectile(s)
     for(const e of air.hits)this.burst(e)
     const g=air.gate
-    if(air.mode===2&&g.radius>.025){
+    if(air.mode===2&&g.showcase&&(g.radius>.002||g.finale&&g.closing&&g.age<2.5))this.inversion(g)
+    else if(air.mode===2&&g.radius>.025){
       const d=this.range(g,166)
       if(d){
         const transmission=this.transmit(d),pulse=g.pulse

@@ -3,6 +3,7 @@ import { tap, type ReplayAudio } from './recording'
 import type { Car } from '../drive/physics'
 import type { FlightFrame } from '../render/makoFrame'
 import { FlightMix, loadFlight } from './flight'
+import { isEclipse,prepareEclipse } from './eclipse'
 import { ease, sat } from '../math'
 import { Stage, decode, loadFiles, playCue, type Files, type Cue } from './voices'
 import { DrivingMix, type Listening } from './driving'
@@ -71,17 +72,22 @@ export class GameAudio {
 
   private requestFlight(ctx: AudioContext, stage: Stage, backoff: number) {
     return this.fetchingWing ??= loadFlight(ctx).then(bank => {
-      if (!this.closed) this.wing = new FlightMix(stage, bank)
+      if (this.closed) return
+      // The grid's opening may still be travelling to the driver.
+      if (this.wing) this.wing.bank = bank
+      else this.wing = new FlightMix(stage, bank)
     }).catch(() => {
       this.retryWing = ctx.currentTime + backoff
     }).finally(() => { this.fetchingWing = undefined })
   }
 
-  /** The Mako briefing can warm the bank while the world is paused.
-   * Never hold the grid. A missed preload can retry on its first frame. */
-  preloadFlight() {
-    if (this.closed || this.muted || !this.volume || this.wing || !this.ctx || !this.stage) return
-    return this.requestFlight(this.ctx, this.stage, 0)
+  /** Briefings can warm the bank while the world is paused. The Eclipse
+   * has its own three accents even if a prior drive loaded the aircraft. */
+  preloadFlight(showcase = false) {
+    if (this.closed || this.muted || !this.volume || !this.ctx || !this.stage) return
+    const aircraft = this.wing?.bank ? undefined : this.requestFlight(this.ctx, this.stage, 0)
+    if (!showcase) return aircraft
+    return Promise.all([aircraft, prepareEclipse(this.ctx)]).then(() => {})
   }
 
   private async prepare(ctx: AudioContext, stage: Stage) {
@@ -215,6 +221,11 @@ export class GameAudio {
       trim=fade*fade
     }
     if (!air || !trim) { this.wing?.clear(ctx.currentTime); return }
+    // A cold start or late unmute can expose a one-frame visual event
+    // before the aircraft request resolves. Keep it on the same clock.
+    if (!this.wing && air.mode === 2 && air.cues.some(cue => isEclipse(cue.kind))) {
+      this.wing = new FlightMix(stage)
+    }
     if (this.wing) {
       if (this.wingCut && air.route && !listener.tripod && podiumAge===undefined) {
         // The airborne camera zeroes velocity for one frame on a cut.
@@ -223,7 +234,8 @@ export class GameAudio {
         listener={...listener,vx,vy,vz}
       }
       this.wing.frame(ctx.currentTime, air, listener, micHeading(listener,heading), cockpit || !!listener.cockpit, trim, this.flightRate)
-    } else if (podiumAge===undefined && air.mode && !this.fetchingWing && ctx.currentTime >= this.retryWing) {
+    }
+    if (!this.wing?.bank && podiumAge===undefined && air.mode && !this.fetchingWing && ctx.currentTime >= this.retryWing) {
       void this.requestFlight(ctx, stage, 30)
     }
   }

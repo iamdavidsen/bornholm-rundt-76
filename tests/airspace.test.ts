@@ -137,6 +137,24 @@ for(const base of ['ronne','deck'] as const)test(base+' hands the queued jet to 
   assert.equal(a.stats[base],3)
 })
 
+test('Airstrip, deck and portal each serve the oldest ready flight first',()=>{
+  const a=new Airspace(island),p=onRoad(0)
+  a.reset(p,2)
+  const origins=['ronne','deck','gate'] as const
+  const queues=origins.map(origin=>a.aircraft.filter(f=>f.origin===origin))
+  for(const queue of queues)for(let i=0;i<queue.length;i++){
+    queue[i].phase='hangar'
+    queue[i].respawn=i===queue.length-1?.05:.07
+  }
+  // Both jets set off before the incoming alien can use the aperture.
+  a.ready.ronne=a.ready.deck=.5
+  for(let i=0;i<2/dt;i++)a.advance(dt,p,2)
+  for(const q of queues){
+    assert.ok(q.at(-1)!.active)
+    assert.ok(q.slice(0,-1).every(f=>!f.active))
+  }
+})
+
 test('a rocket can intercept its target but cannot hit a new life in the same slot',()=>{
   for(const replaced of [false,true]){
     const a=new Airspace(island),p=onRoad(0)

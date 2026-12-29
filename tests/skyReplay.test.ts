@@ -10,6 +10,29 @@ const tour=events.find(e=>e.id==='rundt')!
 const car={...tour.marker,y:island.height(tour.marker.x,tour.marker.z),vx:0,vz:0}
 const near=(a:number,b:number,tolerance=.001)=>assert.ok(Math.abs(a-b)<tolerance,a+' vs '+b)
 
+test('reusing pages after several full-length rewinds preserves earlier aircraft and sound',()=>{
+  const tape=new SkyReplay(island),a=new Airspace(island)
+  const run=(start:number,n:number)=>{
+    for(let i=0;i<n;i++){
+      a.cues.length=0
+      a.advance(.1,car,2)
+      if(i===17&&start<0)a.fire('sam',car,a.targets[0])
+      tape.record(start+i*.1,a)
+    }
+  }
+  run(-3,260)
+  const start=tape.start,opening=tape.sample(-2,true)!.aircraft[0].x
+  for(const time of [15,18,14,24]){
+    tape.branch(time,a)
+    run(time+.1,110)
+    assert.equal(tape.start,start)
+    near(tape.sample(-2,true)!.aircraft[0].x,opening)
+    tape.sample(-1.4,true)
+    assert.ok(tape.sample(-1.2,false)!.cues.some(q=>q.kind==='sam'))
+    assert.ok(tape.sample(time+.2,true)!.mode)
+  }
+})
+
 test('empty, disabled and missing coverage hide the battle without allocating a full tape',()=>{
   const tape=new SkyReplay(island),a=new Airspace(island)
   for(let i=0;i<60;i++)tape.record(i/60,a)

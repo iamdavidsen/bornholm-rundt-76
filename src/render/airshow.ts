@@ -122,11 +122,11 @@ export class AirShow{
       const lead=mode!==2?car:session?flightLead(car,session.event.line,session.player.s):
         guide?flightLead(car,guide.line,guide.s):
         snap.distance<snap.road.width?flightLead(car,snap.road.line,snap.s,Math.cos(car.heading-snap.heading)<0):car
-      a.advance(dt,lead,mode)
+      a.advance(dt,lead,mode,session?.light,session?Math.min(session.player.s,session.gate?.s??session.event.length):0)
     }
     if(mode===2){
       const g=a.gate
-      eclipse.value.set(g.x,g.y,g.z,g.radius*49)
+      eclipse.value.set(g.x,g.y,g.z,g.radius*49*(g.showcase||1))
     }
     const range=this.stage.sky.visibility
     const deckTime=a.time-a.ready.deck+service.deck

@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import {pass,mrt,velocity,output,normalView,packNormalToRGB,unpackRGBToNormal,sample,vec2,vec3,vec4,
-  smoothstep,uniform,dot,rtt,int,float,Loop,Fn,uv,screenSize,luminance,If,safeHalfFloat,getScreenPosition,getViewPosition} from 'three/tsl'
+  smoothstep,mix,uniform,dot,rtt,int,float,Loop,Fn,uv,screenSize,luminance,If,safeHalfFloat,getScreenPosition,getViewPosition} from 'three/tsl'
 import {taau} from 'three/addons/tsl/display/TAAUNode.js'
 import {ssgi} from 'three/addons/tsl/display/SSGINode.js'
 import {bloom} from 'three/addons/tsl/display/BloomNode.js'
@@ -54,11 +54,21 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
     light.resolutionScale=.58
   }
   const ao=light?.getAONode(),gi=light?.getGINode()
-  const lit=ao&&gi?vec4(main.rgb.mul(ao.r.mul(.855).add(.145)).add(gi.rgb.mul(main.rgb.add(.045).min(1.3))),1):main
+  // Reduced-resolution indirect light cannot resolve its metre-scale radius
+  // offshore. Crossfade to the haze colour already in beauty before depth
+  // steps start appearing as dark bands. The cockpit has a shorter near plane.
+  const row=vec4(0,0,-1,0).mul(uniform(camera.projectionMatrix))
+  const edge=(metres:number)=>row.z.sub(row.w.mul(1/metres))
+  const far=smoothstep(edge(258),edge(675),depth.r)
+  const lit=ao&&gi?vec4(mix(main.rgb.mul(ao.r.mul(.855).add(.145))
+    .add(gi.rgb.mul(main.rgb.add(.045).min(1.3))),main.rgb,far),1):main
   const reflections=uniform(1)
   const road=flow&&packed&&light?wetRoad(camera,lit,main,depth,packed,flow,reflections):lit
   const shafts=light&&!flags.has('noshafts')?aerialLight(sun,camera,depth):null
-  const resolveSource=light?rtt(shafts?shafts.composite(road):road,null,null,{type:T.HalfFloatType,depthBuffer:false}):null
+  // Chevrons write their bloom transmission into the original alpha.
+  // Resolve it with the scene so subpixel edges share the same history.
+  const exposed=shafts?shafts.composite(road):road
+  const resolveSource=light?rtt(vec4(exposed.rgb,main.a.saturate()),null,null,{type:T.HalfFloatType,depthBuffer:false}):null
   const aa=flow?taau(resolveSource??main,depth,flow,camera):null
   const normalLimits=new T.Vector2(aa?.depthThreshold,aa?.edgeDepthDiff)
   const limits=uniform(normalLimits.clone())
@@ -98,7 +108,7 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
   const edgeExposure=uniform(0)
   const compatibility=()=>Fn(()=>{
     const at=uv()
-    const rgb=main.sample(at).rgb.toVar()
+    const pixel=main.sample(at).toVar(),rgb=pixel.rgb.toVar()
     const edge=smoothstep(.15,.43,at.x.sub(.5).abs().mul(screenSize.x.div(screenSize.y).max(1)))
     const weight=edge.mul(edgeExposure)
     If(weight.greaterThan(.025),()=>{
@@ -126,7 +136,7 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
         rgb.assign(sum.div(total))
       })
     })
-    return vec4(rgb,1)
+    return vec4(rgb,pixel.a.saturate())
   })()
   // A fast road pixel must never pull in the tailpipes or tow hook from
   // a different depth. Weight taps against reciprocal eye depth, keeping
@@ -141,7 +151,7 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
     const limit=screenSize.y.mul(.038)
     const delta=exposed.mul(limit.div(dot(extent,extent).sqrt().max(limit))).toVar()
     const z=depth.sample(at).r.oneMinus().max(.000025).toVar()
-    const center=image.sample(at).rgb
+    const pixel=image.sample(at).toVar(),center=pixel.rgb
     const deltaPx=delta.mul(screenSize)
     const lengthSq=dot(deltaPx,deltaPx).toVar()
     const sum=vec3(center).toVar()
@@ -172,9 +182,9 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
     const local=edge.mul(.453).clamp(-.077,.091)
       .mul(smoothstep(.23,.76,edge.abs()).oneMinus())
       .mul(smoothstep(.26,13,lengthSq).oneMinus())
-    return vec4(sum.div(total).mul(local.add(1)),1)
+    return vec4(sum.div(total).mul(local.add(1)),pixel.a.saturate())
   })():compatibility()
-  const lightRGB=streak.rgb.add(bloomPass.rgb.mul(vec3(1,.934,.873)))
+  const lightRGB=streak.rgb.add(bloomPass.rgb.mul(vec3(1,.934,.873)).mul(streak.a.mul(.95).add(.05)))
   pipeline.outputColorTransform=false
   pipeline.outputNode=vec4(print(stock,lightRGB,grainTime),1)
   let scale=1,distScale=1,edgeEnabled=true,quality=4

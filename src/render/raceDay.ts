@@ -256,7 +256,7 @@ class Works {
   poles(p:RoutePoint,race:Race,style:'entry'|'control'){
     this.locate(p)
     const b=this.body,entry=style==='entry',cross=!!p.offRoad
-    const mako=entry&&race.special?.kind==='mako'
+    const mako=entry&&race.special?.kind==='mako',light=entry&&race.special?.kind==='eclipse'
     const radius=p.width*.5+(cross?2.54:.785)
     for(const side of signs){
       const x=side*radius,y=b.ground(x)
@@ -264,9 +264,9 @@ class Works {
       const base=y+(cross?1.13:.909)
       this.transponder(x,y,side)
       b.box(x,y+h*.5+.55,0,.109,h+1,.108,steel)
-      this.board(x,base+.5*h,w,h,mako?'mako':entry?race.kind:cross?'crossControl':'control')
+      this.board(x,base+.5*h,w,h,light?'eclipse':mako?'mako':entry?race.kind:cross?'crossControl':'control')
       b.box(x,base+h+.146,0,w+.124,.23,.265,navy)
-      b.box(x,base+h+.137,.151,w*.88,.123,.062,mako?0x87e3db:entry?0xffb232:cross?0xf56daa:0xdeff5c,1.56)
+      b.box(x,base+h+.137,.151,w*.88,.123,.062,light?0xff8167:mako?0x87e3db:entry?0xffb232:cross?0xf56daa:0xdeff5c,1.56)
       b.box(x,base+h+.137,-.151,w*.88,.123,.062,ivory,1.36)
       b.box(x,base+h+.29,0,w+.166,.052,.364,steel)
       if(entry){
@@ -507,7 +507,7 @@ export class RaceDay {
         // Stand outside the runway edges, clear of the 400 m practice sprint.
         this.show('mako/entry',works=>works.poles({...sample(flight.line,0,-9),width:46},flight,'entry'))
       }
-      for(const event of drive.events)if(distSq(car,event.marker)<358**2){
+      for(const event of drive.starts)if(distSq(car,event.marker)<358**2){
         this.show(event.id+'/entry',works=>works.poles(event.marker,event,'entry'))
       }
     }else{

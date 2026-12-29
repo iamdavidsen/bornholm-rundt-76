@@ -41,6 +41,38 @@ interface Plans{tyres:Tyres;dry:PacePlan;wet?:PacePlan;storm?:PacePlan;current?:
 // one additional profile per road, even after cycling through the garage.
 const reference=new WeakMap<readonly RouteSample[],Plans>()
 const active=new WeakMap<readonly RouteSample[],Plans>()
+const crests=new WeakMap<readonly RouteSample[],Float32Array>()
+
+/** Only a race line gets elevation notes. Preserve free driving, gravel
+ * jumps and straight crests. The advice has no route into the controls. */
+export function prepareCrests(line:readonly RouteSample[],ground:{height(x:number,z:number):number}){
+  if(line.length<2||crests.has(line))return
+  const n=Math.ceil(line.at(-1)!.s/PACE_STEP)+1
+  const {curve,surface}=roadShape(line,n)
+  const crest=new Float32Array(n),height=new Float32Array(n)
+  for(let i=0;i<n;i++){
+    const p=sample(line,i*PACE_STEP)
+    height[i]=ground.height(p.x,p.z)
+  }
+  // Estimate vertical curvature from the change in gradient over 16 m
+  // on either side. The tyres unload where the road falls away mid-turn.
+  const span=4,base=span*PACE_STEP
+  for(let i=span+1;i<n-span-1;i++){
+    if(surface[i]!=='asphalt'||surface[i-span]!=='asphalt'||surface[i+span]!=='asphalt')continue
+    const turn=Math.abs(curve[i])
+    if(turn<.0019||turn>.012)continue
+    const drop=(2*height[i]-height[i-span]-height[i+span])/(base*base)
+    if(drop<.00145)continue
+    // Fade in on sweepers. Small undulations and slow hairpins already
+    // have enough margin in the ordinary horizontal braking envelope.
+    const weight=clamp((turn-.0019)/.0011,0,1)*clamp((drop-.00145)/.00073,0,1)
+    crest[i]=Math.min(.0047,drop-.00032)*1.04*weight
+  }
+  crests.set(line,crest)
+  // A route may have had a preview before its first race.
+  reference.delete(line);active.delete(line)
+}
+
 export function pacePlan(line:readonly RouteSample[],wet:boolean|number=false,rain=0,tyres:Tyres=SPECS.gt){
   const plans=tyres.grip===SPECS.gt.grip&&tyres.loose===SPECS.gt.loose?reference:active
   let set=plans.get(line)
@@ -82,7 +114,7 @@ export class PacePlan {
     const end=line.at(-1)?.s??0,n=Math.ceil(end/PACE_STEP)+1
     this.speed=new Float32Array(n)
     if(line.length<2)return
-    const {curve,surface}=roadShape(line,n)
+    const {curve,surface}=roadShape(line,n),crest=crests.get(line)
     let bend:Bend|undefined
     const emit=()=>{
       if(bend&&bend.angle>.395)this.bends.push(bend)
@@ -92,7 +124,7 @@ export class PacePlan {
     for(let i=0;i<n;i++){
       const s=i*PACE_STEP,p=surface[i],signed=curve[i],curvature=Math.abs(signed)
       const grip=p==='sand'?4.35:p==='grass'?5.24:p==='asphalt'?9.5:6.9
-      const speed=clamp(Math.sqrt(grip*traction(p)/Math.max(.0001,curvature)),5,74)
+      const speed=clamp(Math.sqrt(grip*traction(p)/Math.max(.0001,curvature+(crest?.[i]??0))),5,74)
       this.speed[i]=speed
       if(curvature<.0044)continue
       const direction=Math.sign(signed)

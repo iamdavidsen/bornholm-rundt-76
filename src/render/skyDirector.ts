@@ -25,6 +25,7 @@ export class SkyDirector {
   label=''
   private subject?:Subject
   private setup:Setup='pursuit'
+  private cue?:'iris'|'pass'|'recoil'
   private index=0
   private begin=0
   private span=0
@@ -140,7 +141,7 @@ export class SkyDirector {
       const opponent=kind==='pursuit'&&this.quarry(a,f)
       // The first meters of a breach are inside the ring. Prefer a
       // clear silhouette and a short streaming move between equal pilots.
-      const byRing=a.mode===2&&distance(f,a.gate)<134*a.gate.radius
+      const byRing=a.mode===2&&distance(f,a.gate)<134*a.gate.radius*(a.gate.showcase||1)
       const byHull=anvil&&anvil!==f&&distance(f,anvil)<103&&Math.abs(f.y-anvil.y)<71
       const travel=this.id<0&&this.index===0?0:Math.max(0,distance(this.mic,f)-210)
       const departure=kind==='crossing'&&d<555&&(f.phase==='climb'||f.phase==='launch'&&f.speed>28)
@@ -152,19 +153,36 @@ export class SkyDirector {
     }
     return chosen
   }
+  /** Read the actual recorded sortie, even if the driver rewound or
+   * arrived minutes later. Keep the two pilots and the pressure wave in
+   * one take instead of following a random tracer during the crossover. */
+  private moment(a:FlightFrame){
+    const g=a.gate
+    if(a.mode!==2||!g.showcase)return
+    if(g.finale){
+      if(g.closing&&g.age<2.53||!g.closing&&g.radius>.75&&
+        a.aircraft.some(f=>f.phase==='inbound'&&distance(g,f)<522))return 'recoil'
+    }else{
+      const ship=a.aircraft[14]
+      if(ship?.phase==='breach'&&ship.size>.6)return 'pass'
+      if(!g.closing&&g.age<4.6)return 'iris'
+    }
+  }
   private select(a:FlightFrame,subject:Subject,reset:boolean,round?:Shot){
     this.formation(a)
     if(reset){this.index=0;this.id=-1}
     const auto=subject==='director'
     let setup:Setup=auto?sequence[this.index%sequence.length]:subject==='portal'?'eclipse':'crossing'
     if(a.mode===1)setup=auto&&this.index%2===0?'pursuit':'crossing'
+    const cue=this.cue=auto?this.moment(a):undefined
+    if(cue)setup=cue==='pass'?'anvil':'eclipse'
     const rocket=setup==='intercept'&&a.mode===2?(round??this.incoming(a)):undefined
     if(setup==='intercept'&&!rocket)setup='pursuit'
     const preferred=subject==='director'||subject==='portal'||subject==='jet'||subject==='visitor'?undefined:subject
     const visitor=a.mode===2&&(subject==='visitor'||preferred==='talon'||preferred==='anvil'||preferred==='needle'||
       setup==='talon'||setup==='needle'||setup==='anvil')
-    let f=rocket?.target
-    if(!(setup==='eclipse'&&this.portal(a)&&(!auto||!a.gate.closing))){
+    let f=cue==='pass'?a.aircraft[14]:rocket?.target
+    if(!cue&&!(setup==='eclipse'&&this.portal(a)&&(!auto||!a.gate.closing))){
       f??=this.pilot(a,visitor,setup,preferred)??(a.mode===2?this.pilot(a,!visitor,setup):undefined)
       if(!f&&!this.portal(a))f=a.aircraft.find(p=>p.active&&!p.alien)
       if(setup==='eclipse')setup='crossing'
@@ -208,6 +226,7 @@ export class SkyDirector {
       }
     }
     if(!f)this.reveal(a,auto)
+    if(cue)this.span=6.4
     this.index++
   }
 
@@ -232,7 +251,10 @@ export class SkyDirector {
     }else if(!f){
       p.x=g.x;p.y=g.y;p.z=g.z
       v.x=v.y=v.z=0
-      radius*=.68+.32*g.radius
+      if(this.cue==='recoil'){
+        radius=342-40*u;arc=-.16+.29*u
+        alt=.084+.076*u
+      }else radius*=(this.cue?1:.68+.32*g.radius)*(g.showcase||1)
       alt=this.high+mix(.19,.012,u)
       fov=48
     }else{
@@ -381,7 +403,8 @@ export class SkyDirector {
     const f=a.aircraft[this.id]
     if(edit)this.select(a,subject,true)
     else{
-      const missing=this.id<0?a.gate.serial!==this.epoch||a.gate.radius<.13:
+      const cue=auto?this.moment(a):undefined
+      const missing=this.id<0?a.gate.serial!==this.epoch||!this.cue&&a.gate.radius<.13:
         !f?.active||f.epoch!==this.epoch
       if(auto&&missing&&!Number.isFinite(this.lost)){
         this.lost=a.time
@@ -393,7 +416,7 @@ export class SkyDirector {
         this.incoming(a):undefined
       const catapult=auto&&a.mode===1&&age>=2.86&&this.setup==='pursuit'&&
         a.aircraft.some(p=>p.origin==='deck'&&p.phase==='launch'&&p.speed>60&&distance(p,this.mic)<650)
-      if(wanted||auto&&(age>=this.span||rocket||catapult)||missing&&!auto){
+      if(wanted||auto&&(cue!==this.cue||!cue&&(age>=this.span||rocket||catapult))||missing&&!auto){
         this.select(a,subject,false,rocket)
         edit=true
       }

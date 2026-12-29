@@ -25,6 +25,7 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
   const haze=rgb(p.haze),sunHaze=rgb(p.sunHaze),haloHue=rgb(p.halo),veilHue=rgb(p.veil),band=rgb(p.band)
   const air=uniform(p.air),mie=uniform(p.mie)
   const waterLight=rgb(p.waterLight),sparkle=rgb(p.sparkle)
+  const source=uniform(1),glitter=uniform(1)
   const low=uniform(p.fogNear),highCloud=uniform(p.fogFar),glow=uniform(p.glow)
   const height=positionWorldDirection.y,angle=dot(positionWorldDirection,skyDome.sun).clamp(0,1)
   const dome=texture(sky,skyUV(equirectUV())).level(float(.42)).rgb
@@ -102,6 +103,7 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
   scene.add(sun,sun.target,hemi)
   const {ocean,clock,cull}=makeSea(island,high,sky,noise,spectrum,{
     grey:skyDome.grey,coverage:skyDome.coverage,extinction:skyDome.extinction,
+    solar:skyDome.sun,veil:veilHue,band,source,glitter,
     light:waterLight,sparkle,horizon:mix(rim,skyDome.grey,skyDome.coverage),wind:windStrength,illumination
   })
   scene.add(ocean)
@@ -139,6 +141,7 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
     skyDome.sun.value.copy(SUN)
     skyDome.coverage.value=0;skyDome.extinction.value=0
     skyDome.moonlight.value=0;skyDome.stars.value=0
+    source.value=1;glitter.value=1
     range=1;windStrength.value=1;mist.value=0;live=false
   }
   function setConditions(frame:SkyFrame){
@@ -160,6 +163,10 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
       day.stars,humidity,time))
     haloHue.value.multiplyScalar(day.sunAmount)
     skyDome.sun.value.copy(day.sun)
+    // The sea follows the visible disc. The shadow light is held higher
+    // at dawn and dusk and swings through a half turn at moonrise.
+    source.value=day.moonlight>0?-1:1
+    glitter.value=day.sunAmount+day.moonlight
     skyDome.moon.value.copy(day.moon)
     skyDome.grey.value.copy(day.overcast)
     skyDome.coverage.value=day.shade

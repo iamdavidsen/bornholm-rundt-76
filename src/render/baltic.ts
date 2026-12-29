@@ -3,7 +3,7 @@ import {equirectUV,texture,positionWorld,positionLocal,cameraPosition,vec3,vec2,
   normalize,uniform,mix,dot,reflect,smoothstep,float,sin,cos,max,abs} from 'three/tsl'
 import {WIDTH,DEPTH,STRIDE,type Island} from '../world/terrain'
 import {TAU} from '../math'
-import {skyUV,sunDirection} from './lighting'
+import {skyUV} from './lighting'
 import {worldLocked} from './still'
 
 /** Coarse depth and metric distance to the beach at 4 m per texel.
@@ -65,6 +65,7 @@ type V3=T.Node<'vec3'>
 interface Sky {
   grey:V3,coverage:F,extinction:F
   light:V3,sparkle:V3,horizon:V3,wind:F,illumination:F
+  solar:V3,veil:V3,band:V3,source:F,glitter:F
 }
 function rotate(p:V2,c:number,s:number){
   return vec2(p.x.mul(c).sub(p.y.mul(s)),p.x.mul(s).add(p.y.mul(c)))
@@ -125,11 +126,20 @@ export function makeSea(island:Island,high:boolean,sky:T.Texture,noise:T.Texture
   const reflected=reflect(view.negate(),normal)
   const incidence=dot(view,normal).clamp(0,1)
   const fresnel=incidence.oneMinus().pow(5)
-  const shine=dot(reflected,sunDirection).clamp(0,1)
+  // Match the dome's low-angle scattering in the direction of the eye
+  // ray. A low face of a wave reflects this strip of sky, and the same
+  // radiance fills the long air column towards the edge of the Baltic.
+  const {solar,veil,band,source,glitter}=skyLight
+  const sunward=dot(view.negate(),solar).clamp(0,1)
+  const aureole=sunward.pow(4)
+  const shoreLight=band.mul(aureole.mul(.8).add(.2)).mul(smoothstep(.019,.239,abs(view.y)).oneMinus())
+  const pearl=horizon.add(shoreLight.add(veil.mul(aureole.mul(aureole).mul(sunward))).mul(coverage.oneMinus()))
+  const shine=dot(reflected,solar).mul(source).clamp(0,1)
   // A rough surface reflects a broad solid angle. An explicit mip also
   // prevents the azimuth wrap from drawing a white vertical line across
   // the sea when adjacent microfacets straddle -π and π.
-  const reflection=texture(sky,skyUV(equirectUV(vec3(reflected.x,abs(reflected.y).add(.115),reflected.z))))
+  const reflectedHeight=abs(reflected.y)
+  const reflection=texture(sky,skyUV(equirectUV(vec3(reflected.x,reflectedHeight.add(.015),reflected.z))))
     .level(float(3.82)).rgb
   // Pale troughs over Dueodde's sand shoals. The northern granite shelves
   // fall off faster into cobalt water. Larger subsurface patches follow
@@ -140,13 +150,14 @@ export function makeSea(island:Island,high:boolean,sky:T.Texture,noise:T.Texture
   const green=mix(vec3(.067,.186,.181),vec3(.121,.318,.286),dunes)
   const offshore=vec3(.019,.079,.119).mul(weather.b.mul(.49).add(.762))
   const body=mix(offshore,green,shallow).mul(sea.b.mul(.312).add(.827))
-  const reflectedLight=reflection.mul(reflection).mul(vec3(1.13,1.35,1.48))
-  const blue=mix(body,reflectedLight,fresnel.mul(.441).add(.118)).mul(light)
+  const clouds=reflection.mul(reflection).mul(vec3(1.79,1.96,2.13)).mul(light)
+  const reflectedLight=mix(pearl.mul(vec3(.672,.805,.881)),clouds,smoothstep(.009,.261,reflectedHeight))
+  const blue=mix(body.mul(light),reflectedLight,fresnel.mul(.392).add(.036))
   const storm=grey.mul(vec3(.49,.681,.768))
     .mul(fresnel.mul(.401).add(mid.b.mul(.334)).add(.218))
   const water=mix(blue,storm,coverage.mul(.778)).mul(illumination)
-  const spec=shine.pow(74).mul(.167).add(shine.pow(390).mul(2.434)).add(shine.pow(1840).mul(7.87))
-  const glint=sparkle.mul(spec).mul(illumination).mul(.65).add(sparkle.mul(spec).mul(.35))
+  const spec=shine.pow(74).mul(.231).add(shine.pow(348).mul(1.88)).add(shine.pow(1470).mul(6.41))
+  const glint=sparkle.mul(spec).mul(glitter).mul(illumination.mul(.65).add(.35))
   // The high-frequency foam dissolves in the wake of a crossing crest.
   // Two independently moving patch fields keep its outline from tracing
   // the coarse survey grid, including around a rocky headland.
@@ -162,9 +173,13 @@ export function makeSea(island:Island,high:boolean,sky:T.Texture,noise:T.Texture
   const foam=max(front,caps).mul(smoothstep(-.01,.22,incidence).mul(.41).add(.59))
   const froth=vec3(1.02,1.11,1.14).mul(light).mul(illumination)
   const surface=mix(water.add(glint),froth,foam)
-  const marine=mix(vec3(.201,.311,.382).mul(light),horizon,smoothstep(465,1950,d))
+  // A thin veil over the inshore crests, then full optical thickness by
+  // the clip plane. Keep the warm strip of air above colder deep water.
+  const marine=pearl.mul(mix(vec3(.698,.792,.868),vec3(.957,.973,.985),smoothstep(775,3080,d)))
+  const path=d.sub(33).max(0).mul(.000878)
+  const column=path.mul(path.add(1)).mul(-.48).exp().oneMinus()
   const fogSea=smoothstep(7,316,d).mul(extinction)
-  mat.colorNode=mix(mix(surface,marine,smoothstep(89,1670,d)),grey,fogSea)
+  mat.colorNode=mix(mix(surface,marine,column),grey,fogSea)
   mat.normalNode=cameraViewMatrix.mul(vec4(normal,0)).xyz.normalize()
   const ocean=new T.Mesh(marineGrid(high),mat)
   ocean.name='Baltic Sea'
