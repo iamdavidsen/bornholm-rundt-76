@@ -6,6 +6,7 @@ import {binary,compressedSite} from '../assets'
 import * as THREE from 'three/webgpu'
 import {wetness,twilight,sunDirection} from './lighting'
 import {rollingWheel,wheelProfiles,axleSample} from './rolling'
+import {StopLamp} from './stopLamp'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { abs, attribute, clamp, dot, cameraViewMatrix, faceDirection, float, floor, fract, fwidth, mix, modelViewMatrix, screenCoordinate,
   normalLocal, normalView, normalViewGeometry, positionLocal, positionViewDirection, reference,
@@ -64,6 +65,7 @@ export interface VehiclePose {
   roll?: number
   heave?: number
   brake?: number
+  time?: number
   lights?: boolean
   speed?: number
   rpm?: number
@@ -492,6 +494,7 @@ function paintTable(info:FileInfo,spec:VehicleSpec,hero:boolean) {
  * changes only when the brake pedal or headlamp switch actually moves. */
 class Lamps {
   plate=0
+  readonly stop=new StopLamp()
   readonly texture = lookup('Headlamps and stop lights',64)
   private lastBrake = -1
   private lastSwitch = false
@@ -518,14 +521,14 @@ class Lamps {
       d[i+2]=Math.round(255*b*glow)
     }
   }
-  update(on:boolean,brake:number) {
-    const level=Math.round(THREE.MathUtils.clamp(brake,0,1)*32)
+  update(on:boolean,brake:number,time?:number,source?:object) {
+    const level=this.stop.sample(brake,time,source)
     if (level===this.lastBrake && on===this.lastSwitch) return
     this.lastSwitch=on
     this.plate=on?1:0
     this.lastBrake=level
-    const rear = (on ? .257 : .010) + .728*level/32
-    this.set('brake',rear,(.012+.039*level/32)*rear,.003*rear)
+    const rear = (on ? .212 : .010) + .604*level
+    this.set('brake',rear,(.012+.016*level)*rear,.003*rear)
     this.set('ruby',.432*rear,.008*rear,.003*rear)
     const v=on ? .98 : .008
     this.set('beam',v,v*(this.yellow ? .49 : .795),v*(this.yellow ? .076 : .552))
@@ -1018,6 +1021,7 @@ export class VehicleVisual {
   get lod() {return this.current}
   get cockpit() {return this.inside}
   get lampsOn() {return this.lights}
+  get stopLight() {return this.bulbs.stop.level}
 
   /** Body colour in sRGB. Omitting it restores the crew's original lacquer.
    * A single mesh-local uniform follows every LOD, independent of livery
@@ -1195,7 +1199,7 @@ export class VehicleVisual {
     this.body.position.y=pose.heave??this.body.position.y
     this.body.rotation.x=pose.pitch??this.body.rotation.x
     this.body.rotation.z=pose.roll??this.body.rotation.z
-    this.bulbs.update(this.lights,this.brake)
+    this.bulbs.update(this.lights,this.brake,pose.time,corners)
     if (this.current<2) {
       const set=this.wheelSets.get(this.current)!
       for (let i=0;i<4;i++) {

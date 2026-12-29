@@ -89,11 +89,11 @@ export class Fleet {
     }
     await Promise.all(pending)
   }
-  private pose(c:Car,rig:VehicleVisual,d:number,lights:boolean){
+  private pose(c:Car,rig:VehicleVisual,d:number,lights:boolean,time:number){
     rig.root.visible=true
     rig.root.position.set(c.x,c.y,c.z)
     rig.root.rotation.y=-c.heading
-    rig.update({steer:c.steer,wheels:c.wheels,pitch:c.pitch,roll:c.roll,brake:c.brake,lights,
+    rig.update({steer:c.steer,wheels:c.wheels,pitch:c.pitch,roll:c.roll,brake:c.brake,lights,time,
       speed:c.speed,rpm:c.rpm,soil:c.soil,dust:c.dust,cameraDistance:d})
     this.cars.push(c)
     this.visible.push({car:c,rig})
@@ -107,7 +107,7 @@ export class Fleet {
     this.visible.length=this.cars.length=this.audible.length=0
     const hero=poses?poses.view(player,this.hero.spec):player
     this.audible.push(hero)
-    this.pose(hero,this.hero,5,show||this.lights)
+    this.pose(hero,this.hero,5,show||this.lights,t)
     for(const rig of this.rivals.values())rig.root.visible=false
     for(const ent of runners){
       const car=ent.car
@@ -128,7 +128,7 @@ export class Fleet {
       this.audible.push(runner)
       if((ent.hiddenFor??0)>0&&Math.floor(t*13)%2===0)continue
       rig.fraction(opacity)
-      this.pose(runner,rig,d,true)
+      this.pose(runner,rig,d,true,t)
     }
   }
 }

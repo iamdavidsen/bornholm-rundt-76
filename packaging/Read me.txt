@@ -152,7 +152,10 @@ Time trials run without rewind.
 CHAMPIONSHIPS, TIME TRIALS AND REPLAYS
 
 Y opens the four championships. Both drivers earn team points.
-U opens time trials. Race your best run or import a friend's .br76 ghost.
+U opens time trials. Compete against your best time in this model, your
+fastest car on the course or a friend's .br76 ghost. Each model shares times
+across team colours. Export either best to keep a copy outside your browser.
+Your career backup does not include ghosts.
 Z offers eight speed traps and drift zones. Enter from either side.
 
 From a race result, press V for a replay and C to switch cameras.

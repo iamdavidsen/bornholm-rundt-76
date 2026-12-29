@@ -303,10 +303,12 @@ export class Headlights{
       // Keep the bright centre on the sprung lens when braking, even
       // while the chassis slides across the direction of travel.
       const rear=sat((-toward-.045)*1.24)*sat((112-d)/37)
-      const brake=sat(car.brake)
+      const brake=rig.stopLight??sat(car.brake)
       if(rear>.005&&(lit||brake>.02)){
-        const gain=(.039+.375*needed)*((lit?.43:0)+brake*1.18)*rear
-        const radius=(.337+.007*d+.152*brake)*glow
+        const close=1-ease((d-7)/15)
+        const gain=(.039+.375*needed)*((lit?.43:0)+brake*(1.18-.26*close))*rear
+        const radius=(.337+.007*d+.152*brake)*glow*(1-.12*close*brake)
+        const daylight=brake*rear*4.1*(1-close)*(1-ease(needed/.6))
         for(const [x,y,z] of rearLights[spec.body])for(let s=-1;s<=1;s+=2){
           position.set(x*s,y,z).applyQuaternion(rig.body.quaternion)
             .applyQuaternion(rig.root.quaternion).add(rig.root.position)
@@ -317,7 +319,13 @@ export class Headlights{
           if(needed>.09){
             this.lens(radius*.232,radius*.232,stop,gain*1.49)
             const dot=.043+.014*brake+Math.min(.052,.0017*d)
-            this.lens(dot,dot,filament,rear*needed*((lit?2.36:0)+brake*3.86))
+            this.lens(dot,dot,filament,rear*needed*((lit?2.36:0)+brake*3.86)*(1-.47*close*brake))
+          }
+          if(daylight>.01){
+            // In sun, keep the visible red core inside the cap. A few
+            // pixels of angular coverage let distant stops still read.
+            const dot=.061+.0034*d
+            this.lens(dot,dot,stop,daylight)
           }
         }
       }
@@ -326,7 +334,7 @@ export class Headlights{
         if(wetness.value){
           const front=toward>0
           const face=sat((Math.abs(toward)-.36)*1.6)**2
-          const intensity=front?(lit?.57:0):car.brake*.436+(lit?.116:0)
+          const intensity=front?(lit?.57:0):brake*.436+(lit?.116:0)
           const gain=this.cinematic&&range>.93?.43:1
           this.streak(camera,rig,front,front?tint:stop,intensity*(.138+.862*twilight)*gain*face*distance*wetness.value)
         }

@@ -1,4 +1,5 @@
 import type { Car } from '../drive/physics'
+import { Afterfire, echoDelay } from '../drive/exhaust'
 import { clamp, ease, random, sat, TAU } from '../math'
 import { motors } from './bank'
 import { blipDemand, engage, selectorPitch, shaftSpeed } from './gearbox'
@@ -105,8 +106,7 @@ export class Motor {
   private turbo?: ReturnType<typeof flywheel>
   private release?: Layer
   private surge=0
-  private heat=0
-  private fuel=0
+  private readonly ignition:Afterfire
   private attack=0
   private spread=0
   private rear=0
@@ -116,16 +116,11 @@ export class Motor {
   private readonly linkage: number
   private readonly tread: number
   private readonly hero: boolean
-  private prevGear: number
-  private prevLoad: number
   private prevImpact: number
-  private liftPeak = 0
   private revMatch = 0
   private downshift = false
-  private liftCooldown = 0
   private lastKnock = -1
   private nextPass = 0
-  private event = 0
   private previous: number
   private oldX: number
   private oldZ: number
@@ -143,8 +138,7 @@ export class Motor {
     this.previous = at
     this.oldX = car.x
     this.oldZ = car.z
-    this.prevGear = car.gear
-    this.prevLoad = car.throttle
+    this.ignition = new Afterfire(car)
     this.prevImpact = car.impact
     this.profile = motors[car.body]
     this.position = pan(bus)
@@ -188,35 +182,25 @@ export class Motor {
     shot(target, this.banks, key, at+this.delay, level, pitch, side)
   }
 
-  /** One short crack at ignition cut, then occasionally unburned fuel
-   * ignites at the second outlet. Keep the first flash on the same clock
-   * as TyreEffects.engine, even during slow-motion playback. */
-  private pop(at:number,level:number,pitch:number,repeat:number,speed:number){
+  /** One crack at ignition cut, then occasionally a second outlet fires. */
+  private pop(at:number,pitch:number,speed:number){
+    const {event,level,echo,outlet}=this.ignition
     const [,,,pipes,start]=intake[this.car.body]
-    const first=(this.event+start)%sparks.length
+    const first=(event-1+start)%sparks.length
     const side=(i:number)=>this.outlets?this.rear+this.spread*pipes[i%pipes.length]:undefined
-    this.fx(sparks[first],at,level,pitch,side(this.event+1))
-    if(this.hero&&repeat>0&&this.random()<repeat){
-      this.fx(sparks[(first+4)%sparks.length],at+.099/speed,level*(.27+.24*this.heat),
-        pitch*(.92+.19*this.random()),side(this.event))
+    this.fx(sparks[first],at,level,pitch,side(outlet))
+    if(echo){
+      this.fx(sparks[(first+4)%sparks.length],at+echoDelay/speed,level*echo,
+        pitch*(.92+.19*this.random()),side(1-outlet))
     }
   }
 
   private mechanical(at: number, dt: number, n: number, doppler: number, cabin: boolean, speed: number, heading: number) {
     const car = this.car
-    const change = car.gear !== this.prevGear
-    const hot = n > .48 && car.gear > 0
-    const lift = this.liftPeak > .61 && car.throttle < .20
+    const {gear,throttle,event}=this.ignition
+    const change = car.gear !== gear
+    const lift = this.ignition.lifting(car)
     const pitch = doppler * timbre[car.body][2]
-    this.liftCooldown=Math.max(0,this.liftCooldown-dt)
-    // Power under load fills the exhaust over roughly half a second.
-    // Heat lingers between taps. Discard the spent charge even if the
-    // last release fell inside the cooldown and made no sound.
-    if(this.hero){
-      const feed=ease((n-.26)/.46)*ease((this.prevLoad-.32)/.44)
-      const flow=1.4+car.spec.power/410
-      this.fuel=this.prevLoad<.2 && car.throttle>=.2 ? 0 : sat(this.fuel+dt*(flow*feed-.38))
-    }
     if(this.turbo){
       const pressure=car.transmission.boost
       if(change||lift)this.surge=Math.max(this.surge,pressure*pressure)
@@ -226,35 +210,22 @@ export class Motor {
       move(this.turbo.amp.gain,.0074*pressure*pressure*(cabin?.78:1),at,.035)
     }
     if (change) {
-      const up = car.gear > this.prevGear
-      const moving = car.gear > 0 && this.prevGear > 0
+      const up = car.gear > gear
+      const moving = car.gear > 0 && gear > 0
       const click = this.hero ? (cabin ? .337 : .229) : .082
       const tone=this.linkage*doppler*(.956+.092*this.random())
-      const sample=(this.event+intake[car.body][4]+(up?0:2))%shifts.length
-      this.fx(shifts[sample],at,click*(moving?.75+.19*n+.14*this.prevLoad:.46),tone)
+      const sample=(event+intake[car.body][4]+(up?0:2))%shifts.length
+      this.fx(shifts[sample],at,click*(moving?.75+.19*n+.14*throttle:.46),tone)
       if(moving&&this.hero){
-        const force=(cabin?.284:.198)*ease((n-.18)/.47)*(.52+.48*this.prevLoad)
-        engage(this.far,this.banks,car,at+this.delay,tone,speed,force,(this.event*.398+this.phase/TAU)%1)
+        const force=(cabin?.284:.198)*ease((n-.18)/.47)*(.52+.48*throttle)
+        engage(this.far,this.banks,car,at+this.delay,tone,speed,force,(event*.398+this.phase/TAU)%1)
       }
       this.downshift=moving&&!up
       this.revMatch=0
-      if (moving && hot && (this.hero || this.random() > .31)) {
-        const main = up ? .126+.147*this.prevLoad+.15*this.heat : .075+.181*this.heat
-        this.pop(at+.023/speed,main*(this.hero?1:.90),pitch*(.91+.18*this.random()),
-          this.fuel*this.heat*(up?.55:.29),speed)
-      }
-      this.event++
-      this.liftCooldown = .47
-      this.liftPeak = 0
-      this.fuel *= up && moving ? .34 : 0
-    } else if (lift && hot && this.hero && !this.liftCooldown) {
-      this.liftCooldown = .47
-      this.liftPeak = 0
-      const charge=ease((this.fuel-.12)/.74)
-      const level=(.061+.117*n+.165*this.heat)*(.18+.82*charge)
-      this.pop(at+.044/speed,level,pitch*(1.02+this.random()*.17),n>.72&&charge>.6?.51*charge*this.heat:0,speed)
-      this.fuel = 0
-      this.event++
+    }
+    if(this.ignition.step(car,dt,this.hero)){
+      const tone=change?.91+.18*this.random():1.02+this.random()*.17
+      this.pop(at+this.ignition.delay/speed,pitch*tone,speed)
     }
     const hit = car.impact
     if (hit > Math.max(1.05, this.prevImpact * 1.12) && at - this.lastKnock > .205) {
@@ -268,9 +239,6 @@ export class Motor {
       if (hit > 6 && car.speed > 5)
         this.fx('scrape', at + .037, level * .28, doppler * (.91 + this.random() * .37), side)
     }
-    this.liftPeak = Math.max(car.throttle, this.liftPeak * Math.exp(-dt * 2.8))
-    this.prevGear = car.gear
-    this.prevLoad = car.throttle
     this.prevImpact = hit
   }
 
@@ -301,13 +269,11 @@ export class Motor {
     const dt = clamp(at-this.previous, .001, .14)
     // A restart or teleport is not a gear change, impact or sudden lift.
     if (at-this.previous > .44 || (car.x-this.oldX)**2 + (car.z-this.oldZ)**2 > (11+dt*85)**2) {
-      this.prevGear = car.gear
+      this.ignition.reset(car)
       this.prevImpact = car.impact
-      this.prevLoad = car.throttle
-      this.liftPeak = 0
-      this.revMatch = this.liftCooldown = 0
+      this.revMatch = 0
       this.downshift = false
-      this.heat = this.attack = this.fuel = 0
+      this.attack = 0
     }
     this.previous = at
     this.oldX = car.x
@@ -370,10 +336,8 @@ export class Motor {
     const throttle = car.throttle
     const speed = replayRate || 1
     const elapsedRace = dt*speed
-    const kick = sat((throttle-this.prevLoad)/elapsedRace/8)
+    const kick = sat((throttle-this.ignition.throttle)/elapsedRace/8)
     this.attack=Math.max(kick,this.attack*Math.exp(-elapsedRace*9.6))
-    const heatTarget=ease((n-.30)/.54)*ease((throttle-.12)/.73)
-    this.heat+=(heatTarget-this.heat)*(1-Math.exp(-elapsedRace*(heatTarget>this.heat?7.3:1.55)))
     if(this.outlets){
       this.spread=Math.cos(car.heading-heading)*(cabin?.15:.46)
       this.rear=Math.sin(heading-car.heading)*(cabin?.18:.56)

@@ -339,7 +339,8 @@ export class Hud {
         n['pace-delta'].className=until>10?'':until>0?'closing':'slower'
       }else if(d.watch){
         const diff=d.watch.delta(r),target=d.watch.opponent
-        this.text('pace-title',target?(d.watch.guest?'Guest':'Best')+' '+formatTime(target.time):'Time trial')
+        const label=d.watch.guest?'Guest':target&&VEHICLES[target.driver].body===d.car.body?'Car best':'Overall'
+        this.text('pace-title',target?label+' '+formatTime(target.time):'Time trial')
         this.text('pace-delta',diff===null?(target?'—':'Solo'):signed(diff))
         n['pace-delta'].className=diff===null?'':diff<=0?'quicker':'slower'
       }else this.text('place',String(r.position))

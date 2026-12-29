@@ -2,7 +2,8 @@ import {podium} from './podium'
 import type {Drive} from '../race/drive'
 import {categories,type Event as RaceEvent} from '../race/events'
 import {maxGhostBytes,signed,readGhost,writeGhost,type GhostRun} from '../race/ghost'
-import {GhostStore} from '../race/ghostStore'
+import {GhostStore,type GhostBoard} from '../race/ghostStore'
+import type {Body} from '../drive/spec'
 import {sample} from '../race/line'
 import {eventPlan} from '../world/conditions'
 import {VEHICLES} from '../render/vehicles'
@@ -11,7 +12,6 @@ import {back,bars,icon,button,tool,stamp,optDistance,bank,roundel} from './eleme
 import {skySummary,weatherMark} from './forecast'
 import {routeBadge} from './routeBadge'
 
-const cases=['Solo','Personal best','Guest ghost']
 const name=(run:GhostRun)=>VEHICLES[run.driver].model+'  ·  #'+VEHICLES[run.driver].number
 const compare=(s:number)=>`<b class="${s<=0?'quicker':'slower'}">${signed(s,3)}</b>`
 
@@ -51,31 +51,53 @@ function sectors(watch:NonNullable<Drive['watch']>){
 export class Trials{
   private readonly files=new GhostStore()
   private guest:GhostRun|null=null
-  private mode=1
+  private choice=3
   private serial=0
+  private picker=0
   private note=''
+  private body?:Body
   private record:GhostRun|null=null
+  private current:GhostRun|null=null
   private loading=Promise.resolve()
   private busy=false
-  private prior:GhostRun|null=null
+  private prior?:GhostBoard
   private saving=false
+  private rejected=false
   private selected=0
   constructor(readonly drive:Drive,private refresh:()=>void){}
   get event(){return this.drive.events[this.selected]}
-  get opponent(){return this.mode===2?this.guest:this.mode===1?this.record:null}
+  private get matchingGuest(){return this.guest?.course===this.event.id?this.guest:null}
+  private get same(){
+    return !!this.current&&this.current.driver===this.record?.driver&&this.current.time===this.record.time
+  }
+  private get mode(){
+    if(this.choice===2&&this.matchingGuest)return 2
+    if(this.choice===3&&this.current&&!this.same)return 3
+    return this.choice&&this.record?1:0
+  }
+  get opponent(){
+    const mode=this.mode
+    return mode===3?this.current:mode===2?this.matchingGuest:mode===1?this.record:null
+  }
   get guestActive(){return this.mode===2}
-  get ready(){return this.loading}
+  // The garage returns to the same course. Paint and different team
+  // entries share a factory chassis and therefore share a record.
+  private checkCar(){
+    if(this.drive.career.car.body!==this.body)this.select(this.event,this.guestActive)
+  }
+  get ready(){this.checkCar();return this.loading}
   select(e:RaceEvent,guest=false){
     this.selected=this.drive.events.findIndex(a=>a.id===e.id)
-    const ticket=++this.serial
+    const ticket=++this.serial,body=this.body=this.drive.career.car.body
     this.note=''
-    this.mode=guest?2:1
-    this.record=null
+    this.choice=guest?2:3
+    this.record=this.current=null
     this.busy=true
-    this.loading=this.files.best(e).then(best=>{
-      if(ticket!==this.serial)return
+    this.loading=this.files.board(e,body).then(pair=>{
+      if(ticket!==this.serial||body!==this.drive.career.car.body)return
       this.busy=false
-      this.record=best
+      this.record=pair.overall
+      this.current=pair.current
       this.refresh()
     })
   }
@@ -85,16 +107,25 @@ export class Trials{
     this.refresh()
   }
   finish(){
-    const run=this.drive.watch?.completed
-    this.prior=this.record
-    this.saving=false
-    if(!run||this.record&&this.record.time<=run.time)return
-    this.record=run
-    this.saving=true
-    void this.files.keep(this.event,run).then(()=>{
-      if(run!==this.record)return
+    const run=this.drive.watch?.completed,event=this.event,ticket=++this.serial
+    this.prior={overall:this.record,current:this.current}
+    this.saving=this.rejected=false
+    if(!run||run.course!==event.id)return
+    const body=VEHICLES[run.driver].body
+    this.saving=!this.current||run.time<this.current.time
+    // Refresh on slower runs too. Another tab could have moved the
+    // target while this driver was out on a long lap.
+    const save=this.saving?this.files.keep(event,run):this.files.board(event,body)
+    const update=()=>{
+      this.record=this.files.cached(event)
+      this.current=this.files.cached(event,body)
+    }
+    if(this.saving)update()
+    this.loading=save.then(()=>{
+      if(ticket!==this.serial)return
       this.saving=false
-      this.record=this.files.cached(this.event)??run
+      update()
+      this.rejected=!this.current||this.current.time>run.time
       this.refresh()
     })
   }
@@ -107,22 +138,24 @@ export class Trials{
     setTimeout(()=>URL.revokeObjectURL(a.href),30000)
   }
   private choose(){
-    const ticket=this.serial
+    const ticket=this.serial,picker=++this.picker,driver=this.drive.playerChanged
+    const stale=()=>ticket!==this.serial||picker!==this.picker||driver!==this.drive.playerChanged||
+      this.drive.session||this.drive.trial
     const input=document.createElement('input')
     input.type='file'
     input.accept='.br76'
     input.onchange=async()=>{
       const file=input.files?.[0]
-      if(!file)return
+      if(!file||stale())return
       try{
         if(file.size>maxGhostBytes)throw Error('Oversized')
         const raw=await file.arrayBuffer()
-        if(ticket!==this.serial)return
+        if(stale())return
         const guest=readGhost(raw,this.drive.events)
         this.guest=guest
         this.select(this.drive.events.find(e=>e.id===guest.course)!,true)
       }catch{
-        if(ticket!==this.serial)return
+        if(stale())return
         this.note='Choose a .br76 ghost for a course in this edition of the game.'
       }
       this.refresh()
@@ -132,23 +165,35 @@ export class Trials{
   invalidate(){this.serial++}
   action(key:string){
     if(key==='sendRun'){this.export(this.drive.watch?.completed);return true}
+    if(key==='sendCar'){this.export(this.current);return true}
     if(key==='sendBest'){this.export(this.record);return true}
     if(key==='guest'){this.choose();return true}
     if(key.startsWith('opp-')){
-      this.mode=+key.slice(4)
+      this.choice=+key.slice(4)
       this.refresh()
       return true
     }
     return false
   }
+  private times(exports=false){
+    const row=(label:string,run:GhostRun|null,action:string)=>
+      `<div class="trial-best"><small>${label}</small>${run?
+        '<b>'+stamp(run.time)+'</b>'+(exports?button(action,'Export','save','','bare','Export '+label.toLowerCase()+' · '+name(run)):''):
+        '<span>'+(this.busy?'Loading…':'No time set')+'</span>'}</div>`
+    if(!this.record||this.same)return row('Personal best',this.record,'sendBest')
+    return row('This car',this.current,'sendCar')+row('Overall',this.record,'sendBest')
+  }
+  private targets(){
+    const choices=[0,...(this.record&&!this.same?[3]:[]),1,...(this.matchingGuest?[2]:[])]
+    const labels=['Solo',choices.includes(3)?'Overall':'Best','Guest','This car']
+    const available=[true,!!this.record,!!this.matchingGuest,!!this.current]
+    return `<div class="switches">${choices.map(i=>
+      `<button data-action="opp-${i}" class="${this.mode===i?'on':''}" ${available[i]?'':'disabled'}>${labels[i]}</button>`).join('')}</div>`
+  }
   view(){
-    const e=this.event,d=this.drive,driver=d.career.car,best=this.record
+    this.checkCar()
+    const e=this.event,d=this.drive,driver=d.career.car,run=this.opponent
     const sky=eventPlan(e.id)
-    const guest=this.guest?.course===e.id?this.guest:null
-    const available=[true,!!best,!!guest]
-    const mode=available[this.mode]?this.mode:0,run=this.opponent
-    const record=best?`<b>${stamp(best.time)}</b>${button('sendBest','Export best','save','','bare')}`:
-      `<span>${this.busy?'Loading…':'No time set'}</span>`
     return `<div class="veil"></div><div class="dialog trial-sheet">
       <div class="pane-title">${back()}<div class="kicker">${bars} Time trials</div>${bank(d.career)}</div>
       <div class="trial-body">
@@ -162,16 +207,16 @@ export class Trials{
             <span>${icon('sprint')}${e.gates.length} checkpoints</span></div>
           </div>
           ${elevation(d,e)}
-          <div class="trial-best"><small>Best</small>${record}</div>
+          ${this.times(true)}
         </section>
         <section>
           <div class="entry">${roundel(driver,d.career)}
             <div><small>${driver.team} · Factory</small><b>${driver.model}</b></div>${tool('garage','garage','Garage','G')}</div>
           <div class="kicker">${icon('watch')}Race against</div>
-          <div class="switches">${cases.map((label,i)=>`<button data-action="opp-${i}" class="${mode===i?'on':''}" ${available[i]?'':'disabled'}>${label}</button>`).join('')}</div>
+          ${this.targets()}
           <div class="trial-opponent">${run?`<span>${name(run)}</span><b>${stamp(run.time)}</b>`:'Clear course · No ghost'}</div>
           <p>${this.note||(!this.files.persistent?'Storage unavailable. Export your run before closing.':
-            'Official weather. No traffic or prize money. Race your best time or load a friend’s .br76 run.')}</p>
+            'Each car keeps its own best. Race in official weather or load a friend’s .br76 ghost.')}</p>
           ${button('guest','Load a ghost','exit')}
           ${button('startTrial','Start time trial','arrow','Enter','primary')}
         </section>
@@ -180,21 +225,27 @@ export class Trials{
   }
   result(){
     const s=this.drive.session!,watch=this.drive.watch!,q=s.result!,run=watch.completed,target=watch.opponent
-    const pb=this.record===run&&!!run
-    const headline=watch.guest&&target&&q.time<target.time?'Ghost beaten':pb&&this.prior?'Personal best':'Time trial'
-    const note=!run?'Only runs under 40 minutes can be saved.':!this.files.persistent?
-      'Run held in memory. Export it before closing this page.':this.saving?'Saving your best run…':pb?
-      'Best run saved on this browser.':'Your earlier best stays on this browser.'
+    const overall=!!run&&this.record===run&&this.prior?.overall!==run
+    const car=!!run&&this.current===run&&this.prior?.current!==run
+    const headline=watch.guest&&target&&q.time<target.time?'Ghost beaten':overall&&this.prior?.overall?
+      'Personal best':car&&!overall?'Car best':'Time trial'
+    const ref=watch.guest?'guest':target&&target===this.prior?.current&&target!==this.prior.overall?'car best':'best'
+    const full=this.rejected&&this.files.atLimit
+    const note=!run?'Only runs under 40 minutes can be saved.':full?
+      'Memory full. Export this run. Earlier records kept.':this.rejected?
+      'Recording unavailable. Earlier times are unchanged.':!this.files.persistent?
+      'Storage unavailable. Export your run before closing.':this.saving?'Saving your best run…':overall?
+      'Personal best saved on this browser.':car?'Best time for this car saved.':'Your earlier best stays on this browser.'
     return podium(this.drive,{
       heading:headline,accent:'var(--turq)',
-      note:target?compare(q.time-target.time)+(watch.guest?' to guest':' to best'):'Solo run',
-      results:`<div class="trial-sector"><small>Sector</small><small>Time</small>${target?`<small>${watch.guest?'vs guest':'vs best'}</small>`:''}</div>
+      note:target?compare(q.time-target.time)+' to '+ref:'Solo run',
+      results:`<div class="trial-sector"><small>Sector</small><small>Time</small>${target?`<small>vs ${ref}</small>`:''}</div>
         ${sectors(watch)}
-        <div class="trial-best"><small>Personal best</small><b>${stamp(this.record?.time??q.time)}</b></div>
+        ${this.times()}
         <p>${note}</p>`,
       actions:`${button('replay',target||run?'Race again':'Try again','reset','Enter','primary')}
         ${button('watch','Watch replay','cameraView','V')}
-        ${run?button('sendRun','Export this run','save','','bare'):''}
+        ${run&&(!this.rejected||full)?button('sendRun','Export this run','save','','bare'):''}
         ${button('trialSetup','Time trials','watch','','bare')}${button('finish','Free roam','exit','Esc','bare')}`
     })
   }

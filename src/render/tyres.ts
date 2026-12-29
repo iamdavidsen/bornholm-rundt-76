@@ -4,6 +4,7 @@ import {Rain} from './rain'
 import {attribute,cameraPosition,mix as blend,positionGeometry,smoothstep,step,texture,uniform,varying,vec3} from 'three/tsl'
 import {clamp,ease,mix,random,sat,TAU} from '../math'
 import type {Car} from '../drive/physics'
+import {Afterfire,echoDelay} from '../drive/exhaust'
 import type {Strike} from '../world/breakaway'
 import type {Island} from '../world/terrain'
 import type {SkyFrame} from '../world/conditions'
@@ -150,30 +151,24 @@ class Tracks {
 
 class Driver {
   readonly contacts:Contact[]
-  readonly rng:()=>number
+  readonly ignition:Afterfire
   readonly rig:VehicleVisual
   x=0;z=0;vx=0;vz=0
   frame=0
-  gear=0
-  peak=0
   impact=0
   impactStamp=0
   landing=0
   lastHit=1
-  lastPop=1
-  flame=0
   delay=0
-  event=0
   constructor({car,rig}:Entrant){
     this.rig=rig
-    this.rng=random(1976+rig.spec.id*371)
-    this.contacts=car.wheels.map(w=>new Contact(w,this.rng))
+    this.ignition=new Afterfire(car)
+    const rng=random(1976+rig.spec.id*371)
+    this.contacts=car.wheels.map(w=>new Contact(w,rng))
   }
-  remember(car:Car,frame:number,dt:number){
+  remember(car:Car,frame:number){
     this.x=car.x;this.z=car.z
     this.vx=car.vx;this.vz=car.vz
-    this.gear=car.gear
-    this.peak=Math.max(car.throttle,this.peak*Math.exp(-dt*2.8))
     this.impact=car.impact
     this.impactStamp=car.impactStamp
     this.landing=car.landing
@@ -381,7 +376,7 @@ export class TyreEffects {
     const light=1-.29*night
     this.tails.fill(0)
     if(player&&night>.05){
-      for(const {car,rig} of vehicles)this.tails[rig.spec.id]=night*((rig.lampsOn?.089:0)+.25*car.brake)
+      for(const {car,rig} of vehicles)this.tails[rig.spec.id]=night*((rig.lampsOn?.089:0)+.25*(rig.stopLight??car.brake))
       this.lampX=player.x;this.lampZ=player.z
       this.along=Math.sin(player.heading);this.acrossRoad=Math.cos(player.heading)
     }
@@ -645,33 +640,9 @@ export class TyreEffects {
       q.alpha=.59+rnd()*.41
     }
   }
-  private engine(d:Driver,car:Car,dt:number){
-    // Match the gear-cut and closed-throttle transients in audio/motor.
-    d.lastPop+=dt
-    if(d.lastPop>.23)d.flame=0
-    const rev=car.rpm/car.spec.redline
-    const change=car.gear!==d.gear,up=car.gear>d.gear&&d.gear>0
-    const lift=d.peak>.61&&car.throttle<.20&&d.lastPop>.47&&d.rig.quality==='hero'
-    if(change||lift&&rev>.48&&car.gear>0){
-      d.flame=0
-      const hot=rev>.54&&car.gear>0
-      const down=change&&!up&&d.gear>0&&rev>.72&&car.speed>11
-      if(hot&&(change?up&&d.peak>.36||down:lift&&rev>.62)){
-        const r=d.rng()
-        if(!d.event&&!down||r<(up?.78:down?.46:.61)){
-          d.flame=(up?.89:down?.61:.69)+r*.26
-          // A slow frame can already contain the entire ignition transient.
-          d.delay=dt>.079?0:change?.023:.044
-        }
-        d.event++
-      }
-      d.peak=0
-      d.lastPop=0
-    }
-  }
   private exhaust(d:Driver){
-    const t=d.lastPop-d.delay
-    if(!d.flame||t<0||t>.18)return
+    const {event,level,echo,age,outlet}=d.ignition,t=age-d.delay
+    if(!level||t<0||t>.18)return
     const rig=d.rig
     rig.body.updateWorldMatrix(true,false)
     const m=rig.body.matrixWorld
@@ -681,20 +652,25 @@ export class TyreEffects {
     const pipes=rig.spec.exhausts
     const close=pipes.length>1&&Math.abs(pipes[0][0]-pipes[1][0])<.28
     const glow=close?.68:1
+    // Let the charged outlet lead. Spent fuel gives a short, cool
+    // kernel at the lip instead of another full-length plume.
+    const flame=.078+.94*sat((level-.025)/.38)**.82
+    const repeat=t>=echoDelay
+    const pulseLength=repeat?.056:.048+.041*flame
+    const bank=repeat?echo:1
+    const twin=repeat?0:.72*ease((flame-.29)/.58)
+    if(!bank)return
     for(let k=0;k<pipes.length;k++){
-      // Adjacent outlets share one small pulse, separated banks spit a
-      // few milliseconds apart. A hot shift may leave a second ember.
-      const late=(k+d.event)&1
-      const elapsed=t-late*(close?.003:.009)
+      const late=Number(k!==(repeat?1-outlet:outlet)%pipes.length)
+      const elapsed=t-(repeat?echoDelay:0)-late*(close?.003:.009)
       if(elapsed<0)continue
-      const repeat=d.event%3===1&&elapsed>.099
-      const pulse=repeat?.46*sat(1-(elapsed-.099)/.056):sat(1-elapsed/.089)
+      const pulse=sat(1-elapsed/pulseLength)*(late?twin:bank)
       if(!pulse)continue
       const pos=this.origin.fromArray(pipes[k]).applyMatrix4(m)
-      const power=d.flame*Math.sqrt(pulse)*(.93-.14*late+.136*Math.sin(337*t+4*k+d.event))
+      const power=flame*Math.sqrt(pulse)*(.93-.14*late+.136*Math.sin(337*t+4*k+event))
       const len=(close?.187:.232)*power,w=.103*Math.sqrt(power)
       const x=pos.x+axis.x*len,y=pos.y+axis.y*len,z=pos.z+axis.z*len
-      const tile=8+((t*68+k+d.event|0)%3)
+      const tile=8+((t*68+k+event|0)%3)
       this.quad(tile,x,y,z,axis.x*len,axis.y*len,axis.z*len,side.x*w,side.y*w,side.z*w,
         5.3,2.4,2.7,sat(1.7*power))
       // Short blue kernel at the lip, amber bloom and warm bounce on
@@ -704,7 +680,7 @@ export class TyreEffects {
       this.billboard(15,x,y,z,core,core,2*k+75*t,6.1,3.65,1.52,sat(head*head*1.4*power))
       this.billboard(11,x,y,z,3.51*w,3.51*w,0,4,.58,.047,.19*power*glow)
       const road=this.island.height(x,z)
-      if(y-road<.57){
+      if(power>.18&&y-road<.57){
         const r=.49*power
         const sx=.5*(this.island.height(x+r,z)-this.island.height(x-r,z))
         const sz=.5*(this.island.height(x,z+r)-this.island.height(x,z-r))
@@ -868,9 +844,10 @@ export class TyreEffects {
         if(wet)this.rainContact(d,car,dt,lod,range)
         else this.contact(d,car,dt,lod,range)
         this.strike(d,car,dt)
-        this.engine(d,car,dt)
+        // A slow frame can already contain the entire ignition transient.
+        if(d.ignition.step(car,dt,rig.quality==='hero'))d.delay=dt>.079?0:d.ignition.delay
       }
-      d.remember(car,this.frame,dt)
+      d.remember(car,this.frame)
     }
     this.tracks.update(dt,quality)
     this.drift(dt,camera,quality)
@@ -878,7 +855,7 @@ export class TyreEffects {
       const d=this.drivers.get(car)
       if(d?.frame!==this.frame)continue
       if(wet)this.jets(car,d,camera,quality)
-      if(d.flame)this.exhaust(d)
+      if(d.ignition.age<=.23)this.exhaust(d)
     }
     this.spray.commit(this.drawn)
     const frame=this.conditions

@@ -21,28 +21,42 @@ export class AxleSlip {
   constructor(private offset:0|2){}
   read(car:Car,wet=0){
     let brush=0,howl=0,side=0,pitch=0
-    const forward=Math.abs(car.forwardSpeed)
     if(car.grounded)for(let i=this.offset;i<this.offset+2;i++){
       const w=car.wheels[i]
       if(!w.grounded||w.surface!=='asphalt'||w.load<4)continue
       const slip=sat(w.slip),motion=w.scrubbing
-      if(!slip&&motion<.31)continue
+      if(!slip&&motion<.35)continue
       const pressure=clamp(w.load/w.rest,.04,2)
-      const effort=Math.sqrt(w.fx*w.fx+w.fy*w.fy)/(w.load*w.adhesion*car.spec.grip)
-      // The tread shears and starts to whisper before a tyre loses
-      // adhesion. Only sliding rubber can produce the higher note.
-      const warning=ease((effort-.448)/.56)*ease((motion-.31)/1.44)
-      const scrub=sat(motion/6)
-      const spin=clamp((Math.abs(w.tread)-forward)/8,-1,1)*scrub
+      const force=Math.sqrt(w.fx*w.fx+w.fy*w.fy)
+      const effort=force/(w.load*w.adhesion*car.spec.grip)
+      // Countersteering in a slide can align a wheel with its own path
+      // while the whole car travels sideways. Measure speed along the
+      // rolling direction, as Corner.resolve does at the contact patch.
+      const u=car.forwardSpeed-car.yawRate*w.right
+      const forward=Math.abs(w.steer ? u*Math.cos(w.steer)
+        +(car.sideSpeed+car.yawRate*w.arm)*Math.sin(w.steer) : u)
+      const tread=Math.abs(w.tread)
+      const spin=clamp((tread-forward)/Math.max(3,.32*forward),-1,1)*sat(motion*.36)
       const lock=Math.max(0,-spin)
-      const noise=Math.max(.46*warning,slip**.69)*(1+.17*lock)
-      const note=ease((slip-.047)/.584)*(.84+.16*scrub)
-      const energy=.5*pressure**.62*(1-.33*Math.max(w.damp,wet))**2
-      brush+=energy*noise*noise
-      howl+=energy*note*note
-      const stress=energy*(noise*noise+note*note)
+      // Under braking a wheel still turning against the road force
+      // produces a lower scrub. A locked tyre can sing freely again.
+      const rolling=w.fx*w.tread<0 ? sat(tread/6)*Math.abs(w.fx)/(force+45) : 0
+      const warning=ease((effort-.46)/.51)*ease((motion-.35)/1.05)
+      const slide=sat(motion*(.4+.6*effort)*.125)
+      const noise=(Math.max(.77*warning,slip*(1.5-.5*slip))+.15*warning*(1-slip))*(1+.17*lock)
+      const note=ease((slip-.047)/.65)*(.75+.25*slide)*(1-.415*rolling)
+      // Let the final grab of the brakes fade at walking pace. A spinning
+      // driven wheel still makes sound even with the chassis at rest.
+      const patch=ease((Math.max(car.speed,tread)-.73)/4.5)*(1-.33*Math.max(w.damp,wet))
+      // At rest each tyre supplies half the axle energy. Blend linear
+      // and square-root weighting to soften load transfer.
+      const energy=.5*(.75*Math.sqrt(pressure)+.25*pressure)*patch*patch
+      const rub=energy*noise*noise,tone=energy*note*note
+      brush+=rub
+      howl+=tone
+      const stress=rub+tone
       side+=(i%2?1:-1)*stress
-      pitch+=stress*(.058*scrub+.087*spin-.029*(pressure-1))
+      pitch+=stress*(.116*sat(motion/12)+.165*spin-.041*(pressure-1)-.027-.038*rolling)
     }
     this.brush=Math.sqrt(brush)
     this.howl=Math.sqrt(howl)

@@ -66,7 +66,7 @@ Press **V** while driving to freeze the action. In Photo mode, **C** or **← / 
 ## Championships, personal bests and replays
 
 - **Y** opens four championships. Each has three or four rounds, three teams, six drivers, separate team and driver standings, and a reversed grid after the opener. The season saves between rounds.
-- **U** opens time trials on all 19 courses. Run solo or race your own best time. Export a `.br76` file to let someone else race your ghost. The ghost carries car motion and timing. Personal ghost data stays in browser storage, separately from your career export.
+- **U** opens time trials on all 19 courses. Run solo, race your best time in this model or chase your fastest car on that course. All team liveries of the same model share one record. When records differ you can export either as a `.br76` file for a friend. Load a friend’s file to race a guest without replacing your own best. Ghosts carry car motion and timing and stay in this browser, separately from your career export. Existing course records also count for the model that set them.
 - **Z** shows four speed traps and four drift zones. Pick a run-up and enter from either end. New stars pay a total of up to 1,400 kr per site.
 - Tuck in behind another car on a straight for a slipstream. Both you and your rivals get less air resistance in a tow. The side arrows warn of cars approaching or alongside. **O → Race cues** hides these indicators.
 - **Backspace** or **LB** during a race reviews up to eight seconds. Use the slider or **← / →**, then press **Enter** or **A** to drive from that point. **Esc** or **B** keeps your original run. Time trials have no rewind.
@@ -188,6 +188,8 @@ Run `node tests/mako-game.mjs` to exercise a Runway 29 win and loss, rewind, jet
 Run `node tests/rematch.mjs` to drive from First Light through a head-to-head race to the next set of flags. Add `SIZES=1` to check short and narrow screens, `TEST=night` for Third Light, or `TEST=jet` for the Mako. Run `node tests/verge.mjs` to check the near roadside blur, or `WEBGL=1 node tests/verge.mjs` to check WebGL.
 
 Run `node tests/paint.mjs` to preview, try, earn and restore paint with keyboard, controller and pointer. Run `node tests/workshop.mjs` to fit a setup, try unowned cars, reload the career, verify time-trial rules and use the radio. `node tests/duel.mjs` tests a spontaneous challenge through to the finish. `node tests/aircamera.mjs` captures the flight subjects and checks photo mode when the air show is disabled. `node tests/radio.mjs` listens for four crossfades and silent startup. `python3 -B tests/offline.py` checks the local launcher’s media responses.
+
+Run `node tests/ghost-bests.mjs` to check model and overall records with two live readers of the same database, legacy times, guest runs and a byte-for-byte export check.
 
 Use `node tests/skills.mjs` to link a high-speed pass using a rolling start and the normal traffic, bank the reward and reload with scoring off. Run `PHOTO=1 node tests/replay.mjs` to check finish photos, results and replay switching. Add `SOLO=1` or `CUP=1` to cover trials or championships.
 

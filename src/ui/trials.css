@@ -69,3 +69,30 @@
   #pace-delta{font-size:1.15rem}
 }
 @media(max-width:390px){.cup-title .bare{font-size:0}.cup-title .bare svg{width:1.6rem;height:1.6rem}}
+
+/* Keep both timing rows and the start action together on small displays. */
+.trial-body .map-tabs{margin-left:0}
+.trial-body .switches{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr}
+@media(max-height:460px),(max-width:700px) and (max-height:780px){
+  .dialog.trial-sheet{max-height:96dvh;padding:.74rem 1.05rem}
+  .trial-body{margin-top:.55rem;gap:.66rem}
+  .trial-body .map-tabs,.trial-body .tag{margin-bottom:.49rem}
+  .trial-body h3{font-size:clamp(1.38rem,6.1vw,1.79rem)}
+  .trial-body .trial-plan{margin:.46rem 0;padding-bottom:.38rem}
+  .trial-body .elevation svg{height:2.28rem}
+  .trial-body .trial-best{padding-top:.18rem;margin-top:0}
+  .trial-body .entry{margin-bottom:.65rem;padding-bottom:.56rem}
+  .trial-body .switches{margin:.5rem 0}
+  .trial-body p{margin:.45rem 0 auto;padding-bottom:.46rem}
+  .trial-body .primary{margin-top:.52rem;height:3.14rem}
+  .plate.trial-sheet .trial-sector{min-height:1.75rem}
+  .plate.trial-sheet .trial-best{margin-top:.22rem;padding-block:.29rem}
+  .plate.trial-sheet .plate-list p{margin:.34rem 0}
+}
+@media(min-width:560px) and (max-height:460px){
+  .trial-body{grid-template-columns:repeat(2,minmax(0,1fr));gap:1.3rem}
+}
+@media(max-height:365px),(max-width:559px) and (max-height:690px){
+  .trial-body .elevation{display:none}
+  .trial-body .trial-plan{margin-bottom:0;border-bottom:0}
+}
