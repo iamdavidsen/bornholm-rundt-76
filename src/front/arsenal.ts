@@ -1,9 +1,10 @@
-import {angle,clamp,damp,mix,mod,random,sat,type XYZ} from '../math'
+import {angle,clamp,damp,ease,mix,mod,random,sat,TAU,type XYZ} from '../math'
 import type {BattleView,Side} from './battleTypes'
 import type {CombatAction} from './combatAudio'
 import type {Operator} from './operator'
 import {along,armour,floorRig,flying,look,step,toward,type Kit,type Orders} from './sides'
 import {Ballistics,intercept,shells,target,type Round,type SmallArm,type Weapon} from './ballistics'
+import {KickAxis,tube} from './handling'
 
 export const loadouts:Record<Side,Record<Kit,{role:string,gear:string,weapon:SmallArm}>>={
   human:{
@@ -28,25 +29,47 @@ const alien:Record<Weapon,string>={...human,pulse:'Resonance',shotgun:'Splinter'
 export const arms={human,alien}
 type Handheld=SmallArm|'launcher'
 interface Profile {
-  /** Cycle in seconds. Bloom, spread and recoil are in radians. */
+  /** Cycle, draw and shoulder in seconds. Spread and recoil in radians. */
   clip:number;stock:number;load:number;cycle:number;auto:boolean
   hip:number;aimed:number;power:number;recoil:number;fade:number;reach:number
+  draw:number;shoulder:number;returnRate:number
+  tube?:boolean
   /** A shouldered scatter weapon concentrates its pattern over a longer distance. */
   aimedFade?:number
+  aimedStride?:number
 }
 export const profiles:Record<Handheld,Profile>={
-  rifle:{clip:30,stock:150,load:1.75,cycle:60/660,auto:true,hip:.0114,aimed:.0018,power:28,recoil:.0128,fade:73,reach:430},
-  pulse:{clip:36,stock:144,load:1.61,cycle:.077,auto:true,hip:.0121,aimed:.0021,power:24,recoil:.0098,fade:61,reach:390},
-  shotgun:{clip:8,stock:40,load:2.35,cycle:.67,auto:true,hip:.059,aimed:.016,power:21,recoil:.058,fade:16,aimedFade:40,reach:95},
-  marksman:{clip:9,stock:54,load:2.1,cycle:.39,auto:false,hip:.019,aimed:.00029,power:81,recoil:.042,fade:205,reach:712},
-  pistol:{clip:14,stock:Infinity,load:1.19,cycle:.166,auto:false,hip:.014,aimed:.0038,power:35,recoil:.0205,fade:49,reach:285},
-  launcher:{clip:1,stock:3,load:2.15,cycle:.76,auto:false,hip:.005,aimed:.0004,power:1,recoil:.058,fade:100,reach:610}
+  rifle:{clip:30,stock:150,load:1.67,cycle:60/660,auto:true,hip:.0114,aimed:.00112,power:28,recoil:.0128,fade:73,reach:430,
+    draw:.217,shoulder:.164,returnRate:31},
+  pulse:{clip:36,stock:144,load:1.55,cycle:.077,auto:true,hip:.0121,aimed:.00133,power:24,recoil:.0098,fade:61,reach:390,
+    draw:.196,shoulder:.144,returnRate:35},
+  shotgun:{clip:8,stock:40,load:tube.duration(8),cycle:.591,auto:true,hip:.059,aimed:.015,power:21,recoil:.058,fade:16,aimedFade:41,reach:95,
+    draw:.231,shoulder:.163,returnRate:17,tube:true,aimedStride:.34},
+  marksman:{clip:9,stock:54,load:2.03,cycle:.39,auto:false,hip:.019,aimed:.00029,power:86,recoil:.042,fade:205,reach:712,
+    draw:.264,shoulder:.226,returnRate:22},
+  pistol:{clip:14,stock:Infinity,load:1.16,cycle:.159,auto:false,hip:.0108,aimed:.0024,power:35,recoil:.0205,fade:49,reach:285,
+    draw:.148,shoulder:.107,returnRate:27},
+  launcher:{clip:1,stock:3,load:2.15,cycle:.76,auto:false,hip:.005,aimed:.0004,power:1,recoil:.058,fade:100,reach:610,
+    draw:.401,shoulder:.21,returnRate:17}
 }
 // The Choir sends lighter volleys in quicker succession, with less muzzle rise.
-const splinter:Profile={...profiles.shotgun,clip:10,stock:50,load:2.08,cycle:.49,aimed:.015,power:17,recoil:.046,aimedFade:42}
+const splinter:Profile={...profiles.shotgun,clip:10,stock:50,load:1.92,cycle:.467,aimed:.0145,power:17,recoil:.046,aimedFade:43,
+  tube:false,draw:.21,shoulder:.154,returnRate:20}
+const lumen:Profile={...profiles.marksman,clip:11,stock:55,load:1.83,cycle:.317,fade:168,power:82,recoil:.032,
+  shoulder:.193,returnRate:25}
+const whisper:Profile={...profiles.pistol,clip:18,load:1.049,cycle:.126,hip:.0116,aimed:.0028,power:27,recoil:.0155,
+  shoulder:.1,returnRate:32}
+const choir:Partial<Record<Handheld,Profile>>={shotgun:splinter,marksman:lumen,pistol:whisper}
+export function armProfile(kind:Handheld,side:Side){
+  return side==='alien'?choir[kind]??profiles[kind]:profiles[kind]
+}
+// Directional climb is indexed by the burst, independent of the random
+// stream used to distribute rounds inside the reticle.
+const drift=[.074,.12,.19,.32,.39,.255,-.12,-.36,-.43,-.29,-.13,.14]
 export class Magazine {
   loaded:number
   reserve:number
+  readyAt=0
   constructor(readonly weapon:Handheld,readonly profile:Profile=profiles[weapon]){
     this.loaded=profile.clip;this.reserve=profile.stock
   }
@@ -56,19 +79,22 @@ export class Magazine {
     this.reserve=Math.min(this.profile.stock,before+(partial?this.profile.clip:this.profile.stock))
     return this.reserve!==before
   }
-  load(){
-    const n=Math.min(this.reserve,this.profile.clip-this.loaded)
+  load(limit=Infinity){
+    const n=Math.min(limit,this.reserve,this.profile.clip-this.loaded)
     this.loaded+=n;this.reserve-=n
   }
 }
-const initial=():[Magazine,Magazine,Magazine]=>[new Magazine('rifle'),new Magazine('pistol'),new Magazine('launcher')]
+function belt(side:Side,kit:Kit):[Magazine,Magazine,Magazine]{
+  const pack=(kind:Handheld)=>new Magazine(kind,armProfile(kind,side))
+  return [pack(loadouts[side][kit].weapon),pack('pistol'),pack('launcher')]
+}
 
 /** Logical aim stays at the centre of the optic. Accumulated aim kick
  * settles back independently of user motion. The shoulder rig is visual. */
 export class Arsenal {
   readonly actions:CombatAction[]=[]
   private pick=random(101)
-  belt=initial()
+  belt=belt('human','line')
   slot=0
   grenades=2
   fireWait=0
@@ -79,36 +105,58 @@ export class Arsenal {
   shotAt=-10
   shotCount=0
   throwAt=-10
-  recoil=0
-  recoilX=0
+  private pitch=new KickAxis()
+  private yaw=new KickAxis()
+  private burst=0
+  private returnRate=0
+  private fed=0
+  private reloadWait=0
   kick=0
   spread=0
   bloom=0
   private held=false
+  private drawPress=false
   private dry=0
   get mag(){return this.belt[this.slot]}
   get weapon(){return this.mag.weapon}
+  get recoil(){return this.pitch.offset}
+  get recoilX(){return this.yaw.offset}
   get reload(){return this.loading>0?1-this.loading/this.loadTime:0}
+  get shell(){
+    if(!this.loading||!this.mag.profile.tube)return 0
+    return this.loading<=tube.finish?1:sat(tube.progress(this.loadTime-this.loading)-this.fed)
+  }
+  get shellSeated(){return this.fed>0}
   get scoped(){return this.weapon==='marksman'}
   get hasSpace(){return this.mag.loaded<this.mag.profile.clip&&this.mag.reserve>0}
   get ready(){return this.loading<=0&&this.drawn<=0}
   aim(p:Operator){
     return look(p.aimHeading+this.recoilX,p.aimPitch+this.recoil)
   }
+  /** One input path for mouse, touch and stick. The lens, reticle and
+   * bullet all follow the same shoulder state, including during reload. */
+  steer(p:Operator,a:Orders,dt:number){
+    const sensitivity=mix(1,this.scoped?.24:.56,ease(p.ads))
+    p.heading=p.aimHeading=angle(p.heading+this.yaw.counter(a.yaw*sensitivity))
+    p.aimPitch=clamp(p.aimPitch+this.pitch.counter(a.pitch*sensitivity),-1.47,1.44)
+    const raise=a.aim&&!p.glide&&!this.loading&&this.drawn<.071
+    p.ads=sat(p.ads+dt*(raise?1/this.mag.profile.shoulder:-10.8))
+  }
   reset(side:Side,kit:Kit){
-    this.belt=initial()
-    const primary=loadouts[side][kit].weapon
-    this.belt[0]=new Magazine(primary,side==='alien'&&primary==='shotgun'?splinter:undefined)
+    this.holster()
+    this.belt=belt(side,kit)
     this.slot=0;this.grenades=2
     this.shotAt=this.throwAt=-10
     this.actions.length=0
-    this.holster()
     this.drawn=.26
   }
   holster(){
     if(this.loading>0)this.actions.push({kind:'cancel',weapon:this.weapon})
-    this.held=false
-    this.trigger=this.fireWait=this.drawn=this.loading=this.recoil=this.recoilX=this.bloom=this.kick=this.dry=0
+    this.held=this.drawPress=false
+    this.pitch.clear();this.yaw.clear()
+    this.shotAt=-10
+    this.trigger=this.fireWait=this.drawn=this.loading=this.bloom=this.kick=this.dry=0
+    this.fed=this.reloadWait=this.burst=this.returnRate=this.spread=0
   }
   supply(partial:boolean){
     let changed=false
@@ -117,81 +165,132 @@ export class Arsenal {
     if(changed)this.actions.push({kind:'pickup',weapon:this.weapon})
     return changed
   }
-  private draw(slot:number,b:Ballistics){
+  private draw(slot:number,b:Ballistics,p:Operator,time:number){
     if(slot===this.slot||slot>=this.belt.length||slot<0)return
+    const held=this.held
     this.holster()
+    this.held=held
     this.slot=slot
-    this.drawn=this.weapon==='launcher'?.43:.24
+    // Cycling slots must not reset a pump stroke or skip the throw.
+    this.drawn=Math.max(this.mag.profile.draw,.5-(time-this.throwAt))
+    this.fireWait=Math.max(0,this.mag.readyAt-time)
+    p.ads=0
     b.tracker.clear()
     this.actions.push({kind:'equip',weapon:this.weapon})
   }
   private reloadNow(p:Operator,war:BattleView){
     if(!this.hasSpace||!this.ready)return
-    this.loadTime=this.loading=this.mag.profile.load*(this.mag.loaded>0?.87:1)
+    const m=this.mag,g=m.profile
+    this.fed=this.reloadWait=0
+    this.loadTime=this.loading=g.tube?tube.duration(Math.min(m.reserve,g.clip-m.loaded)):g.load*(m.loaded>0?.84:1)
     war.emit('reload',p.eye,this.weapon,undefined,this.loadTime)
     this.trigger=0
+  }
+  private reloadStep(dt:number){
+    const m=this.mag
+    this.loading=Math.max(0,this.loading-dt)
+    if(m.profile.tube){
+      // Only a shell already pushed through the loading gate is usable
+      // after a swap, a throw, or pulling the trigger mid-reload.
+      const count=Math.floor(tube.progress(this.loadTime-this.loading))
+      if(count>this.fed){m.load(count-this.fed);this.fed=count}
+    }else if(!this.loading)m.load()
+    // Holding fire on an empty pump spends the first shell as soon as
+    // it seats. Releasing during the return stroke still stops the shot.
+    const chamber=this.held&&this.fed===1&&m.loaded===1
+    if((this.trigger||chamber)&&m.loaded&&this.loading>.094){
+      this.loading=0;this.drawn=.094
+      if(this.trigger)this.trigger=.135
+      this.actions.push({kind:'cancel',weapon:this.weapon})
+    }
   }
   private shoot(war:BattleView,p:Operator,b:Ballistics){
     const mag=this.mag,g=mag.profile,w=mag.weapon,eye=p.eye
     const yaw=p.aimHeading+this.recoilX,pitch=p.aimPitch+this.recoil
     if(w==='launcher'){
       b.launch(war,p.side,eye,b.spread(yaw,pitch,this.spread),'launcher')
+      b.tracker.clear()
     }else{
       const n=w==='shotgun'?11:1
       // The range increase follows the same shoulder motion as the HUD ring.
       // Tapping aim on the firing frame still gives a close-range fan.
-      const fade=g.aimedFade===undefined?g.fade:mix(g.fade,g.aimedFade,p.ads**1.4)
+      const fade=g.aimedFade===undefined?g.fade:mix(g.fade,g.aimedFade,ease(p.ads))
       let first:XYZ|undefined
+      // Rotate a uniform-density fan for each shell. Keep one pellet at
+      // the bead and give each remaining pellet its own annulus, so a
+      // well-placed shot cannot randomly put them all on the same side.
+      const start=n>1?this.pick()*TAU:0
       for(let i=0;i<n;i++){
-        const d=b.spread(yaw,pitch,this.spread*(n>1&&i===0?.12:1))
+        const a=start+i*2.39996323,r=i?this.spread*Math.sqrt((i-.75+.5*this.pick())/(n-1)):0
+        const d=i===0?b.spread(yaw,pitch,this.spread*(n>1?.12:1)):
+          look(yaw+Math.cos(a)*r/Math.max(.12,Math.cos(pitch)),pitch+Math.sin(a)*r)
         const hit=b.ray(war,p.side,eye,d,w,g.power,g.reach,fade,i<3)
         if(i===0)first=hit
       }
       war.emit('fire',eye,w,first)
     }
-    const lift=g.recoil*(1-.35*p.crouch)*(1-.32*p.ads)
-    this.kick=clamp(this.kick+lift*31+.16,0,1.3)
-    this.recoil=Math.min(.11,this.recoil+lift*(.72+this.pick()*.42))
-    this.recoilX=clamp(this.recoilX+(this.pick()-.5)*lift*.64,-.036,.036)
-    this.bloom=Math.min(.025,this.bloom+lift*.36)
+    const rapid=w==='rifle'||w==='pulse'
+    this.burst=rapid&&war.time-this.shotAt<.207?this.burst+1:1
+    const run=ease((this.burst-2)/4)
+    const lift=g.recoil*(1-.35*p.crouch)*(1-.354*p.ads)*(1+.23*p.stride+.38*p.land)
+    const amount=lift*(rapid?mix(.68,1.135,run):1)
+    const rate=this.returnRate=g.returnRate*(1-.343*run)
+    const side=drift[(this.burst-1)%drift.length]*(p.side==='alien'?-.83:1)
+    this.pitch.impulse(amount,rate)
+    this.yaw.impulse(amount*side,rate)
+    this.kick=clamp(this.kick+lift*30+.203,0,1.27)
+    this.bloom=Math.min(.026,this.bloom+amount*(w==='pulse'?.411:.319)*(1+.36*run))
     mag.loaded--
     this.fireWait+=g.cycle
+    mag.readyAt=war.time+this.fireWait
     this.trigger=0
     this.shotAt=war.time
     this.shotCount++
     p.protect(0)
   }
   update(war:BattleView,p:Operator,b:Ballistics,a:Orders,dt:number){
-    this.kick=damp(this.kick,0,16,dt)
-    this.bloom=damp(this.bloom,0,6.1,dt)
-    this.recoil=damp(this.recoil,0,8.36,dt)
-    this.recoilX=damp(this.recoilX,0,8.85,dt)
+    const pause=war.time-this.shotAt>.104
+    this.kick=damp(this.kick,0,19,dt)
+    this.bloom=damp(this.bloom,0,pause?14.4:7.3,dt)
+    const rate=this.returnRate*(pause?1.31:1)
+    this.pitch.settle(rate,dt);this.yaw.settle(rate,dt)
     this.drawn=Math.max(0,this.drawn-dt);this.dry=Math.max(0,this.dry-dt)
     this.fireWait=this.fireWait>0?this.fireWait-dt:0
     this.trigger=Math.max(0,this.trigger-dt)
-    if(a.slot>=0||a.swap)this.draw(a.slot>=0?a.slot:mod(this.slot+Math.sign(a.swap),3),b)
+    this.reloadWait=Math.max(0,this.reloadWait-dt)
+    if(a.slot>=0||a.swap)this.draw(a.slot>=0?a.slot:mod(this.slot+Math.sign(a.swap),3),b,p,war.time)
     const mag=this.mag,g=mag.profile
-    const ask=a.fire&&!this.held
+    const ask=a.firePressed||a.fire&&!this.held
     this.held=a.fire
-    if(ask)this.trigger=.16
-    if(this.loading>0){
-      this.loading=Math.max(0,this.loading-dt)
-      p.ads=damp(p.ads,0,45,dt)
-      if(!this.loading)mag.load()
-      else if(ask&&mag.loaded>0){
-        this.loading=0;this.drawn=.105
-        this.actions.push({kind:'cancel',weapon:this.weapon})
-      }
+    // A deliberate press during a slow draw can outlive the short tap
+    // buffer. Never transfer a held trigger from the previous slot.
+    if(ask){
+      this.trigger=.16
+      this.drawPress=this.drawn>0&&!g.auto
     }
-    const aim=p.ads**1.4
-    this.spread=mix(g.hip,g.aimed,aim)*(1+p.stride*.68+p.sprint*.85+(p.airborne?.94:0)-p.crouch*.26)+
-      this.bloom*mix(.95,.36,aim)
-    if(this.weapon==='launcher'&&a.aim&&this.ready)
+    if(!a.fire)this.drawPress=false
+    if(!this.drawn&&this.drawPress){
+      this.trigger=Math.max(this.trigger,dt)
+      this.drawPress=false
+    }
+    if(a.reload&&this.hasSpace&&!this.loading)this.reloadWait=g.tube?.38:.19
+    if(this.loading>0)this.reloadStep(dt)
+    const aim=ease(p.ads)
+    const motion=p.stride*mix(.68,g.aimedStride??.68,aim)+p.sprint*.85+(p.airborne?.94:0)+p.land*.62
+    this.spread=mix(g.hip,g.aimed,aim)*(1+motion-p.crouch*.26)+this.bloom*mix(.95,.39,aim)
+    if(aim&&this.weapon!=='shotgun'){
+      const brace=sat((war.time-this.shotAt-.116)*9)*(1-sat(p.stride*3+p.land*4+Number(p.airborne)))
+      this.spread+=aim*(.006*Number(p.airborne)+p.land*.0032+p.stride*.0012
+        -brace*g.aimed*(this.scoped?.716:.479))
+    }
+    if(this.weapon==='launcher'&&a.aim&&this.ready&&mag.loaded)
       b.tracker.update(war,dt,p.side,p.eye,this.aim(p),522,.106,.64)
     else b.tracker.clear()
     if(a.grenade&&this.grenades&&war.time-this.throwAt>.79){
       if(this.loading)this.actions.push({kind:'cancel',weapon:this.weapon})
-      this.loading=0;this.grenades--
+      this.drawPress=false
+      this.trigger=this.reloadWait=this.loading=0;this.grenades--
+      b.tracker.clear()
       this.drawn=.5;this.throwAt=war.time
       const d=look(p.heading,Math.min(1.48,p.aimPitch+.17))
       b.launch(war,p.side,p.eye,d,'grenade',{x:p.vx*.48,y:p.vy*.24,z:p.vz*.48})
@@ -199,10 +298,11 @@ export class Arsenal {
       return
     }
     if(!this.ready)return
-    if(a.reload||(!mag.loaded&&war.time-this.shotAt>.24))this.reloadNow(p,war)
+    if((this.reloadWait||!mag.loaded&&war.time-this.shotAt>.202)&&(!g.tube||war.time-this.shotAt>.359))
+      this.reloadNow(p,war)
     if(!this.ready||this.fireWait>0||!(this.trigger>0||g.auto&&a.fire))return
     if(mag.loaded)this.shoot(war,p,b)
-    else if(!this.dry){
+    else if(!this.dry&&(ask||!mag.reserve)){
       this.dry=.45
       this.actions.push({kind:'empty',weapon:this.weapon})
     }
@@ -317,13 +417,13 @@ export class Turret {
         const lead=toward(base,intercept(base,t,shells[this.weapon].speed))
         const alignment=along(lead,d)
         let f=clamp((alignment-.94)*17,0,.92)
-        if(air&&t.airborne){
-          // A crossing flight can need 15° of lead with its hull dead
-          // centre. Preserve manual aim near the lead marker. Assist a
-          // centred hull separately, fading from 4° to 6° off the nose.
-          const centred=sat((along(dir,toward(base,t))-.9945)/.003)
-          const crossing=sat((.992-alignment)*140)*sat((alignment-.935)*31)
-          f=mix(f,.965,centred*crossing)
+        if(t.airborne){
+          // A lock paints the lead point. The gun still needs the pilot
+          // to put the nose on the crossing hull or the lead marker.
+          const centred=sat((along(dir,toward(base,t))-.9974)/.0016)
+          const ahead=sat((along(dir,lead)-.994)/.0052)
+          const cross=air?.967*centred*sat((alignment-.925)*31):.58*centred
+          f=Math.max(.82*ahead,cross)
         }
         d=toward({x:0,y:0,z:0},{x:mix(d.x,lead.x,f),y:mix(d.y,lead.y,f),z:mix(d.z,lead.z,f)})
       }

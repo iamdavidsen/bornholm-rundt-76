@@ -10,6 +10,8 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { binary, buildings, compressedSite } from '../assets'
 import { activeView } from './visibility'
 import { worldLocked } from './still'
+import { frontage } from './frontage'
+import { StreetGlass } from './glass'
 
 /** Planning footprints [width, depth, height]. Eaves, stoops and sails project. */
 export const architectureSize = {
@@ -131,7 +133,7 @@ const transition: Partial<Record<ArchitectureName, number>> = {
 const base = (import.meta.env?.BASE_URL ?? '/') + 'architecture/'
 // The shopfronts and their shared daylight and lamp atlases use one layout.
 // A warm browser cache must upgrade them together after a Pages deployment.
-const marketAsset = (path:string) => base + path + '?street=2'
+const marketAsset = (path:string) => base + path + '?street=3'
 
 /** All variants, including the distant elevations, reference one material set. */
 async function atlas(): Promise<THREE.MeshStandardNodeMaterial> {
@@ -239,11 +241,20 @@ export async function loadArchitecture(
     })),
   ])
 
+  const fronts = new Map<ArchitectureName,THREE.BufferGeometry>()
+  for (const { name, data } of loaded) {
+    if (!/^(house[1-6]|bakery|inn|apotek|boghandel|radio|vaerksted|keramik|fisk|stadsgaard|vognport|altan)$/.test(name)) continue
+    const far = data.scenes[1].getObjectByName('far')
+    if (far instanceof THREE.Mesh) fronts.set(name,far.geometry)
+  }
+  const glass = new StreetGlass(placements,architectureSize,fronts)
+  const street = frontage(material,glass)
   for (const { name, count, data } of loaded) {
+    const shop = fronts.has(name) || name==='farm'
     const make = (key: string, near: boolean): Batch => {
       const src = data.scenes[near ? 0 : 1].getObjectByName(key)
       if (!(src instanceof THREE.Mesh)) throw new Error('Missing ' + name + '/' + key)
-      const mesh = new THREE.InstancedMesh(src.geometry, material, count)
+      const mesh = new THREE.InstancedMesh(src.geometry, near && shop ? street : material, count)
       mesh.name = name + ' • ' + key
       mesh.count = 0
       mesh.visible = false
@@ -340,6 +351,7 @@ export async function loadArchitecture(
     camera.updateWorldMatrix(true, false)
     local.copy(group.matrixWorld).invert()
     eye.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(local)
+    glass.update(eye)
     view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(group.matrixWorld)
     frustum.setFromProjectionMatrix(view, camera.coordinateSystem, camera.reversedDepth)
     for (const cell of bins) {
@@ -426,6 +438,8 @@ export async function loadArchitecture(
     material.normalMap?.dispose()
     material.roughnessMap?.dispose()
     material.emissiveMap?.dispose()
+    street.dispose()
+    glass.dispose()
     material.dispose()
   }
   return { group, update, dispose }

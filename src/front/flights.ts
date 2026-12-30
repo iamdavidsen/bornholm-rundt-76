@@ -1,5 +1,5 @@
-import {angle,clamp,damp,distSq,mix,sat,type XYZ} from '../math'
-import {Airspace,Craft,Shot,stations,localPoint} from '../race/airspace'
+import {angle,clamp,damp,distance,distSq,mix,sat,type XYZ} from '../math'
+import {Airspace,Craft,Shot,stations,localPoint,type AirMode,type Listener} from '../race/airspace'
 import {DEPTH,WIDTH,type Island} from '../world/terrain'
 import {deckHeight} from '../world/flotilla'
 import type {Obstacles} from '../world/obstacles'
@@ -8,6 +8,9 @@ import type {Operator} from './operator'
 import {flying,look,range,type Orders} from './sides'
 import {Recovery,type StandSite} from './recovery'
 import {onDeck} from './deck'
+import {assemble,reserves,Wingman} from './wings'
+import {intercept} from './ballistics'
+import {regular,type Opposition} from './opposition'
 
 export type Entry='front'|'ronne'|'deck'|'portal'
 export const aircraftId=10000
@@ -18,6 +21,7 @@ const radius=(f:Craft)=>f.kind==='anvil'?31:f.alien?6.7:5.46
  * pilot has a separate craft so a battle never consumes one of the
  * recording slots, nor does the racing replay need a player-aircraft id. */
 export class Sortie extends Airspace {
+  opposition:Opposition=regular
   readonly bodies:BattleExtra[]
   readonly interceptor=new Craft(-1,'mako')
   readonly vesper=new Craft(-1,'talon')
@@ -27,7 +31,16 @@ export class Sortie extends Airspace {
   private parkedCraft?:Craft
   private parkedHp=0
   private war?:BattleView
-  private focusId=0
+  private readonly reserve=this.aircraft.length
+  private readonly watches:Wingman[]
+  private readonly sources=new WeakMap<Shot,{id:number,epoch:number}>()
+  private centre!:Listener
+  private attacker?:Craft
+  private escort?:Craft
+  private assignAt=0
+  private pressure=0
+  private guidedAt=0
+  private readonly mount={x:0,y:0,z:0}
   private yaw=0
   private tilt=0
   private trim=0
@@ -48,9 +61,12 @@ export class Sortie extends Airspace {
   damageFrom?:XYZ
   constructor(readonly island:Island){
     super(island)
+    for(const k of reserves)this.aircraft.push(new Craft(this.aircraft.length,k))
+    this.watches=this.aircraft.map(f=>new Wingman(this,f))
     this.bodies=this.aircraft.map(f=>({
       x:0,y:0,z:0,id:aircraftId+f.id,side:f.alien?'alien':'human',
       airborne:true,radius:radius(f),epoch:0,vx:0,vy:0,vz:0,
+      defence:this.watches[f.id],
       hit:(power:number)=>{
         if(!f.engaged)return false
         this.strike(f,power/(f.kind==='anvil'?150:119),false)
@@ -77,32 +93,119 @@ export class Sortie extends Airspace {
   get speed(){return this.velocity}
   get charge(){return this.pilot?.power??0}
 
+  override reset(p:Listener,mode:AirMode){
+    super.reset(p,mode)
+    if(mode===2)assemble(this,p,this.reserve)
+    for(const w of this.watches)w.reset()
+    this.centre=p
+    this.pressure=this.assignAt=0
+    this.guidedAt=5.1
+    this.attacker=this.escort=undefined
+  }
+  protected override scramble(f:Craft,p:Listener){
+    if(f.id<this.reserve||f.alien||this.mode!==2)return super.scramble(f,p)
+    if(f.respawn>this.time)return
+    const yaw=p.heading+Math.sin(f.id*41+this.time)*1.61
+    const q=localPoint(p,yaw,0,1860,134)
+    f.start('inbound',this.time)
+    f.x=q.x;f.z=q.z;f.y=Math.max(q.y,this.island.height(q.x,q.z)+86)
+    f.moving(274,yaw+Math.PI,-.04)
+  }
+  /** One interceptor and an escort contest a pilot's tail. Give the
+   * assignment time to develop before another pair takes over. */
+  private assignCover(){
+    const p=this.pilot
+    this.attacker=this.escort=undefined
+    if(!p?.engaged||this.time-p.since<2.8||!this.recovery.canFire)return
+    let best=850,cover=850
+    for(const f of this.aircraft){
+      if(!f.engaged||f.kind==='anvil'||f.evadeAt>this.time)continue
+      const d=range(f,p)
+      const cos=((p.x-f.x)*f.vx+(p.y-f.y)*f.vy+(p.z-f.z)*f.vz)/Math.max(1,d*f.speed)
+      const cost=Math.abs(d-272)+173*(1-cos)
+      if(p.alien!==f.alien){
+        if(cost<best){best=cost;this.attacker=f}
+      }else if(cost<cover){cover=cost;this.escort=f}
+    }
+    this.assignAt=this.time+2.94
+  }
+  protected override fly(f:Craft,dt:number){
+    if(this.mode!==2||!f.engaged||f.kind==='anvil')return super.fly(f,dt)
+    const w=this.watches[f.id]
+    if(w.respond()){
+      this.impact(f,'flare',f.alien?.86:1.08,f)
+      for(const s of this.shots)if(s.live&&s.target===f&&s.epoch===f.epoch&&(s.guided||s.kind==='pulse'))s.spent=true
+    }
+    if(this.time<Math.min(f.turnAt,3.8)&&f.id<this.reserve&&f.evadeAt<=this.time)return super.fly(f,dt)
+    w.guide(this.centre,f===this.attacker?this.pilot:f===this.escort?this.attacker:undefined)
+    this.steer(f,dt,w.yaw,w.altitude,w.speed,0,distance(f,this.centre))
+  }
+  protected override weapons(f:Craft){
+    if(f.evadeAt>this.time){f.remaining=0;return}
+    const p=this.pilot,t=this.time
+    if(p?.engaged&&f.alien!==p.alien&&f.kind!=='anvil'&&this.recovery.canFire&&
+        !f.remaining&&t>=f.nextFire&&t>=this.guidedAt&&t>=this.pressure&&t>=this.burst&&t-p.since>4.5){
+      const d=range(p,f)
+      if(d>233&&d<632&&(f.vx*(p.x-f.x)+f.vy*(p.y-f.y)+f.vz*(p.z-f.z))>.79*f.speed*d){
+        const from=f.alien?f.mark(0,4.3,0,this.mount):f.mark(f.id%2?3.11:-3.11,-1.7,-.51,this.mount)
+        this.fire(f.alien?'pulse':'missile',from,p,f)
+        f.nextFire=t+2.86
+        return
+      }
+    }
+    // The pilot has a dedicated guided attack window above. Other
+    // fighters can still make a gun pass while countermeasures recycle.
+    super.weapons(f,p)
+  }
   protected override find(f:Craft,limit:number,min:number){
     const picked=super.find(f,limit,min)
     const p=this.pilot
-    if(!p?.engaged||p.alien===f.alien||this.time-p.since<2.8||this.time<this.burst||
+    if(!p?.engaged||p.alien===f.alien||f.kind==='anvil'||this.time-p.since<3.2||this.time<this.pressure||
       !this.recovery.canFire)return picked
     const l=range(f,p)
     if(l<min||l>limit)return picked
     const sight=((p.x-f.x)*f.vx+(p.y-f.y)*f.vy+(p.z-f.z)*f.vz)/(l*f.speed)
-    if(sight<(f.kind==='anvil'?-.65:.43))return picked
-    if(picked&&range(f,picked)<l*.66)return picked
-    if(!f.remaining)this.focusId=f.id
+    if(sight<(f===this.attacker?.67:.82))return picked
+    if(f!==this.attacker&&picked&&range(f,picked)<l*.75)return picked
     return p
   }
-  protected override damage(f:Craft,s:Shot){
-    if(f!==this.pilot)return super.damage(f,s)
-    if(this.time<this.burst)return
-    const force=s.kind==='sam'?121:s.kind==='pulse'?96:s.guided?111:s.alien?19:13
-    let best=Infinity,source=this.focusId
-    for(const enemy of this.aircraft){
-      if(!enemy.engaged||enemy.alien===f.alien)continue
-      const d=distSq(s.muzzle,enemy)
-      if(d<best){best=d;source=enemy.id}
+  protected override launched(s:Shot,source?:Craft){
+    if(source)this.sources.set(s,{id:source.id,epoch:source.epoch})
+    else this.sources.delete(s)
+    const guided=s.guided||s.kind==='pulse'
+    if(s.target===this.pilot){
+      this.pressure=this.time+(guided?3.05:this.opposition.gunDelay)
+      if(guided)this.guidedAt=this.time+this.opposition.missileDelay
+    }else if(guided){
+      const watch=this.watches[s.target.id]
+      if(watch.decoy)s.spent=true
+      else watch.warn(s.muzzle,true)
     }
-    const owner=aircraftId+source
-    if(this.war?.extra.some(a=>a.id===owner&&a.side!==(f.alien?'alien':'human'))){
-      this.war.hit(-1,force,s.kind,owner)
+    if(s.kind==='plasma'&&source){
+      // Choir fighters trade the Mako's long burst for three faster
+      // plasma bolts. A break can still spoil the predicted intercept.
+      const aim=intercept(s,s.target,518)
+      const offset=source.id*31.171+this.time*11
+      const dx=aim.x-s.x+Math.sin(offset)*4,dy=aim.y-s.y+Math.cos(offset*2.7)*3.2,dz=aim.z-s.z
+      const t=Math.max(.001,Math.hypot(dx,dy,dz)/518)
+      s.speed=518;s.vx=dx/t;s.vy=dy/t;s.vz=dz/t;s.end=this.time+t+.09
+    }
+  }
+  protected override damage(f:Craft,s:Shot){
+    // Attribute the actual firing airframe. A late shot may finish a
+    // dogfight, but a new life cannot inherit the old one's kill.
+    const source=this.sources.get(s),b=this.war
+    const emitter=source&&this.bodies[source.id]
+    const live=emitter&&emitter.epoch===source.epoch&&emitter.radius>0&&
+      this.aircraft[source.id].engaged&&b?.extra.includes(emitter)
+    if(f!==this.pilot){
+      const power=s.kind==='sam'?168:s.kind==='pulse'?146:s.guided?116:s.alien?35:15
+      if(live&&b&&this.bodies[f.id].epoch===f.epoch){
+        b.hit(aircraftId+f.id,power,s.kind,emitter.id)
+      }else this.strike(f,power/(f.kind==='anvil'?150:119),false)
+    }else if(live&&b){
+      if(this.time<this.burst&&(s.guided||s.kind==='pulse'))return
+      b.hit(-1,s.kind==='pulse'?96:s.guided?91:s.alien?17:10,s.kind,emitter.id)
       this.damageFrom=s.muzzle
       this.impact(f,'detonation',s.guided||s.kind==='pulse'?.85:.22)
     }
@@ -177,6 +280,7 @@ export class Sortie extends Airspace {
     if(!f||!p?.living||this.recovery.phase!=='ready'||this.recovery.site==='portal')return
     this.parkedCraft=f;this.parkedHp=p.hp
     f.epoch++
+    this.attacker=this.escort=undefined
     this.pilot=this.operator=undefined
     this.danger=0;this.boosting=false
     return f
@@ -196,10 +300,16 @@ export class Sortie extends Airspace {
       f.phase='hangar'
       // The ejected pilot has separated. The airframe goes down and
       // incoming locks still refer to that life until their next step.
-      if(explode||airborne||this.velocity>5)this.impact(f,f.alien?'rupture':'jet',1.17,f)
+      if(explode&&this.operator?.living){
+        // The hull carries on downrange beneath the released canopy.
+        // Keep the fireball outside the pilot's line of sight.
+        const at={x:f.x+f.vx*.57,y:f.y-10+Math.min(0,f.vy*.42),z:f.z+f.vz*.57}
+        this.impact(at,f.alien?'rupture':'jet',.64,f)
+      }else if(explode||airborne||this.velocity>5)this.impact(f,f.alien?'rupture':'jet',1.17,f)
       this.pilot=undefined
     }
     if(this.parkedCraft)this.parkedCraft.phase='hangar'
+    this.attacker=this.escort=undefined
     this.parkedCraft=this.operator=undefined
     this.recovery.reset()
     this.danger=0;this.boosting=false
@@ -352,7 +462,9 @@ export class Sortie extends Airspace {
       (g.x-f.x)*f.vx+(g.z-f.z)*f.vz>80)g.age=6
     // The local aerial director follows the fight on the ground, including
     // when the pilot is several hundred metres above the objective.
-    this.advance(dt,{x:p.x,y:Math.min(p.y,altitude(this.island,p.x,p.z)+76),z:p.z,
-      vx:p.vx,vz:p.vz,heading:p.heading},2)
+    this.centre={x:p.x,y:Math.min(p.y,altitude(this.island,p.x,p.z)+76),z:p.z,
+      vx:p.vx,vz:p.vz,heading:p.heading}
+    if(f&&this.time>=this.assignAt)this.assignCover()
+    this.advance(dt,this.centre,2)
   }
 }

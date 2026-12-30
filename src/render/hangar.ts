@@ -166,6 +166,13 @@ export class Hangar{
       }
     }
     this.rift.update(air)
+    // The battle flies extra sections. Only instantiate their shared
+    // meshes on first use, then stow them on return to a race or replay.
+    while(this.models.length<air.aircraft.length){
+      const f=air.aircraft[this.models.length],o=model(this.squad,f.kind,f.number)
+      this.group.add(o);this.models.push(o)
+    }
+    for(let i=air.aircraft.length;i<this.models.length;i++)this.models[i].visible=false
     for(const f of air.aircraft){
       const o=this.models[f.id],d2=distSq(f,p)
       o.visible=f.active&&d2<maxRange2&&(f.origin!=='deck'||f.inAir||ships)

@@ -1,11 +1,12 @@
 import {clamp, damp, mix, random, sat, type XYZ} from '../math'
-import type {BattleContact, BattleView, Side} from './battleTypes'
+import type {AirDefence, BattleContact, BattleView, Side} from './battleTypes'
 import {along, look, range, step, toward, unit} from './sides'
 
 export type Round='grenade'|'launcher'|'cannon'|'plasma'|'flak'|'missile'|'vulcan'
 export type SmallArm='rifle'|'pulse'|'shotgun'|'marksman'|'pistol'
 export type Weapon=SmallArm|Round
-export type Target=XYZ & {id:number, epoch:number, radius:number, vx:number, vy:number, vz:number, airborne:boolean}
+export type Target=XYZ & {id:number, epoch:number, radius:number, vx:number, vy:number, vz:number,
+  airborne:boolean, defence?:AirDefence}
 
 export function target(war:BattleView,id:number,out?:Target):Target|undefined{
   const actor=id>=10000?war.extra.find(a=>a.id===id):war.units[id]
@@ -15,9 +16,11 @@ export function target(war:BattleView,id:number,out?:Target):Target|undefined{
     if(actor.hp<=0||actor.state==='aboard'||actor.state==='mounted')return
     t.y=actor.y+(actor.kind==='skimmer'?1.91:actor.vehicle?1.48:actor.kind==='drone'?1.6:1.15-.4*actor.crouch)
     t.radius=actor.vehicle?1.9:.39
-    t.airborne=false
+    t.airborne=false;t.defence=undefined
   }else{
+    if(actor.radius<=0)return
     t.y=actor.y;t.radius=actor.radius;t.airborne=!!actor.airborne
+    t.defence=actor.defence
   }
   t.id=id;t.epoch=actor.epoch??0;t.x=actor.x;t.z=actor.z
   t.vx=actor.vx??0;t.vy=actor.vy??0;t.vz=actor.vz??0
@@ -42,8 +45,22 @@ export class Tracker {
   progress=0
   private next=0
   private contact=false
-  get locked(){return this.id!==-2&&this.contact&&this.progress>=1}
-  clear(){this.id=-2;this.epoch=-1;this.progress=this.next=0;this.contact=false}
+  private defence?:AirDefence
+  get jammed(){return !!this.defence?.decoy}
+  get locked(){return this.id!==-2&&this.contact&&!this.jammed&&this.progress>=1}
+  /** Advice for the shoulder launcher only. A first pass covers roughly
+   * 150 m before a fighter can flare. A closing target buys more range. */
+  launcherWindow(war:BattleView,at:XYZ,body=target(war,this.id)){
+    if(!this.contact||!body?.airborne||body.id!==this.id||body.epoch!==this.epoch||
+      !body.defence||body.defence!==this.defence||body.defence.rearming===undefined)return
+    if(this.jammed)return 'decoy'
+    if(!this.locked)return
+    if(body.defence.rearming)return 'spent'
+    const d=range(at,body)
+    const closing=((at.x-body.x)*body.vx+(at.y-body.y)*body.vy+(at.z-body.z)*body.vz)/Math.max(1,d)
+    return closing>20&&d<155+.82*closing?'pass':'wait'
+  }
+  clear(){this.id=-2;this.epoch=-1;this.progress=this.next=0;this.contact=false;this.defence=undefined}
   update(war:BattleView,dt:number,side:Side,at:XYZ,d:XYZ,span:number,cone:number,delay:number){
     if(war.time>=this.next){
       this.next=war.time+.06
@@ -65,12 +82,15 @@ export class Tracker {
       for(const u of war.units)if(u.side!==side&&u.vehicle)check(u.id)
       for(const a of war.extra)if(a.side!==side)check(a.id)
       this.contact=!!chosen
+      this.defence=chosen?.defence
       if(chosen&&(chosen.id!==this.id||chosen.epoch!==this.epoch)){
         this.progress=0
         this.id=chosen.id;this.epoch=chosen.epoch
       }
     }
-    this.progress=sat(this.progress+dt*(this.contact?1/delay:-4))
+    const tracking=this.locked
+    this.progress=this.jammed?Math.min(.45,this.progress):sat(this.progress+dt*(this.contact?1/delay:-4))
+    if(!tracking&&this.locked)this.defence?.warn(at,false)
     if(!this.contact&&!this.progress)this.id=-2
   }
 }
@@ -123,6 +143,11 @@ export const shells:Record<Round,Pattern>={
   missile:{speed:245,life:5.1,gravity:0,power:157,burst:132,radius:8.5},
   vulcan:{speed:590,life:1.9,gravity:2.2,power:32,burst:8,radius:1.8}
 }
+/** Drop divided by range, for the sight ladder on a level bore. */
+export function levelDrop(kind:'launcher'|'cannon',distance:number){
+  const {gravity,speed}=shells[kind]
+  return gravity*distance/(2*speed**2)
+}
 export interface Munition extends XYZ {
   serial:number;kind:Round;side:Side;born:number;life:number
   origin:XYZ;vx:number;vy:number;vz:number;lock?:Target
@@ -166,6 +191,7 @@ export class Ballistics {
       x:at.x,y:at.y,z:at.z,v,side,rest:false,bounces:0,
       vx:d.x*v+(drift?.x??0),vy:d.y*v+(drift?.y??0),vz:d.z*v+(drift?.z??0),
       lock:lock?.epoch===t.epoch?lock:undefined}
+    body.lock?.defence?.warn(at,true)
     this.rounds.push(body)
     war.emit('fire',at,kind,step(at,d,Math.min(pat.life*v,600)))
     return body
@@ -173,11 +199,21 @@ export class Ballistics {
   private home(war:BattleView,b:Munition,dt:number){
     const t=b.lock!
     const epoch=t.epoch
-    if(!target(war,t.id,t)||t.epoch!==epoch){b.lock=undefined;return}
+    if(!target(war,t.id,t)||t.epoch!==epoch||t.defence?.decoy){b.lock=undefined;return}
     const hi=b.kind==='missile'
-    b.v=damp(b.v,hi?341:190,3,dt)
+    // The shoulder launcher needs its second stage to catch a jet.
+    // The short ground profile keeps its old time of flight.
+    b.v=damp(b.v,hi?341:t.airborne?262:190,3,dt)
     const goal=toward(b,intercept(b,t,b.v,.9))
-    const turn=hi?8.3:10.1
+    let turn=hi?8.3:10.1
+    if(t.airborne){
+      // A hard crossing can take the aircraft out of the seeker cone.
+      // Keep the round flying, including its chance of an unguided hit.
+      const speed=Math.max(.001,Math.hypot(b.vx,b.vy,b.vz))
+      const cosine=(b.vx*goal.x+b.vy*goal.y+b.vz*goal.z)/speed
+      if(cosine<.16){b.lock=undefined;return}
+      turn=Math.min(turn,(hi?1.95:1.8)/Math.sqrt(Math.max(.0001,1-cosine*cosine)))
+    }
     const d=unit({x:damp(b.vx,b.v*goal.x,turn,dt),y:damp(b.vy,b.v*goal.y,turn,dt),z:damp(b.vz,b.v*goal.z,turn,dt)})
     b.vx=d.x*b.v;b.vy=d.y*b.v;b.vz=d.z*b.v
   }
@@ -210,9 +246,12 @@ export class Ballistics {
         b.x=hit?.x??end.x;b.y=hit?.y??end.y;b.z=hit?.z??end.z
       }
       if(!hit&&b.life>0)continue
+      // The aircraft already absorbed the impact. Its own proximity
+      // burst can still damage a wingman flying too closely alongside.
+      const struck=hit&&hit.target>=10000&&war.extra.some(a=>a.id===hit.target&&a.airborne)?hit.target:undefined
       if(hit)war.impact(hit,pat.power,b.kind)
       if(hit||b.kind==='grenade'||b.kind==='missile'||b.kind==='launcher')
-        war.blast(b,pat.radius,pat.burst,b.kind)
+        war.blast(b,pat.radius,pat.burst,b.kind,-1,struck)
       this.rounds.splice(i,1)
     }
   }

@@ -200,7 +200,34 @@ export class SkyFire {
         strength*(.115+this.mist*.16)*(1-u),.07*sin(t*2+i))
     }
   }
-  private aeroplane(f:Craft,star=false){
+  private readonly burning=new WeakMap<Craft,{epoch:number,from:number}>()
+  /** Reconstruct the centreline between the sampled wingtips. Smoke
+   * stays on the path through a break instead of rotating with the jet. */
+  private damage(f:Craft,light:number){
+    const leak=sat((.67-f.health/f.hpMax)*2.1)
+    if(!leak)return
+    let start=this.burning.get(f)
+    if(!start||start.epoch!==f.epoch){
+      start={epoch:f.epoch,from:this.time}
+      this.burning.set(f,start)
+    }
+    const left=f.left,right=f.right,a=left.data,b=right.data
+    const step=this.tier<2?3:this.tier===2?2:1
+    const hot=f.alien?violet:flare
+    for(let i=0;i<Math.min(left.count,right.count);i+=step){
+      const x=left.at(i),y=right.at(i),t=a[x+3],age=this.time-t
+      if(t<start.from||age>1.16)break
+      const spin=t*11.37+f.id
+      const X=(a[x]+b[y])*.5+age*(this.wind+sin(spin))
+      const Y=(a[x+1]+b[y+1])*.5+age*(3.52+cos(spin*1.27))
+      const Z=(a[x+2]+b[y+2])*.5-age*this.wind*.42
+      const r=(f.kind==='anvil'?11:3.74)*(1+age*2.6)*(.9+.16*sin(spin))
+      const k=light*leak*(1-ease(age*.88))
+      this.haze(this.vapor,16,X,Y,Z,r*1.13,r,charcoal,this.day,k*.69,spin)
+      if(age<.24&&leak>.5)this.haze(this.light,18,X,Y,Z,r,r*.79,hot,k*2.61,1-age/.24)
+    }
+  }
+  private aeroplane(f:Craft,star=false,battle=false){
     const d=this.range(f,155)
     if(!d)return
     const l=this.transmit(d),hue=fireColor(f),s=f.size
@@ -210,6 +237,12 @@ export class SkyFire {
     if(!f.alien){
       this.exhaust(f,k==='lark'?0:-.527,k==='lark'?-5.59:-5.78,k==='lark'?-.004:-.083,hue,1.14,thrust)
       if(k==='mako')this.exhaust(f,.527,-5.78,-.083,hue,1.13,thrust)
+      if(battle&&this.time-f.fireAt<.044){
+        const port=k==='lark'
+        const muzzle=f.mark(port?-1.08:.87,2.52,port?.51:-.5,this.pivot)
+        this.flash(muzzle,3.8+d*.003,flare,l*2.58)
+        this.flash(muzzle,1.02+d*.002,pearl,l*4.74)
+      }
       if(star)this.exhibition(f,d,l)
       const w=.95+d*(star?.005:.0032)
       this.flash(f.mark(-5.38,-2.085,0,this.pivot),w,ember,l*1.19)
@@ -231,6 +264,7 @@ export class SkyFire {
       }
     }
     if(!f.inAir||this.tier<2&&d>414)return
+    if(battle)this.damage(f,l)
     const pull=star?sat(.4+abs(sin(f.bank))*.57+Math.max(0,f.pitch)*1.9+this.mist*.4)
       :sat((abs(f.turn)-.14)*1.6+Math.max(0,f.pitch)*1.47+this.mist*.4)
     const power=(f.alien?.24:pull*.58+.039)*l
@@ -316,11 +350,30 @@ export class SkyFire {
         .216,.129,pearl,.82*this.day,.97)
     }
   }
-  private burst(e:Impact){
+  private burst(e:Impact,g:FlightFrame['gate']){
     const age=this.time-e.time,d=this.range(e,146)
     if(age<0||!d)return
     const light=this.transmit(d),c=explosion(e),size=e.size
     const rand=random(e.id*371)
+    if(e.kind==='breach'){
+      // The portal is a tunnel of outward streaming ion trails. Its
+      // centre should never contain a fireball in the pilot's face.
+      if(age>.85)return
+      const h=1-ease(age/.85)
+      // Use the physical ring's local right, up and outward normal.
+      // Steering the camera after launch must not rotate the discharge.
+      const u=sin(g.heading),w=cos(g.heading),v=sin(g.tilt),b=cos(g.tilt)
+      const nx=-u*b,ny=v,nz=w*b
+      for(let j=0;j<39;j++){
+        const a=j*2.39996,r=12+rand()*12
+        const l=r*cos(a),m=r*sin(a)
+        const x=e.x+w*l+u*v*m,y=e.y+b*m,z=e.z+u*l-w*v*m
+        const run=age*46+rand()*19,tip=run+3+rand()*12
+        this.line(this.light,x+nx*run,y+ny*run,z+nz*run,x+nx*tip,y+ny*tip,z+nz*tip,
+          .047,.136,j%3?violet:ice,h*2.6,.02,.7)
+      }
+      return
+    }
     if(e.kind==='takeoff'){
       if(age>.18&&age<3.86){
         for(let i=0;i<8;i++){
@@ -475,7 +528,7 @@ export class SkyFire {
     }
   }
   hide(){this.rank=this.spill.intensity=0;this.light.clear();this.vapor.clear()}
-  update(air:FlightFrame,camera:T.PerspectiveCamera,sky:SkyFrame,range:number,tier:number,pilot?:Craft){
+  update(air:FlightFrame,camera:T.PerspectiveCamera,sky:SkyFrame,range:number,tier:number,pilot?:Craft,battle=false){
     this.hide()
     this.time=air.time;this.fog=range
     this.wind=.34+sky.wind*2.38
@@ -487,16 +540,16 @@ export class SkyFire {
     this.right.setFromMatrixColumn(camera.matrixWorld,0)
     this.up.setFromMatrixColumn(camera.matrixWorld,1)
     const star=!!air.route
-    for(const f of air.aircraft)if(f.active)this.aeroplane(f,star)
+    for(const f of air.aircraft)if(f.active)this.aeroplane(f,star,battle)
     if(pilot?.active)this.aeroplane(pilot,star)
     for(const s of air.shots)if(s.live||s.wake.count)this.projectile(s)
-    for(const e of air.hits)this.burst(e)
     const g=air.gate
+    for(const e of air.hits)this.burst(e,g)
     if(air.mode===2&&g.showcase&&(g.radius>.002||g.finale&&g.closing&&g.age<2.5))this.inversion(g)
     else if(air.mode===2&&g.radius>.025){
       const d=this.range(g,166)
       if(d){
-        const transmission=this.transmit(d),pulse=g.pulse
+        const transmission=this.transmit(d)*(battle?ease((d-19)/67):1),pulse=g.pulse
         // Put lens scatter in front of the tilted aperture. Move along
         // its sightline and compensate for perspective to prevent a hard
         // diagonal depth seam without shining through nearer buildings.

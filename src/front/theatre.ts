@@ -57,7 +57,7 @@ export class Theatre {
     this.group.add(this.relays.group,this.airlift.group,this.stands.group,range.group)
     this.armoured=new ArmourArt(g.island,pool,material)
     this.lens=new BattleLens(stage.camera)
-    this.fire=new Crossfire(squad,this.gun)
+    this.fire=new Crossfire(squad,this.gun,material)
     this.group.add(this.fire.group)
     this.group.name='Island War • deployment'
     this.human=[model(wing,'mako',1),model(wing,'mako',2)]
@@ -132,7 +132,8 @@ export class Theatre {
     const g=this.g,{p,war,air}=c,{stage,effects,fleet}=g,{camera,film}=stage
     const tier=g.quality.tier,opt=g.career.options
     const driver=p.ride==='car'&&c.alive,seat=armour(p.ride)&&c.alive
-    const showCar=driver||c.road.hasCar&&distSq(c.car,p)<280**2
+    const wreck=!c.alive&&c.died>=0&&(p.ride==='car'||armour(p.ride))
+    const showCar=driver||wreck&&p.ride==='car'||c.road.hasCar&&distSq(c.car,p)<280**2
     const time=sky.time
     if(this.take!==c){
       this.take=c
@@ -158,7 +159,7 @@ export class Theatre {
     this.optics.update(c,camera,dt,tier)
     const mako=this.pilot(c)
     const riding=(seat&&!this.lens.mountHidden)||(driver&&!c.firstPerson)
-    stage.grove.sightline(camera,riding?p:undefined,c.alive&&!riding&&!flying(p.ride))
+    stage.grove.sightline(camera,riding||wreck&&!this.lens.threatVisible?p:undefined,c.alive&&!riding&&!flying(p.ride))
     stage.wake.update(fleet.cars,time,this.stamp)
     g.airshow.update(dt,p,sky,camera,2,false,tier,air,true,this.lens.mountHidden?undefined:air.pilot,
       air.recovery.site==='deck'&&(air.recovery.grounded||air.recovery.phase==='final')||c.apron.stands[1].active)
@@ -169,12 +170,12 @@ export class Theatre {
     effects.setConditions(sky,fleet.hero.cockpit)
     effects.update(dt,camera,fleet.visible,film.distance,g.stage.obstacles.breakables.active)
     this.armoured.update(c.time,war.units,camera,this.lens.mountHidden?war.mounted?.id:undefined,dt?stage.wake:undefined,riding?p:undefined)
-    this.squad.update(war,camera,tier)
+    this.squad.update(war,camera,tier,c.alive?undefined:c)
     this.relays.update(c,camera,sky.night)
     this.airlift.update(c,camera,sky.night)
     this.stands.update(c.apron,camera,mako)
     this.gun.update(c,camera,dt,tier,motion)
-    this.fire.update(c,camera,sky,stage.sky.visibility,tier,g.airshow.spill)
+    this.fire.update(c,camera,sky,stage.sky.aerialVisibility,tier,g.airshow.spill)
     const speed=flying(p.ride)?air.speed*.39:p.speed
     const exposure=dt?Math.min(.6,Math.max(0,(speed-13)*.009))*motion:0
     stage.render(time,film.distance,exposure)

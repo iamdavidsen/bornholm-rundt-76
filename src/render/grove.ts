@@ -10,6 +10,15 @@ import {SUN} from './lighting'
 
 interface Tree {name:string;radius:number;bottom:number;top:number;height:number}
 
+const crownHeight=(tree:Tree,p:Plant)=>tree.top*p.scale*(1.09-.15*p.warmth)
+const crownBase=(tree:Tree,p:Plant)=>tree.bottom*p.scale*1.1
+const crownRadius=(tree:Tree,p:Plant)=>tree.radius*p.scale*(.92+.19*p.warmth)
+const crownPadding=.55
+const endDistance=(range:number,p:Plant)=>range*(.913+p.warmth*.087)
+const detailDistance=(detail:number,p:Plant)=>detail*(.81+.19*p.scale)
+const focusLimit=1.12
+const edgeFade=(d:number,end:number)=>ease((d/end-.84)/.16)
+
 function nearModels(data:ArrayBuffer){
   const geometries:T.BufferGeometry[]=[]
   let pos=0
@@ -220,16 +229,25 @@ export async function makeGrove(flora:Flora,island?:Island){
   // always takes the individual path regardless of where its roots were.
   const ceiling=new Float32Array(128*144),floor=new Float32Array(128*144)
   const reachXZ=new Float32Array(128*144)
+  // Keep the original plants in draw order so later impacts still reach
+  // both detail levels. Distant cells never need their understory.
+  const stems:Plant[][]=[]
+  const centreRadius=new Float32Array(128*144)
   for(const [key,cell] of flora){
-    let high=-Infinity,low=Infinity,r=0
-    for(const p of cell.items){
-      if(p.index>=7)continue
-      const tree=metadata[p.index],top=p.y+tree.top*p.scale*(1.09-.15*p.warmth)
+    const trees=cell.items.filter(p=>p.index<7)
+    stems[key]=trees
+    let high=-Infinity,low=Infinity,r=0,centre=0
+    for(const p of trees){
+      const tree=metadata[p.index],top=p.y+crownHeight(tree,p)
+      const y=(top+p.y+crownBase(tree,p))*.5
+      centre=Math.max(centre,(p.x-cell.x)**2+(y-cell.y)**2+(p.z-cell.z)**2)
       high=Math.max(high,top+.6)
       low=Math.min(low,top+.5)
-      const width=tree.radius*p.scale*(.92+.19*p.warmth)+.6
+      const width=crownRadius(tree,p)+.6
       r=Math.max(r,Math.max(Math.abs(p.x-cell.x),Math.abs(p.z-cell.z))+width)
     }
+    // Include a centimetre of slack for rounding to Float32.
+    centreRadius[key]=Math.sqrt(centre)+.01
     ceiling[key]=high;floor[key]=low;reachXZ[key]=r
   }
   const thickets=new Map<Copse,{plants:Plant[],used:number}>()
@@ -255,20 +273,20 @@ export async function makeGrove(flora:Flora,island?:Island){
       if(m?.hidden)return
       const dx=x-(m??p).x,dz=z-(m??p).z,d2=dx*dx+dz*dz
       const shrub=p.index>=7
-      const end=(shrub?shrubRange:range)*(.913+p.warmth*.087)
+      const end=endDistance(shrub?shrubRange:range,p)
       if(d2>=end*end)return
       const d=Math.sqrt(d2)
-      const swap=m?Math.max(126,165*scale):(shrub?shrubDetail:treeDetail)*(.81+.19*p.scale)
-      const reach=view&&!m&&d<swap*1.12?swap*(1+.1*view.aim(-dx,-dz,d)):swap
+      const swap=m?Math.max(126,165*scale):detailDistance(shrub?shrubDetail:treeDetail,p)
+      const reach=view&&!m&&d<swap*focusLimit?swap*(1+.1*view.aim(-dx,-dz,d)):swap
       const real=ease((reach-d)/(.23*reach))
       if(view&&!m){
         const tree=metadata[p.index]
-        const h=tree.top*p.scale*(1.09-.15*p.warmth),low=tree.bottom*p.scale*1.1
-        const width=tree.radius*p.scale*(.92+.19*p.warmth)+.55
+        const h=crownHeight(tree,p),low=crownBase(tree,p)
+        const width=crownRadius(tree,p)+crownPadding
         const half=(h-low)*.5
         bounds.center.set(p.x,p.y+low+half,p.z)
-        bounds.radius=Math.sqrt(half*half+width*width)+.55
-        const shown=frustum.intersectsSphere(bounds)&&(clear||!view.hidden(p.x,p.y+h+.55,p.z,width))
+        bounds.radius=Math.sqrt(half*half+width*width)+crownPadding
+        const shown=frustum.intersectsSphere(bounds)&&(clear||!view.hidden(p.x,p.y+h+crownPadding,p.z,width))
         if(!shown){
           if(real>0&&projectedCrown(p)&&view.casts(bounds.center,bounds.radius))depth[p.index].include(p,real,0,0,1,camera.position)
           return
@@ -277,7 +295,7 @@ export async function makeGrove(flora:Flora,island?:Island){
           near[p.index].include(p,real,dx,dz,d,camera.position)
           if(view.withinMap(bounds.center,bounds.radius))depth[p.index].include(p,real,0,0,1,camera.position)
         }
-        if(real<1)far[p.index].include(p,real+ease((d/end-.84)/.16),dx,dz,d,camera.position)
+        if(real<1)far[p.index].include(p,real+edgeFade(d,end),dx,dz,d,camera.position)
         return
       }
       if(real>0&&(m||projectedCrown(p))){
@@ -286,7 +304,22 @@ export async function makeGrove(flora:Flora,island?:Island){
         near[p.index].include(p,real,dx,dz,d,camera.position)
         depth[p.index].include(p,real,0,0,1,camera.position)
       }
-      if(real<1)far[p.index].include(p,real+ease((d/end-.84)/.16),dx,dz,d,camera.position)
+      if(real<1)far[p.index].include(p,real+edgeFade(d,end),dx,dz,d,camera.position)
+    }
+    // Every upright crown centre in this cell is inside the frustum.
+    // Partially obscured ridges still need a horizon test per tree.
+    function distant(p:Plant,clear:boolean){
+      if(p.motion){include(p);return}
+      const dx=x-p.x,dz=z-p.z,d2=dx*dx+dz*dz
+      const end=endDistance(range,p)
+      if(d2>=end*end)return
+      const d=Math.sqrt(d2)
+      if(d<detailDistance(treeDetail,p)*focusLimit){include(p,clear);return}
+      if(!clear&&view){
+        const tree=metadata[p.index]
+        if(view.hidden(p.x,p.y+crownHeight(tree,p)+crownPadding,p.z,crownRadius(tree,p)+crownPadding))return
+      }
+      far[p.index].include(p,edgeFade(d,end),dx,dz,d,camera.position)
     }
     const firstI=Math.max((x-range)>>6,0),lastI=Math.min((x+range)>>6,127)
     const firstJ=Math.max((z-range)>>6,0),lastJ=Math.min((z+range)>>6,143)
@@ -305,7 +338,13 @@ export async function makeGrove(flora:Flora,island?:Island){
           for(const p of cell.items)if(p.motion)include(p)
           continue
         }
-        for(const p of cell.items)if(p.index<7)include(p,status<0)
+        let inside=true
+        for(const plane of frustum.planes){
+          if(plane.distanceToPoint(bounds.center)<centreRadius[key]){inside=false;break}
+        }
+        if(inside){
+          for(const p of stems[key])distant(p,status<0)
+        }else for(const p of stems[key])include(p,status<0)
         continue
       }
       for(const p of cell.items)include(p)

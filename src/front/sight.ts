@@ -1,4 +1,4 @@
-import type {XYZ} from '../math'
+import {angle,type XYZ} from '../math'
 import type {Island} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
 import type {BattleContact,BattleExtra,BattleMaterial,BattlePlayer,BattleUnit,Side} from './battleTypes'
@@ -104,7 +104,10 @@ export class Sight {
       // rendered bones, which may be culled or a frame behind simulation.
       const stride=Math.min(1,(u.vx*u.vx+u.vz*u.vz)*.48)
       const lead=.11+.09*stride+.08*u.crouch,lateral=u.side==='human'?.055:0
-      const c=Math.cos(u.heading),s=Math.sin(u.heading)
+      // Same torso yaw as FootRig. The lead follows the shoulders during
+      // a turn, even while the lower body is still crossing the sight.
+      const shoulders=u.heading+.74*angle(u.aimHeading-u.heading)
+      const c=Math.cos(shoulders),s=Math.sin(shoulders)
       hx-=s*lead+c*lateral
       hz+=c*lead-s*lateral
       h-=.09*stride

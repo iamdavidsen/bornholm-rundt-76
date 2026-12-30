@@ -131,11 +131,11 @@ export class Footsteps {
       const sounded=prev.epoch===u.epoch&&prev.plant>=0&&contact>prev.plant
       prev.epoch=u.epoch
       prev.plant=contact
-      if(!sounded||(u.x-ear.x)**2+(u.z-ear.z)**2>21**2)continue
+      if(!sounded||(u.x-ear.x)**2+(u.z-ear.z)**2>21**2||!this.audio.available('world'))continue
       const d=Math.max(1,travel(u,ear))
       const {side,behind}=spatial(u,ear,d)
       const mass=u.kind==='brute'?1.52:u.kind==='heavy'?1.16:1
-      const level=.239*mass*(1-.54*u.crouch)*(1-ease((d-13)/8))/(1+(d/5)**1.39)
+      const level=(u.side===frame.player.side?.159:.239)*mass*(1-.54*u.crouch)*(1-ease((d-13)/8))/(1+(d/5)**1.39)
       if(level<.016)continue
       const shade=shadow(frame,ear,u,d,field)
       this.audio.play(at,this.sound(frame,u,contact%2===1),level*(1-.76*shade),
@@ -153,6 +153,8 @@ export class NearMiss {
   private next=0
   constructor(private audio:Arsenal){}
   frame(at:number,frame:CombatAudioFrame,ear:Ear){
+    let best=0,level=0,pan=0,sweep=0
+    let pass:BattleShot|undefined
     for(const s of frame.battle.shots){
       if(s.source===-1)continue
       let previous=this.tracks.get(s)
@@ -170,12 +172,18 @@ export class NearMiss {
       if(!miss)continue
       previous.passed=true
       if(at<this.next||travel(s.origin,ear)<4)continue
-      this.next=at+.094
-      const energy=s.kind==='drone'||s.kind==='hunter'||s.kind==='brute'||s.kind==='skimmer'
-      const pan=.79*miss.side, sweep=.44*miss.across
-      const level=(.174+.258*(1-ease(miss.distance/3.3)))*(s.side===frame.player.side?.55:1)
-      this.audio.play(at,energy?'streak':'pass',level,.867+.337*(s.id*.618%1),
-        clamp(pan-sweep,-.95,.95),0,'near',false,pan+sweep)
+      // Several lanes may cross the listener on one frame. A recycling
+      // slot belonging to an ally must not hide an incoming near miss.
+      const friendly=s.side===frame.player.side
+      const volume=(.174+.258*(1-ease(miss.distance/3.3)))*(friendly?.55:1)
+      const weight=volume+(friendly?0:.126)
+      if(weight<=best)continue
+      pass=s;best=weight;level=volume;pan=.79*miss.side;sweep=.44*miss.across
     }
+    if(!pass)return
+    this.next=at+.094
+    const energy=pass.kind==='drone'||pass.kind==='hunter'||pass.kind==='brute'||pass.kind==='skimmer'
+    this.audio.play(at,energy?'streak':'pass',level,.867+.337*(pass.id*.618%1),
+      clamp(pan-sweep,-.95,.95),0,'near',false,pan+sweep)
   }
 }

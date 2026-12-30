@@ -2,10 +2,11 @@ import {angle,distSq,type XYZ,type XZ} from '../math'
 import type {Network} from '../world/network'
 import type {Island} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
-import type {BattleExtra,BattlePlayer,BattlePose,BattleUnit} from './battleTypes'
+import type {BattlePoint,BattleExtra,BattlePlayer,BattlePose,BattleUnit} from './battleTypes'
 import {alive,kit,mid} from './armature'
 import {member,Combat,nobody,type Actor} from './combat'
 import {Sectors} from './sectors'
+import {report,search,type Report} from './search'
 import {Sight} from './sight'
 import {intercept} from './ballistics'
 import {approach,bearing,occupied,roll,turn,walk,type Group,type ParkedCar} from './movement'
@@ -29,8 +30,12 @@ const crowns=[
 export class Tactics extends Combat {
   readonly land:Sectors
   readonly squads:Group[]=[]
+  protected readonly rallies=new Map<number,Pick<BattlePoint,'owner'|'radius'|'x'|'y'|'z'|'contested'>>()
+  protected heard?:Report
   private focus={x:0,y:0,z:0}
-  private readonly traffic:(Actor|ParkedCar)[]=[]
+  private readonly traffic:Actor[]=[]
+  private readonly scan:Actor[]=[]
+  private attention=0
   private readonly car:ParkedCar={kind:'car',state:'parked',vehicle:true,side:'human',
     heading:0,radius:0,length:0,pace:0,x:0,z:0}
   constructor(island:Island,net:Network,obstacles:Obstacles,seed:number){
@@ -41,16 +46,22 @@ export class Tactics extends Combat {
 
   /** Refresh the coasting car's footprint without making it a combatant,
    * changing unit ids or saving a second copy of the player's vehicle. */
-  private bodies(){
-    const {units,traffic,car}=this
+  private bodies(u:Actor){
+    const {traffic,car}=this
+    const units=this.indexed?this.grid.near(u.x,u.z,u.vehicle?86:25,traffic):this.units
     const a=this.extra.find(v=>v.box&&!v.airborne&&v.radius>0)
     if(!a?.box)return units
     car.x=a.x;car.z=a.z;car.heading=a.box.heading;car.side=a.side
     car.radius=a.box.width*.5;car.length=a.box.length
-    traffic.length=units.length+1
-    for(let i=0;i<units.length;i++)traffic[i]=units[i]
-    traffic[units.length]=car
-    return traffic
+    const bodies:(Actor|ParkedCar)[]=this.indexed?units:units.slice()
+    bodies.push(car)
+    return bodies
+  }
+
+  override emit(kind:'fire'|'reload',at:XYZ,weapon:string,end?:XYZ,size=1,source=-1){
+    super.emit(kind,at,weapon,end,size,source)
+    if(kind==='fire'&&source===-1&&this.player?.ride==='foot')
+      this.heard=report(this.player.side,at,weapon,this.time)
   }
 
   protected bring(u:Actor,p:BattlePose){
@@ -74,7 +85,7 @@ export class Tactics extends Combat {
     for(const id of group.members){
       const u=this.units[id]
       if(u.carrier!==lead.id||u.hp<=0)continue
-      bodies??=this.bodies()
+      bodies??=this.bodies(lead)
       const side=id%2?1:-1
       const wanted=lead.heading+side*(1.73+.33*(id%3))
       for(let j=0;j<12;j++){
@@ -95,7 +106,7 @@ export class Tactics extends Combat {
       const {x,z,vx=0,vy=0,vz=0}=t
       return intercept({x:u.x,y:u.y+k.up,z:u.z},{x,y,z,vx,vy,vz},k.speed,1.58)
     }
-    const delay=Math.min(1.64,range/k.speed)*(flier?.95:.63)
+    const delay=Math.min(1.64,range/k.speed)*(flier?.95:u.target===-1?this.opposition.lead:.63)
     const focus=this.focus
     focus.x=t.x+(t.vx??0)*delay
     focus.y=y+(t.vy??0)*delay
@@ -157,14 +168,19 @@ export class Tactics extends Combat {
       const kind='kind' in a?a.kind:'ride' in a?a.ride:undefined
       const duel=(u.kind==='tank'||manta)&&d<76**2&&(kind==='tank'||kind==='skimmer')
       const returning=duel&&(recent||'target' in a&&a.target===u.id)
-      const rank=d*favour*(returning?.28:1)*(flying?.061:rescuing?.45:1)
+      // Distribute fire across the fighting line. An exposed player
+      // without backup is still a valid target for the entire squad.
+      const pressure=id!==-1||recent?1:player?.ride==='foot'?1+Math.max(0,this.attention-2)*1.8:
+        player?.ride==='car'?3.5+this.attention*4:
+        kind==='tank'||kind==='skimmer'||kind==='aa'?1+Math.max(0,this.attention-3)*.65:1
+      const rank=d*favour*(returning?.28:1)*(flying?.061:rescuing?.45:1)*pressure*(id===-1?this.opposition.priority:1)
       if(rank>=best)return
       const point=this.focus;point.x=a.x;point.z=a.z;point.y=altitude(a)
       if(!this.clearLine(eye,point,u.id,id))return
       if(id===-1&&player&&this.screened(u,player))return
       best=rank;enemy=id;epoch='epoch' in a?a.epoch??0:0
     }
-    for(const a of this.units){
+    for(const a of this.grid.near(u.x,u.z,vision,this.scan)){
       if(a.side===u.side||Math.abs(a.x-u.x)>vision||Math.abs(a.z-u.z)>vision)continue
       inspect(a,a.id)
     }
@@ -173,7 +189,9 @@ export class Tactics extends Combat {
     // AA can break off to engage a plane. Mantas screen their troops first.
     if(aa||manta&&enemy===nobody){
       if(player&&pilot)inspect(player,-1)
-      for(const e of this.extra)if(e.airborne)inspect(e,e.id)
+      // Interceptors take priority over a passing supply flight. A
+      // pilot or infantry rocket can draw supporting fire onto a lift.
+      for(const e of this.extra)if(e.airborne&&(!e.transport||(e.defence?.hull??1)<.7))inspect(e,e.id)
     }
     if(enemy!==nobody){
       if(enemy!==u.target||u.seenEpoch!==epoch){
@@ -181,11 +199,17 @@ export class Tactics extends Combat {
         // soldier. Renewed peeks and crews already under fire stay fast.
         const surprise=u.vehicle&&enemy===-1&&player?.ride==='foot'&&distSq(u,player)<52**2&&
           this.time-u.lastSeen>1&&this.time-u.hitAt>.8
-        u.nextShot=Math.max(u.nextShot,this.time+(surprise?.98:u.vehicle?.42:.25)+this.random()*.45)
+        // Track the crossing path of a speeding car before opening
+        // fire. Taking cover or breaking contact forces a fresh lead.
+        const crossing=enemy===-1&&player?.ride==='car'&&Math.hypot(player.vx??0,player.vz??0)>12
+        const reaction=enemy===-1&&!crossing?this.opposition.reaction:1
+        u.nextShot=Math.max(u.nextShot,this.time+(crossing?1.18:surprise?.98:u.vehicle?.42:.25)*reaction+this.random()*.45*reaction)
         u.exposed=this.time
       }
       u.seenEpoch=epoch;u.lastSeen=this.time
     }
+    if(u.target===-1)this.attention--
+    if(enemy===-1)this.attention++
     u.target=enemy
     u.readAt=this.time+(near?.13:.34)*(1+this.random()*.65)
   }
@@ -210,7 +234,7 @@ export class Tactics extends Combat {
   }
 
   private movement(u:Actor,group:Group,target:Target|undefined,running:boolean){
-    const goal=this.points[group.point],d=distSq(u,goal),now=this.time
+    const goal=this.rallies.get(group.id)??this.points[group.point],d=distSq(u,goal),now=this.time
     const vehicle=this.units[group.transport]
     if(group.boardAt>now&&vehicle?.hp>0&&vehicle.squad===group.id){
       if(distSq(u,vehicle)<5.9**2){this.ride(u,vehicle);return}
@@ -230,6 +254,8 @@ export class Tactics extends Combat {
       u.toX=a.x+r*Math.sin(az);u.toZ=a.z-r*Math.cos(az)
       u.stopAt=0;u.wantDuck=0;return
     }
+    if(this.heard&&this.rallies.has(group.id)&&(!target||u.target>=0&&distSq(u,target)>25**2)&&
+        search(this.land,u,group,this.heard,now))return
     if(group.from!==group.point&&d>104**2){
       // If the transport catches its own lead infantry on an open road,
       // board again instead of walking in front of the hull for kilometres.
@@ -264,7 +290,8 @@ export class Tactics extends Combat {
 
   protected stepUnits(){
     const units=this.units,time=this.time,player=this.player
-    const bodies=this.bodies()
+    this.attention=0
+    for(const a of units)if(a.target===-1&&alive(a))this.attention++
     const pace=player?.ride==='foot'&&player.hp>0?Math.hypot(player.vx??0,player.vz??0):0
     for(const u of units){
       if(u.hp<=0||u.state==='parked'||u.state==='mounted')continue
@@ -274,6 +301,7 @@ export class Tactics extends Combat {
       const dt=time-u.moveAt
       if(dt<1e-7||!near&&dt<(d<620**2?.047:.103))continue
       u.moveAt=time
+      const bodies=this.bodies(u)
       const scan=u.readAt<=time
       if(scan)this.observe(u,near)
       const a=this.actor(u.target)
@@ -284,14 +312,16 @@ export class Tactics extends Combat {
         if(group&&group.from!==group.point){
           const line=this.land.path(group.from,group.point,group.previous)
           const ground=target&&!airborne(target)?target:undefined
-          if(u.routeS>line.at(-1)!.s-112||ground&&distSq(u,ground)<109**2)this.unload(u,bodies)
+          const camp=this.rallies.get(group.id)
+          const remaining=camp?Math.sqrt(distSq(u,camp)):line.at(-1)!.s-u.routeS
+          if(remaining<112||ground&&distSq(u,ground)<109**2)this.unload(u,bodies)
           // A 30 m gap leaves the lead soldier alone around a blind bend.
           // Near a hostile flag keep 10 m plus braking distance at 9 m/s².
           const point=this.points[group.point]
           const pushing=group.escort&&player?.side===u.side&&player.hp>0&&player.ride==='foot'&&
             (point.owner!==u.side||point.contested)&&distSq(player,point)<(point.radius+20)**2
           const gap=pushing?10+u.pace*u.pace/18:30
-          const stopping=group.boardAt>time||group.escort&&player?.side===u.side&&d<gap**2||
+          const stopping=!!camp&&remaining<24||group.boardAt>time||group.escort&&player?.side===u.side&&d<gap**2||
             !!ground&&distSq(u,ground)<93**2&&time-u.exposed<2.8
           roll(this.land,bodies,player,u,line,time,dt,stopping)
         }
@@ -313,7 +343,8 @@ export class Tactics extends Combat {
       const yaw=aim?bearing(u,aim):u.vehicle?u.heading:facing
       const pitch=aim?Math.atan2(aim.y-u.y-k.up+u.crouch*k.duck,Math.sqrt(distSq(aim,u))):.01
       const elevated=u.kind==='skimmer'&&pitch>1.15
-      u.aimHeading=turn(u.aimHeading,yaw,(u.kind==='tank'?1.45:u.vehicle?3.1:5.7)*dt)
+      const tracking=u.target===-1&&player?.ride==='car'
+      u.aimHeading=turn(u.aimHeading,yaw,(u.kind==='tank'?1.45:u.vehicle?3.1:tracking?2.45:5.7)*dt)
       u.aimPitch=turn(u.aimPitch,elevated?1.15:pitch,dt*(u.vehicle?1.85:5))
       if(!u.vehicle)u.heading=turn(u.heading,aim?u.aimHeading:facing,dt*5.2)
       if(aim&&!elevated&&Math.abs(angle(u.aimHeading-yaw))<.08&&Math.abs(pitch-u.aimPitch)<.09){

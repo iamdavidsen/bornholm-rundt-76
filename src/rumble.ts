@@ -1,6 +1,6 @@
 import type {Car} from './drive/physics'
 
-const road=1,slide=2,kerb=3,shift=4,landing=5,impact=6
+const road=1,slide=2,kerb=3,shift=4,landing=5,impact=6,shot=7
 const limit=(v:number)=>Math.max(0,Math.min(1,v))
 const ignore=()=>{}
 function dual(pad:Gamepad) {
@@ -156,9 +156,10 @@ export class Rumble {
     }
   }
 
-  /** Only the pad driving the car is eligible. A neutral pad can feel
-   * a landing or collision for four seconds after a pedal is released. */
-  flush(pad:Gamepad|null|undefined,strength:number,now:number,active:boolean) {
+  /** Only the active pad is eligible. A neutral driving pad can feel
+   * a landing or collision for four seconds after a pedal is released.
+   * Infantry supplies a single normalized recoil impulse per picture. */
+  flush(pad:Gamepad|null|undefined,strength:number,now:number,active:boolean,recoil=0) {
     const motor=pad&&strength>0&&Number.isFinite(strength)&&Number.isFinite(now)?dual(pad):undefined
     if(!pad||!motor||this.failed.has(motor)){this.stop();return}
     if(motor!==this.motor||pad.index!==this.index||pad.id!==this.id||now<this.clock||now-this.clock>250){
@@ -172,6 +173,10 @@ export class Rumble {
     if(active)this.coast=now+4000
     else if(now>=this.coast){this.stop();return}
     if(now>=this.end)this.playing=false
+    if(active&&recoil>0){
+      const kick=limit(recoil)
+      this.pulse(shot,.095+.52*kick,.216+.241*kick,21+kick*59)
+    }
     const kind=this.kind
     this.kind=0
     if(!active||this.air){
@@ -182,7 +187,7 @@ export class Rumble {
     const duration=Math.round(this.ms),gain=limit(strength)
     if(!Number.isFinite(this.strong+this.weak+duration))return
     this.end=now+duration
-    this.after=this.end+(kind>=landing?112:kind===kerb?26:56)
+    this.after=this.end+(kind===shot?21:kind>=landing?112:kind===kerb?26:56)
     this.last=kind
     this.playing=true
     const command=++this.command

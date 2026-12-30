@@ -102,7 +102,11 @@ export function shadow(frame:CombatAudioFrame,ear:Ear,origin:XYZ,d:number,field?
   return Math.max(hill,wall)
 }
 
-const rank={world:0,distant:.54,near:1,seat:1.13,hands:2,feedback:3}
+const rank={world:0,distant:.087,incoming:.894,near:1,seat:1.13,hands:2,feedback:3}
+export type FieldLane='world'|'distant'|'incoming'
+// Leave space for a report from another sector and two immediate
+// threats. All three still draw from the same refill rate.
+const required:Record<FieldLane,number>={world:4,distant:3,incoming:1}
 interface Strike {
   node:AudioBufferSourceNode
   level:GainNode
@@ -132,23 +136,24 @@ export class Arsenal {
     for(const s of this.strikes)if(s.end>at)this.strikes[n++]=s
     this.strikes.length=n
   }
+  available(lane:FieldLane){return this.allowance>=required[lane]}
+  get pressure(){return clamp((6-this.allowance)/2.5,0,1)}
   play(at:number,clip:Clip|'hatch',level:number,pitch=1,side=0,hz=0,lane:keyof typeof rank='world',mechanical=false,tail?:number) {
     const hatch=clip==='hatch'
     const bank=hatch?this.chassis:this.bank
-    if(!bank||level<.011||(lane==='world'&&this.allowance<1))return
+    const field=lane==='world'||lane==='distant'||lane==='incoming'
+    if(!bank||level<.011||field&&!this.available(lane))return false
     const weight=rank[lane]+Math.min(.99,level)
     if(this.strikes.length>=28){
       let victim=0
       for(let j=1;j<this.strikes.length;j++)
         if(this.strikes[j].rank<this.strikes[victim].rank)victim=j
-      if(this.strikes[victim].rank>=weight)return
+      if(this.strikes[victim].rank>=weight)return false
       retire(this.strikes[victim],this.last)
       this.strikes.splice(victim,1)
     }
-    // The distant cadence is already limited by propagation. Let
-    // it borrow the next world strike when close fire fills the mix.
-    if(lane==='world'||lane==='distant')this.allowance--
-    const outside=lane==='world'||lane==='distant'||clip==='pass'||clip==='streak'
+    if(field)this.allowance--
+    const outside=field||clip==='pass'||clip==='streak'
     const bus=lane==='feedback'?this.stage.world:outside?this.exterior:this.stage.motor
     const head=pan(bus,side)
     if(tail!==undefined)head.pan.setTargetAtTime(clamp(tail,-.95,.95),at+.006,.021)
@@ -162,6 +167,7 @@ export class Arsenal {
     const end=at+length/rate/pitch
     node.stop(end)
     this.strikes.push({node,level:amp,end,rank:weight,scope:mechanical?'hands':lane==='seat'?'seat':'free'})
+    return true
   }
   cancel(at:number,scope:'hands'|'seat'|'all'='hands') {
     let n=0

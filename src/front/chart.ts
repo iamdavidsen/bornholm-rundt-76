@@ -8,6 +8,7 @@ import {stations} from '../race/airspace'
 import {carrier,frigate,destroyer,shipMark} from '../world/flotilla'
 import {sections} from './deck'
 import {act,shape} from './insignia'
+import {activity} from './intelligence'
 
 type Pen=CanvasRenderingContext2D
 const {min,max,cos,sin,abs}=Math
@@ -54,7 +55,7 @@ export const nearestPoint=(c:Campaign,p:XZ)=>{
 }
 export const available=(c:Campaign,side:Side,q:BattlePoint)=>c.war.canSpawn(side,q.id)
 
-function dot(g:Pen,x:number,y:number,r:number,fill:string,stroke?:string,width=1){
+function dot(g:Pen,x:number,y:number,r:number,fill:string|CanvasGradient,stroke?:string,width=1){
   g.beginPath();g.arc(x,y,r,0,TAU)
   g.fillStyle=fill;g.fill()
   if(stroke){g.strokeStyle=stroke;g.lineWidth=width;g.stroke()}
@@ -149,6 +150,7 @@ export class Survey {
   private lastK=0
   private coast=new Path2D()
   private regions:Path2D[]=[]
+  private links=new Map<number,Path2D>()
   private width=0
   private height=0
   private scale=0
@@ -213,12 +215,39 @@ export class Survey {
     for(const a of points)for(const id of a.links){
       if(a.id>=id)continue
       const b=points[id],chosen=a===active||b===active
-      g.beginPath();g.moveTo(a.x,a.z);g.lineTo(b.x,b.z)
-      g.lineWidth=(chosen?3.5:2.56)/k;g.strokeStyle='#00192394';g.stroke()
+      const key=a.id*100+b.id
+      let path=this.links.get(key)
+      if(!path){
+        path=new Path2D()
+        path.moveTo(a.x,a.z)
+        for(const v of c.war.land.path(a.id,b.id))path.lineTo(v.x,v.z)
+        path.lineTo(b.x,b.z)
+        this.links.set(key,path)
+      }
+      g.lineWidth=(chosen?3.4:2.3)/k;g.strokeStyle='#00192391';g.stroke(path)
       g.setLineDash([4/k,4/k])
-      g.lineWidth=(chosen?1.92:1.04)/k
-      g.strokeStyle=chosen?'#fdf6cfca':'#def9ff75';g.stroke()
+      g.lineWidth=(chosen?1.85:.95)/k
+      g.strokeStyle=chosen?'#fdf6cfca':'#def9ff75';g.stroke(path)
       g.setLineDash([])
+    }
+    // Indicate the intensity on both approaches, not just boots already
+    // inside the capture radius. Keep the centre clear for the map pins.
+    const areas=points.map(a=>activity(c.war,a))
+    for(const a of points){
+      const f=areas[a.id],push=c.war.offensive?.point===a.id
+      if(!push&&!(f.alien&&f.human))continue
+      const r=clamp(min(w,h)*.041,16,30)
+      const size=r+min(19,(f.alien+f.human)*.6)
+      const light=g.createRadialGradient(a.x,a.z,r*.65/k,a.x,a.z,size*1.63/k)
+      light.addColorStop(0,push?'#ffba3ee5':f.firing?'#ff954599':'#ffc16560')
+      light.addColorStop(1,'#c7590500')
+      dot(g,a.x,a.z,size*1.63/k,light)
+      if(push){
+        g.lineWidth=2.2/k;g.strokeStyle='#ffdc7f'
+        for(let i=0;i<4;i++){
+          g.beginPath();g.arc(a.x,a.z,(r+10)/k,TAU*i/4-.44,TAU*i/4+.44);g.stroke()
+        }
+      }
     }
     for(const flight of c.war.drops){
       g.beginPath();g.moveTo(flight.x,flight.z);g.lineTo(flight.destination.x,flight.destination.z)
@@ -236,7 +265,9 @@ export class Survey {
       const dx=to.x-group.x,dz=to.z-group.z
       if((dx*dx+dz*dz)*k*k<18**2)continue
       if(target)dot(g,group.x,group.z,10/k,'#23485980','#f8dea0',1.5/k)
-      arrow(g,group,Math.atan2(dx,-dz),5.35/k,col)
+      if(group.order==='patrol'){
+        dot(g,group.x,group.z,3.16/k,col,grain,.95/k)
+      }else arrow(g,group,Math.atan2(dx,-dz),5.35/k,col)
     }
     if(!orders&&active&&active.owner===side&&!active.contested){
       const front=c.frontFor({x:active.x,z:active.z,side},active)
@@ -263,13 +294,14 @@ export class Survey {
     el.innerHTML=points.map(q=>{
       const pos=this.loc(q),held=available(c,side,q)
       const owner=faction[q.owner],pick=q.id===focus
-      const pe=!tiny,align=pos.x>w*.71||q.id===4||q.id===1||q.id===12
+      const pe=!tiny,align=pos.x>w*.71||q.id===4||q.id===1||q.id===3||q.id===5||q.id===12
       const base=pe&&q.id===(side==='human'?3:10)&&(!orders||c.apron.stands[side==='human'?0:2].available)
       const plane=base?shape(side==='human'?'jet':'fighter'):''
-      const label=pe?`<span class="iw-pin-name${align?' west':''}">${q.name}${plane}</span>`:''
+      const sector=areas[q.id],hot=!!(sector.human&&sector.alien)
+      const label=pe?`<span class="iw-pin-name${align?' west':''}">${q.name}${plane}${hot?' <i class="iw-force">'+(sector.human+sector.alien)+'</i>':''}</span>`:''
       const pin=act('post-'+q.id,`<b>${q.label}</b>${label}`,
         'iw-pin'+(held||orders?' available':'')+(q.contested?' hot':''),pick,
-        q.name+' · '+owner+(q.contested?' · Contested':''))
+        q.name+' · '+owner+(q.contested?' · Contested':'')+' · '+sector.human+' Guard, '+sector.alien+' Choir within 220 m')
       return `<span class="iw-post" style="--post:${crest[q.owner]};left:${pos.x.toFixed(2)}px;top:${pos.y.toFixed(2)}px">${pin}</span>`
     }).join('')
     const width=1000*k
@@ -325,6 +357,16 @@ export class Survey {
       dot(g,dx,dy,q.radius*k,t+'26',t+'c8',1.4)
       dot(g,dx,dy,5.1,t,grain,1.3)
     }
+    for(const d of c.war.drops){
+      if(d.eta-c.time>8)continue
+      const x=(d.destination.x-p.x)*k,y=(d.destination.z-p.z)*k
+      if(x*x+y*y>radius*radius)continue
+      const col=crest[d.side]
+      if(c.war.command?.squad===d.squad)dot(g,x,y,11,'#23180833','#f8dea0',1.3)
+      const r=6+3*((d.eta-c.time)%1)
+      dot(g,x,y,r,col+'1a',col,1.3)
+      dot(g,x,y,2.4,col)
+    }
     for(const u of c.war.units){
       if(!u.hp||u.state==='aboard'||u.state==='mounted')continue
       const dx=(u.x-p.x)*k,dy=(u.z-p.z)*k
@@ -333,6 +375,7 @@ export class Survey {
         c.time-u.lastShot<2.1||(dx*dx+dy*dy)<(52*k)**2
       if(!lit)continue
       const t=u.state==='parked'?'#f9d996':crest[u.side]
+      if(a&&u.squad===c.war.command?.squad)dot(g,dx,dy,u.vehicle?7.4:4.7,'#23180833','#f8dea0',1.26)
       if(u.vehicle)arrow(g,{x:dx,z:dy},u.heading,5.71,t)
       else dot(g,dx,dy,a?2.36:2.67,t,'#111a22',1.03)
     }

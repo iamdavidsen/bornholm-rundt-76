@@ -2,7 +2,8 @@ import {mock,test} from 'node:test'
 import {strict as assert} from 'node:assert'
 import * as T from 'three/webgpu'
 import type {Campaign} from '../src/front/gameplay'
-import type {Side} from '../src/front/battleTypes'
+import type {BattleExtra,Side} from '../src/front/battleTypes'
+import {Airbridge,transportId} from '../src/front/airbridge'
 import type {Delivery} from '../src/front/delivery'
 import type {Transfer} from '../src/front/records'
 import {Airlift} from '../src/front/airlift'
@@ -177,4 +178,42 @@ test('camera culling preserves directional sound and bounds simultaneous reinfor
   assert.ok(lift.group.children.every(m=>!m.visible))
   lift.clear()
   assert.ok(meshes.every(m=>!m.visible&&m.count===0))
+})
+
+test('attackable lifts share the visible hull through approach, flare and touchdown',()=>{
+  for(const side of ['human','alien'] as const){
+    const {c,step,camera}=scene()
+    const drop=transfer(54,side),air=new Airbridge(),extra:BattleExtra[]=[]
+    const {war}=c
+    const front={get time(){return c.time},island:c.island,p:camera.position,war:Object.assign(war,{extra,
+      intercept:()=>{war.drops.length=0;return true}})} as unknown as Campaign
+    war.drops.push(drop)
+    camera.position.set(0,37,106)
+    camera.lookAt(0,41,0)
+    for(const t of [3.25,5.69,6.17,7.15,8.94]){
+      step(t)
+      extra.length=0
+      air.populate(front)
+      const [unit]=extra
+      assert.equal(unit.id,transportId+drop.squad)
+      assert.equal(unit.epoch,drop.id)
+      const mesh=show('transport')
+      assert.ok(at(mesh).distanceTo(new T.Vector3(unit.x,unit.y,unit.z))<.001)
+      const box=unit.box!
+      const rotation=new T.Quaternion().setFromEuler(new T.Euler(box.pitch,-box.heading,box.roll,'YXZ'))
+      const actual=new T.Quaternion().setFromRotationMatrix(mat(mesh))
+      assert.ok(rotation.angleTo(actual)<.001)
+      if(t===6.17)assert.equal(unit.hit(156),false)
+    }
+    const [craft]=extra
+    assert.equal(craft.defence!.hull,.5)
+    assert.equal(craft.hit(156),true)
+    assert.equal(craft.hit(156),false)
+    assert.equal(craft.radius,0)
+    step(8.95)
+    assert.equal(lift.audible.length,0)
+    assert.ok(lift.group.children.every(m=>!m.visible))
+    step(9.55)
+    assert.ok(lift.group.children.every(m=>!m.visible))
+  }
 })

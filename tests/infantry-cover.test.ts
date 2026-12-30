@@ -102,9 +102,9 @@ test('scoped shots follow the posed helmet through a stride and a crouch from ei
     p.deploy(enemy(u.side),'recon',{...at(32),heading:Math.PI})
     p.ads=1
     b.update(0,p)
-    for(const heading of [0,Math.PI/2,-Math.PI/2,Math.PI]){
+    for(const heading of [0,Math.PI/2,-Math.PI/2,Math.PI])for(const turn of [0,1.1,-2.4]){
       for(const crouch of [0,1])for(const speed of [0,kit[kind].pace*(crouch?.43:1)]){
-        Object.assign(u,at(0),{heading,aimHeading:heading,state:'aiming',hp:u.maxHp,died:-1,
+        Object.assign(u,at(0),{heading,aimHeading:heading+turn,state:'aiming',hp:u.maxHp,died:-1,
           crouch,vx:Math.sin(heading)*speed,vz:-Math.cos(heading)*speed,gait:.28})
         u.epoch++
         rig.pose(rows,0,u,shape,3,muzzle)
@@ -118,7 +118,7 @@ test('scoped shots follow the posed helmet through a stride and a crouch from ei
         gun.drawn=0
         gun.update(b,p,ball,{...still(),aim:true,fire:true},1/120)
         assert.equal(u.hp,Math.max(0,u.maxHp-gun.mag.profile.power*1.9),
-          [kind,heading,crouch,speed].join(' / '))
+          [kind,heading,turn,crouch,speed].join(' / '))
       }
     }
   }

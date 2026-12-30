@@ -75,6 +75,20 @@ try{
   await press('i')
   await phase('brief')
   await check('guard')
+  const difficulty=async(name,index)=>{
+    const choice=await page.evaluate(()=>{
+      const f=window.game.front
+      return [f.prefs.enemy,f.c.war.opposition.name,f.c.air.opposition.name]
+    })
+    assert.deepEqual(choice,[index,name,name])
+    if((await read()).phase==='settings')assert.ok((await page.locator('[data-iw="enemy"]').innerText()).toLowerCase().includes(name.toLowerCase()))
+  }
+  await press('o');await phase('settings')
+  await difficulty('Regular',1)
+  await select('enemy');await difficulty('Veteran',2);await check('settings')
+  await select('enemy');await difficulty('Recruit',0)
+  await select('enemy');await difficulty('Regular',1)
+  await select('back');await phase('brief')
   await press('t')
   await until(()=>window.game.front.plan.side==='alien')
   await check('choir')
@@ -318,9 +332,13 @@ try{
   await phase('closed')
   assert.equal((await read()).screen,'home')
   await page.goto(origin+'#invasion')
+  await phase('brief')
+  await press('o');await phase('settings')
+  await select('enemy');await difficulty('Veteran',2)
   await page.reload()
   await phase('brief')
   await check('resumed')
+  await difficulty('Veteran',2)
   assert.equal((await read()).side,'human')
   assert.ok((await read()).time>=viaPad.time)
   await select('back')

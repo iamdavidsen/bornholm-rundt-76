@@ -4,6 +4,8 @@ import {readFileSync} from 'node:fs'
 import * as T from 'three/webgpu'
 import {makeGrove,tiltedTree} from '../src/render/grove'
 import {Timber} from '../src/render/mirror'
+import {Visibility} from '../src/render/visibility'
+import {DEPTH,PITCH,STRIDE} from '../src/world/terrain'
 import type {Plant,Flora} from '../src/world/flora'
 
 const up=new T.Vector3(0,1,0)
@@ -110,6 +112,69 @@ test('bark, leaves, distant crowns and mirror share knockdown. Reused slots are 
   update(23)
   assert.equal(mirror.mesh.visible,false)
   assert.equal(trunk.visible,false)
+})
+
+test('enclosed distant crowns match individual draws, including fades, impacts and partial visibility',async t=>{
+  t.mock.method(T.TextureLoader.prototype,'loadAsync',async()=>new T.Texture())
+  t.mock.method(globalThis,'fetch',async(path:string)=>new Response(readFileSync(new URL('../public/'+path,import.meta.url))))
+  const west={...tree(),x:x-28},east={...tree(),x:x+28,warmth:.95}
+  const items=[west,{...tree(),index:7},east]
+  const grove=await makeGrove(new Map([[6+6*128,{x,y:4,z,items}]]))
+  const mesh=(part:string)=>grove.group.getObjectByName('beech0 · '+part) as T.InstancedMesh
+  const far=mesh('crown'),near=mesh('bark'),shadow=mesh('trunk shadow')
+  const camera=new T.PerspectiveCamera(54,16/9,.08,1800),individual=camera.clone()
+  const sun=new T.DirectionalLight()
+  const view=new Visibility({height:()=>0,elevation:new Int16Array(STRIDE*(1+DEPTH/PITCH))},[])
+  view.occlusion=false
+  const rows=()=>({
+    matrices:far.instanceMatrix.array.slice(0,far.count*16),
+    tint:far.instanceColor?.array.slice(0,far.count*3),
+    fade:far.geometry.getAttribute('forest').array.slice(0,far.count*2),
+    bark:near.instanceMatrix.array.slice(0,near.count*16),shadow:shadow.visible
+  })
+  function draw(){
+    view.begin(camera,sun,1)
+    grove.update(camera,1)
+  }
+  function compare(d:number){
+    // The second camera has no active visibility pass. Both crowns fit
+    // in the view, so its ordinary per-plant rows must be identical.
+    camera.position.set(x,5,z+d)
+    individual.position.copy(camera.position)
+    grove.update(individual,1)
+    const expected=rows()
+    draw()
+    assert.deepEqual(rows(),expected)
+  }
+  compare(1090)
+  assert.equal(far.count,2)
+  assert.ok(rows().fade[0]>0&&rows().fade[0]<1)
+  compare(1170)
+  assert.equal(far.count,1)
+  assert.equal(rows().matrices[12],east.x)
+  west.motion={...pose(new T.Quaternion()),z:z+480}
+  compare(500)
+  assert.equal(near.count,1)
+  assert.ok(shadow.visible)
+  west.motion.hidden=true
+  compare(500)
+  assert.ok(!near.visible&&!shadow.visible)
+  west.motion=undefined
+  compare(500)
+  assert.equal(far.count,2)
+
+  // The left plane crosses the cell, leaving only its eastern crown.
+  camera.position.x+=500*camera.aspect*Math.tan(camera.fov*Math.PI/360)
+  draw()
+  assert.equal(far.count,1)
+  assert.equal(rows().matrices[12],east.x)
+  camera.position.x=x
+  view.occlusion=true
+  t.mock.method(view.horizon,'enclosure',()=>0)
+  t.mock.method(view.horizon,'hidden',(px:number)=>px>x)
+  draw()
+  assert.equal(far.count,1)
+  assert.equal(rows().matrices[12],west.x)
 })
 
 test('fine foliage splits coverage from lighting only on large targets',async t=>{

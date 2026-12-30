@@ -88,7 +88,10 @@ function reduce(name,lod) {
     for(const [key,details] of buckets) {
         let ids=Uint32Array.from(details)
         const group=Math.floor(key/100)
-        const scale=factor(name,lod,group)
+        // The small crown glass quads are separate panes. Collapsing
+        // even one edge exposes a triangular hole in the sash.
+        const glazing=key%100===9
+        const scale=glazing?1:factor(name,lod,group)
         if(scale<1&&details.length>66) {
             const goal=Math.max(24,Math.round(scale*details.length/3)*3)
             const surface=group===3

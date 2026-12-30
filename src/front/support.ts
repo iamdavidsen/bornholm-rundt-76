@@ -12,7 +12,7 @@ export interface SupportTrail {
 }
 interface Round extends SupportTrail {
   sourceEpoch:number;targetEpoch:number;last:number
-  vx:number;vy:number;vz:number;spent:boolean
+  vx:number;vy:number;vz:number;power:number;spent:boolean
 }
 interface Call {
   side:Side;target:number;epoch:number;requested:number;next:number
@@ -30,6 +30,9 @@ const count=5,span=.083,speed=565,cooldown=34
  * fire, a newly occupied seat or cover can interrupt the pass. */
 export class AirSupport {
   private call?:Call
+  private strafe?:Call
+  private scanAt=0
+  private wing:Side='human'
   private next={human:0,alien:0}
   private pass=0
   private serial=0
@@ -39,7 +42,7 @@ export class AirSupport {
   get trails():readonly SupportTrail[]{return this.rounds}
   get target(){return this.call?.target??-2}
   readyIn(side:Side){return Math.max(0,this.next[side]-this.war.time)}
-  clear(){this.call=undefined;this.rounds.length=0}
+  clear(){this.call=this.strafe=undefined;this.rounds.length=0;this.scanAt=0}
 
   /** Cooldowns belong to the team on the battle clock. A resumed
    * deployment has new aircraft, so never restore a call or its shots. */
@@ -62,12 +65,12 @@ export class AirSupport {
   private present(source:number,epoch:number,side:Side){
     return this.war.extra.some(a=>a.id===source&&a.epoch===epoch&&a.side===side&&a.radius>0)
   }
-  private opening(p:BattlePlayer,u:BattleUnit){
+  private opening(p:BattlePlayer,u:BattleUnit,side=p.side){
     let best=-Infinity,choice:Craft|undefined
     const a=p.aimHeading??p.heading,s=Math.sin(a),c=Math.cos(a)
     const centre={x:u.x,y:mid(u),z:u.z}
     for(const f of this.air.aircraft){
-      if(f.alien!==(p.side==='alien')||f.kind==='anvil'||!f.engaged||f.remaining||f.evadeAt>this.air.time)continue
+      if(f.alien!==(side==='alien')||f.kind==='anvil'||!f.engaged||f.remaining||f.evadeAt>this.air.time)continue
       const x=u.x-f.x,y=centre.y-f.y,z=u.z-f.z
       const d=Math.hypot(x,y,z)
       if(y>-16||d<128||d>545||f.speed<5)continue
@@ -77,7 +80,7 @@ export class AirSupport {
       const frame=(dx*s-dz*c)/Math.max(1,Math.hypot(dx,dz,f.y-p.y))
       const weight=alignment+frame*.13-Math.abs(d-304)*.00035
       const source=aircraftId+f.id
-      if(weight<=best||!this.present(source,f.epoch,p.side))continue
+      if(weight<=best||!this.present(source,f.epoch,side))continue
       if(this.war.trace(f,centre,source)?.target!==u.id)continue
       best=weight;choice=f
     }
@@ -99,7 +102,7 @@ export class AirSupport {
     const flight=Math.hypot(x,y,z)/speed
     this.rounds.push({id:++this.serial,pass:this.pass,from,to:{...from},source,sourceEpoch:q.airEpoch,
       target:q.target,targetEpoch:q.epoch,side:q.side,time:b.time,last:b.time,duration:flight+.04,
-      vx:x/flight,vy:y/flight,vz:z/flight,spent:false})
+      vx:x/flight,vy:y/flight,vz:z/flight,power:q===this.call?26:19,spent:false})
     f.fireAt=this.air.time
     b.emit('fire',from,weapon(q.side),aim,1.24,source)
     q.next=b.time+span;q.fired++
@@ -127,10 +130,43 @@ export class AirSupport {
         // An intervening actor physically blocks the strike. The player
         // and bystanders are never substitute targets, even on a hijack.
         if(hit.target===r.target&&hit.epoch===r.targetEpoch&&active(b.units[r.target],r.side))
-          b.impact(hit,26,weapon(r.side),r.source)
+          b.impact(hit,r.power,weapon(r.side),r.source)
         else if(hit.target===-2)b.impact(hit,0,weapon(r.side),r.source)
       }else if(now>=r.time+r.duration)r.spent=true
     }
+  }
+
+  /** While the spotter is silent, alternating low passes support the
+   * local armour battle. Prioritise active guns. A marked target takes
+   * priority and never spends its team's charge on an automatic pass. */
+  private cover(p:BattlePlayer){
+    const b=this.war
+    if(b.time<this.scanAt||this.air.mode!==2||this.air.time<2.1)return
+    if(!this.strafe){
+      const side=this.wing
+      this.wing=side==='human'?'alien':'human'
+      this.scanAt=b.time+.28
+      let best=Infinity,choice:BattleUnit|undefined
+      for(const u of b.units){
+        if(!active(u,side))continue
+        const d=distSq(p,u)
+        if(d>520**2)continue
+        const score=d*(b.time-u.lastShot<4?.53:1)*(u.kind==='aa'?.78:1)
+        if(score<best){best=score;choice=u}
+      }
+      if(!choice)return
+      const f=this.opening(p,choice,side)
+      if(!f)return
+      f.nextFire=Math.max(f.nextFire,this.air.time+.56)
+      this.strafe={side,target:choice.id,epoch:choice.epoch,requested:b.time,next:b.time,
+        aircraft:f,airEpoch:f.epoch,fired:0}
+      this.pass++
+    }
+    const q=this.strafe,u=b.units[q.target]
+    if(!active(u,q.side)||u.epoch!==q.epoch||!this.send(q,u,q.aircraft!)||q.fired===count){
+      this.strafe=undefined
+      this.scanAt=b.time+3.45
+    }else this.scanAt=q.next
   }
 
   /** Tick after aircraft proxies refresh. The Battle clock also stops
@@ -138,7 +174,8 @@ export class AirSupport {
   update(p:BattlePlayer):'inbound'|'missed'|undefined{
     if(this.rounds.length)this.advance()
     const q=this.call
-    if(!q)return
+    if(!q){this.cover(p);return}
+    this.strafe=undefined
     const b=this.war,u=b.units[q.target]
     if(!active(u,q.side)||u.epoch!==q.epoch||p.side!==q.side||!playerGround(p)){
       this.call=undefined;return

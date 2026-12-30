@@ -359,7 +359,7 @@ export class Airspace {
     }
     return true
   }
-  private scramble(f:Craft,p:Listener){
+  protected scramble(f:Craft,p:Listener){
     const {time:t,gate:g}=this
     if(f.respawn>t)return
     if(f.origin!=='gate'){
@@ -425,7 +425,7 @@ export class Airspace {
       if(score<best){best=score;f.pursuit=o}
     }
   }
-  private fly(f:Craft,dt:number){
+  protected fly(f:Craft,dt:number){
     const t=this.time,big=f.kind==='anvil',fast=f.kind==='talon',age=t-f.since
     let yaw=f.heading,alt=f.y,speed=f.speed,roll=0
     const toCentre=distance(f,this.focus)
@@ -473,6 +473,12 @@ export class Airspace {
         }
       }
     }
+    this.steer(f,dt,yaw,alt,speed,roll,toCentre)
+  }
+  /** Shared flight envelope for the air show and the playable squadrons.
+   * Orders change the desired path, never a craft's position or velocity. */
+  protected steer(f:Craft,dt:number,yaw:number,alt:number,speed:number,roll:number,toCentre:number){
+    const t=this.time,big=f.kind==='anvil',fast=f.kind==='talon'
     const turn=angle(yaw-f.heading)
     // Bank into a turn, limit curvature at high speed, use the roll to
     // drive heading. Talons can snap-roll, the heavy Anvil pivots slowly.
@@ -523,7 +529,7 @@ export class Airspace {
     }
     return picked
   }
-  private weapons(f:Craft){
+  protected weapons(f:Craft,gunOnly?:Craft){
     const t=this.time
     if(t<f.nextFire||t-f.born<.9||distSq(f,this.reference)>875**2)return
     const big=f.kind==='anvil',r=this.pick
@@ -536,14 +542,14 @@ export class Airspace {
     }else{
       target=this.find(f,big?830:608,big?122:84)
       if(!target){f.nextFire=t+.225;return}
-      if(!f.alien&&this.ignition<=t&&distSq(f,target)>125**2){
+      if(target!==gunOnly&&!f.alien&&this.ignition<=t&&distSq(f,target)>125**2){
         const attach=f.mark((r()<.5?1:-1)*3.11,-1.7,-.51,this.barrel)
-        this.fire('missile',attach,target)
+        this.fire('missile',attach,target,f)
         this.ignition=t+2.25+r()*2.13;f.nextFire=t+2.95;return
       }
-      if(f.alien&&this.threat<=t&&distSq(f,target)>98**2&&(big||r()<.45)){
+      if(target!==gunOnly&&f.alien&&this.threat<=t&&distSq(f,target)>98**2&&(big||r()<.45)){
         const attach=f.mark(big?(r()<.5?17.5:-17.5):0,big?66:4.3,big?-3.52:0,this.barrel)
-        this.fire('pulse',attach,target)
+        this.fire('pulse',attach,target,f)
         this.threat=t+3.41+r()*2.3;f.nextFire=t+3.42;return
       }
       if(big||distSq(f,target)>429**2){f.nextFire=t+.36;return}
@@ -552,12 +558,12 @@ export class Airspace {
     }
     const side=f.kind==='lark'?-1.08:f.kind==='mako'?.87:f.kind==='talon'?(f.remaining%2?1.86:-1.86):0
     const gun=f.mark(side,f.alien?4.81:2.25,f.kind==='lark'?.51:f.kind==='mako'?-.5:0,this.barrel)
-    this.fire(f.alien?'plasma':'gun',gun,target)
+    this.fire(f.alien?'plasma':'gun',gun,target,f)
     f.fireAt=t;f.remaining--;f.nextFire=t+(f.remaining?(f.alien?.157:.074):2.32+r()*2.75)
   }
   /** Ground crews pass through the original target reference. A shot
    * belongs to that life, so a late rocket never follows a respawn. */
-  readonly fire=(kind:Weapon,origin:XYZ,aim:XYZ)=>{
+  readonly fire=(kind:Weapon,origin:XYZ,aim:XYZ,source?:Craft)=>{
     if(this.mode!==2||!(aim instanceof Craft)||!aim.engaged)return
     const t=this.time
     if(kind==='sam'&&this.shots.some(s=>s.live&&s.kind==='sam'&&t-s.born<1.38))return
@@ -580,15 +586,18 @@ export class Airspace {
     const scale=s.speed/Math.max(.0001,Math.hypot(x,y+up,z))
     s.vx=x*scale;s.vy=(y+up)*scale;s.vz=z*scale
     s.end=t+(guided?clamp(flight*1.73+.83,1.23,5.25):flight*(kind==='tank'?1.04:1.13)+.061)
-    if(guided){
-      if(s.guided)this.stats.rockets++
-      if(aim.id>=0&&aim.kind!=='anvil'&&r()<(kind==='pulse'?.44:.29)){
-        aim.evadeSide=r()<.5?1:-1;aim.evadeAt=t+1.01
-        this.impact(aim,'flare',aim.alien?.5:.79,aim)
-        s.spent=r()<.68
-      }
-    }else this.stats.bursts++
+    if(s.guided)this.stats.rockets++
+    if(!guided)this.stats.bursts++
+    this.launched(s,source)
     if(kind!=='aaa'&&kind!=='gun'||(this.count++%4)===0)this.cue(kind,s)
+  }
+  protected launched(s:Shot,_source?:Craft){
+    const aim=s.target,r=this.pick
+    if((s.guided||s.kind==='pulse')&&aim.id>=0&&aim.kind!=='anvil'&&r()<(s.kind==='pulse'?.44:.29)){
+      aim.evadeSide=r()<.5?1:-1;aim.evadeAt=this.time+1.01
+      this.impact(aim,'flare',aim.alien?.5:.79,aim)
+      s.spent=r()<.68
+    }
   }
   protected damage(f:Craft,s:Shot){
     const damage=s.guided?2.16:s.kind==='pulse'?2.41:s.kind==='tank'?1.41:

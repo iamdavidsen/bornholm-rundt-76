@@ -9,13 +9,14 @@ import {stepFor, plant} from '../src/audio/footsteps'
 import {frontBank,frontHz} from '../src/audio/frontBank'
 import type {BattleEvent, BattleUnit} from '../src/front/battleTypes'
 import type {CombatAudioFrame} from '../src/front/combatAudio'
+import {tube} from '../src/front/handling'
 
 const ear={x:0,y:.41,z:0,vx:0,vy:0,vz:0,speed:0,heading:0}
 const centre={x:0,y:1.56,z:0}
 const unit=(kind:BattleUnit['kind'],id=0)=>({...centre,kind,id,hp:100,epoch:1,
   crouch:0,gait:0,side:'alien',state:'moving',vehicle:['tank','skimmer','aa'].includes(kind)} as BattleUnit)
 
-interface Start {name:string, at:number, stop:number, side:number, loop:boolean}
+interface Start {name:string, at:number, stop:number, side:number, loop:boolean, level:number, pitch:number}
 function setup() {
   const started:Start[]=[]
   const param=()=>({value:0,setTargetAtTime(){}})
@@ -28,10 +29,11 @@ function setup() {
     createBiquadFilter:()=>({context:ctx,Q:param(),frequency:param(),connect(){}}),
     createBufferSource:()=>{
       let recorded:Start
-      return {playbackRate:param(),loop:false,connect(){},
+      let level=0
+      return {playbackRate:param(),loop:false,connect(bus:{gain?:{value:number}}){level=bus.gain?.value??0},
         start(at:number,offset:number) {
           const key=Object.entries(frontBank).find(([,mark])=>mark[0]===Math.round(offset*frontHz))?.[0]
-          recorded={name:key??'engine',at,side:side.value,loop:this.loop,stop:Infinity}
+          recorded={name:key??'engine',at,side:side.value,loop:this.loop,stop:Infinity,level,pitch:this.playbackRate.value}
           started.push(recorded)
         },stop(t:number){recorded.stop=t}
       }
@@ -130,6 +132,44 @@ test('a trigger is heard once and an interrupted reload or stale battle never re
   assert.equal(started.filter(v=>v.name.startsWith('rifle')).length,1)
   api.combat(null)
   assert.ok(started.every(v=>v.stop<=.16))
+})
+
+test('pump inserts follow the planned shells and cancel on a mid-load shot. Choir cells stay distinct',()=>{
+  const {tick,add,started,frame}=setup()
+  add('reload',{weapon:'shotgun',size:tube.duration(3)})
+  tick(0)
+  const seats=started.filter(s=>s.name==='seat')
+  assert.equal(seats.length,3)
+  assert.ok(Math.abs(seats[2].at-seats[0].at-2*tube.cycle)<1e-6)
+  frame.actions=[{kind:'cancel',weapon:'shotgun'}]
+  tick(.53)
+  assert.ok(seats.slice(1).every(s=>s.stop<.57))
+  frame.actions=[]
+  frame.player.side='alien'
+  add('reload',{weapon:'shotgun',size:1.9})
+  tick(.56)
+  assert.equal(started.filter(s=>s.name==='seat').length,3)
+  assert.equal(started.filter(s=>s.name==='cell').length,1)
+})
+
+test('only a confirmed infantry critical adds a click, even on a lethal hit',()=>{
+  const {tick,add,started,frame}=setup()
+  frame.player.ride='foot'
+  frame.battle.units.push(unit('hunter'))
+  add('impact',{target:0,size:1.25,material:'unit'})
+  tick(0)
+  assert.ok(!started.some(s=>s.name==='latch'))
+  add('impact',{target:0,size:1.25,material:'unit'})
+  add('hit',{target:0})
+  add('kill',{target:0})
+  tick(.024)
+  assert.equal(started.filter(s=>s.name==='latch').length,1)
+  assert.equal(started.filter(s=>s.name==='down').length,1)
+  tick(.26)
+  add('impact',{target:0,size:1,material:'unit'})
+  add('hit',{target:0})
+  tick(.27)
+  assert.equal(started.filter(s=>s.name==='latch').length,1)
 })
 
 test('a distant report stays in flight through a mount, a turn and player gunfire',()=>{
@@ -239,6 +279,93 @@ test('close fire cannot silence an audible distant exchange or exhaust the strik
   }
   assert.equal(started.filter(v=>v.name.startsWith('marksman')).length,10)
   assert.ok(started.length<=8+39*2.5+25)
+})
+
+test('a full propagation queue keeps nearby threats, a dropship blast and a single kill confirmation',()=>{
+  for(const first of [true,false]){
+    const {tick,add,started,frame}=setup()
+    const threat=()=>{
+      add('fire',{source:499,side:'alien',weapon:'hunter',target:-1,x:34.3})
+      add('explosion',{source:12001,weapon:'cannon',size:5.7,x:-17.15})
+    }
+    if(first)threat()
+    for(let i=0;i<498;i++)
+      add('fire',{source:i,x:211+i%60})
+    if(!first)threat()
+    // The target may already have left the battle's extra actor list.
+    add('hit',{weapon:'launcher',target:12001,x:-17.15})
+    add('kill',{weapon:'launcher',target:12001,x:-17.15})
+    add('fire',{weapon:'pistol'})
+    const history=frame.battle.events.slice()
+    tick(0);tick(.043);tick(.092);tick(.10);tick(.18)
+    assert.deepEqual(frame.battle.events,history)
+    const blast=started.filter(s=>s.name.startsWith('blast'))
+    const enemy=started.filter(s=>s.name.startsWith('pulse'))
+    assert.equal(blast.length,1)
+    assert.equal(enemy.length,1)
+    assert.ok(blast[0].side<-.9&&Math.abs(blast[0].at-.05)<1e-5)
+    assert.ok(enemy[0].side>.9&&Math.abs(enemy[0].at-.1)<1e-5)
+    assert.equal(started.filter(s=>s.name==='down').length,1)
+    assert.ok(started.every(s=>s.name!=='tag'))
+    assert.equal(started.filter(s=>s.name.startsWith('pistol')).length,1)
+  }
+})
+
+test('nearby threats stay directional over friendly fire while player reports keep their own level and pitch',()=>{
+  for(const side of ['human','alien'] as const){
+    const weapon=side==='human'?'rifle':'pulse'
+    function run(busy:boolean){
+      const {tick,add,started,frame}=setup()
+      frame.player.side=side
+      for(let n=0;n<10;n++){
+        const time=n*.09
+        if(busy){
+          for(let i=0;i<17;i++)add('fire',{source:i,x:-5,time,weapon:'rifle'})
+          add('fire',{source:499,x:5,time,target:-1,weapon:'rifle',side:side==='human'?'alien':'human'})
+        }
+        add('fire',{weapon,time})
+        tick(time)
+      }
+      return started.filter(s=>/^(rifle|pulse)/.test(s.name))
+    }
+    const quiet=run(false),busy=run(true)
+    assert.equal(quiet.length,10)
+    assert.deepEqual(busy.filter(s=>Math.abs(s.side)<.1),quiet)
+    const incoming=busy.filter(s=>s.side>.9),allies=busy.filter(s=>s.side<-.9)
+    assert.equal(incoming.length,10)
+    assert.ok(allies.length>0&&allies.length<40)
+    assert.ok(incoming[0].level>allies[0].level*1.35)
+    assert.ok(quiet.every(s=>s.level>incoming[0].level))
+  }
+})
+
+test('a late picture preserves a second shot before its confirmation as the history rolls over',()=>{
+  const {tick,add,started,frame}=setup()
+  tick(0)
+  for(let i=0;i<2;i++){
+    const time=.2+i*.09
+    add('impact',{time,target:4,material:'unit'})
+    add('hit',{time,target:4})
+    add('fire',{time})
+  }
+  tick(.31)
+  frame.battle.events.splice(0,3)
+  tick(.34);tick(.37)
+  const guns=started.filter(s=>s.name.startsWith('rifle')),hits=started.filter(s=>s.name==='tag')
+  assert.equal(guns.length,2)
+  assert.equal(hits.length,2)
+  assert.ok(guns[1].at-guns[0].at>.06)
+  for(let i=0;i<2;i++)assert.ok(hits[i].at>guns[i].at&&hits[i].at-guns[i].at<.02)
+})
+
+test('an earlier friendly projectile slot cannot take the cue for an enemy near miss',()=>{
+  const {frame,tick,started}=setup()
+  const allied={...centre,x:-.4,z:-1,vx:0,vy:0,vz:-191,id:1,source:8,target:-2,
+    origin:{...centre,x:-.4,z:11},live:true,born:-.047,kind:'rifle' as const,side:'human' as const}
+  frame.battle.shots.push(allied,{...allied,side:'alien',kind:'hunter',x:1.8,id:2,source:7})
+  tick(0);tick(.017);tick(.22)
+  assert.deepEqual(started.map(s=>s.name),['streak'])
+  assert.ok(started[0].side>.7)
 })
 
 test('crossing a projectile between frames plays once, even on the last segment before impact',()=>{

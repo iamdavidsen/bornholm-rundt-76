@@ -1,5 +1,6 @@
 import type {Game} from '../game'
 import {squadModes,type BattlePrefs} from './journal'
+import {opposition} from './opposition'
 import {type SkyPlan,weatherNames,timeText} from '../world/conditions'
 import {act,badge,key,shape,ticks,arrow,clock,distance} from './insignia'
 import {crest,faction,title,fronts,flying,enemy,type Kit} from './sides'
@@ -9,6 +10,7 @@ import type {Phase} from './controls'
 import type {Entry} from './flights'
 import {arms,kits,loadouts} from './arsenal'
 import {available,status} from './chart'
+import {activity,mission} from './intelligence'
 import {approachSpeed} from './recovery'
 import {qualityNames,scaleNames} from '../profile'
 import type {Ride,Side} from './battleTypes'
@@ -61,7 +63,7 @@ export function briefing(v:View){
   const line=c.started&&!v.anew?`<div class="iw-log">${c.war.score.winner?faction[c.war.score.winner]+' won':'Battle in progress'}<i></i>${clock(c.time)}<i></i>${Math.floor(c.war.score.human)} / ${Math.floor(c.war.score.alien)}</div>`:''
   return `<div class="iw-shadow"></div>${top(v,v.anew||c.alive?'Back':'Racing')}
     <section class="iw-intro">
-      <div class="iw-over">${ticks} Solo <i></i> AI squads <i></i> 13 sectors</div>
+      <div class="iw-over">${ticks} Solo <i></i> ${c.war.squads.length} AI squads <i></i> 13 sectors</div>
       <h1>Island <em>War</em></h1>
       <p class="iw-deck">${lead}</p>
       <div class="iw-caption">${v.anew?'New battle':head} ${keycap(v,'T','LB')}</div>
@@ -118,20 +120,28 @@ const numbers=(c:Campaign)=>`<div class="iw-count">${(['human','alien'] as const
 export function strategy(v:View){
   const {plan:p,c,focus}=v
   const order=v.phase==='map',side=order?c.p.side:p.side
-  const q=c.war.points[focus],auto=!q,air=flying(p.ride),entry=!order&&(air||onCarrier(p))?p.entry:undefined
-  const legal=auto||available(c,side,q)
+  const post=c.war.points[focus],auto=!post,air=flying(p.ride),entry=!order&&(air||onCarrier(p))?p.entry:undefined
+  const backup=order&&auto?c.war.backup:undefined
+  const legal=auto||available(c,side,post)
   const target=entry&&entry!=='front'
-  const place=target?entry==='ronne'?'Rønne Airfield':entry==='deck'?'Carrier deck':'The rift':q?q.name:'Front line'
+  const q=auto&&!target&&!order?c.war.front(side).goal:post
+  const place=order&&auto?backup?'Reinforcements':'Regroup':target?entry==='ronne'?'Rønne Airfield':entry==='deck'?'Carrier deck':'The rift':q?q.name:'Front line'
   const front=!order&&!target&&legal&&q&&q.owner===side&&!q.contested?c.frontFor({x:q.x,z:q.z,side},q):undefined
   const rear=front&&front!==q?Math.hypot(front.x-q.x,front.z-q.z):0
   const transferHint=rear>500&&p.ride==='foot'?' · Take a vehicle':''
-  const destination=order?(q?distance(Math.hypot(c.p.x-q.x,c.p.z-q.z)):'Nearest squad'):
-    target?air?'Launch':'Mako V · On foot':auto?'Join a squad':rear?distance(rear)+' to '+front!.label+transferHint:
+  const area=q?activity(c.war,q):undefined
+  const nearby=area?area[enemy(side)]:0
+  const push=mission(c.war,side)
+  const destination=order?(q?distance(Math.hypot(c.p.x-q.x,c.p.z-q.z)):
+    backup==='call'?'Airlift to a nearby landing zone':backup==='join'?'Meet the inbound patrol':'Nearest squad'):
+    target?air?'Launch':'Mako V · On foot':nearby&&legal?nearby+' hostile'+(nearby>1?'s':'')+' nearby':
+    auto?'Join a squad':rear?distance(rear)+' to '+front!.label+transferHint:
       legal?q.owner===side?'Allied sector':'With allies':'No foothold'
   const chosen=target?'↑':q?.label??'›'
   const transfer=q?.owner===side?'Defend':'Attack'
-  const cta=order?(auto?'Regroup':transfer+' '+q.label):air?'Launch':p.ride==='foot'&&p.airdrop?'Drop in':c.started?'Redeploy':'Deploy'
-  const instructions=order?'Select a sector for your nearest squad.':'Deploy where your team holds ground or has a squad nearby.'
+  const cta=order?(auto?backup==='call'?'Call squad':backup==='join'?'Join squad':'Regroup':transfer+' '+q.label):air?'Launch':p.ride==='foot'&&p.airdrop?'Drop in':c.started?'Redeploy':'Deploy'
+  const instructions=push?push.action+' '+push.q.label+' · '+push.q.name+'   /   '+(push.inbound?'Inbound in ':'Time left ')+push.clock:
+    order?'Choose a sector to give your squad an order.':'Select a sector to see forces within 220 m.'
   return `<div class="iw-plate"></div>${top(v,order?'Resume':'Teams')}
     <div class="iw-desk${v.expanded?' iw-expanded':''}">
       <section class="iw-map-panel">
@@ -145,14 +155,14 @@ export function strategy(v:View){
       <section class="iw-detail">
         <div class="iw-identity">${badge(side)}<h3>${faction[side]}</h3>${order?`<b>${clock(c.time)}</b>`:act('team','Switch '+keycap(v,'T','LB'),'iw-link')}</div>
         ${order?`<h4 class="iw-minihead">Current squad</h4>
-          <div class="iw-order">${c.war.command?c.war.squads[c.war.command.squad].name+' · '+({assist:'Regrouping',advance:'Advancing',guard:'Defending'}[c.war.command.mode]):'Automatic orders'}</div>
+          <div class="iw-order">${c.war.command?c.war.squads[c.war.command.squad].name+' · '+(c.war.squadLift?'Inbound':{assist:'Regrouping',advance:'Advancing',guard:'Defending'}[c.war.command.mode]):'Automatic orders'}</div>
           <p>Holding a sector earns one point per second. Reach ${c.war.score.limit.toLocaleString('en-GB')} points to win. Move inside a beacon’s perimeter to capture it.</p>
           <div class="iw-command-stats">${achievements(c)}</div>`:roster(v)}
         <div class="iw-spawn">
           <div class="iw-row-title"><label>${order?'Objective':target&&air?'Launch site':'Insertion'}</label>${act('auto',order?'Regroup':'Front line','iw-link',auto&&!target)}</div>
           <div class="iw-picked"><span style="color:${!target&&q?crest[q.owner]:crest[side]}">${chosen}</span>
             <div><b>${place}</b><small>${destination}${!target&&q&&!transferHint?' &nbsp;·&nbsp; '+status(q,side):''}</small></div>
-            ${!target&&q?`<div class="iw-tally"><em>${q.human}</em><i></i><em>${q.alien}</em></div>`:''}
+            ${!target&&area?`<div class="iw-tally" title="Guard and Choir units within 220 m"><em>${area.human}</em><i></i><em>${area.alien}</em></div>`:''}
           </div>
           ${v.warning?`<p class="iw-notice">${v.warning}</p>`:''}
           ${legal||order||target?confirm(v,order?'command':'deploy',cta):confirm(v,'auto','Use front line')}
@@ -232,7 +242,7 @@ export function help(v:View){
     <section class="iw-guide"><h2>Field manual</h2>
       <nav>${(['foot','ground','sky'] as const).map(k=>act('help-'+k,({foot:'Infantry',ground:'Vehicles',sky:'Flight'}[k]),'iw-option',tab===k)).join('')}</nav>
       <div class="iw-table">${bindings.map(([k,a,t])=>`<div>${key(k)}${key(a)}<span>${t}</span></div>`).join('')}</div>
-      <p>${tab==='foot'?'Enter an objective to capture it. Let armour lead or take a flank. Hold friendly ground for ammunition and healing. Spot vehicles for air support. Mark the nearby objective for a push or look away to regroup.':tab==='ground'?'Board friendly or abandoned vehicles. Aim the turret independently of steering. Friendly sectors repair damaged vehicles after a break in combat.':`Hold aim to lead a locked target. Release decoys on warning. Line up the Mako with the marked entry gate below ${approachSpeed(v.g.career.options.units)}. The Talon can hover over clear ground or recharge at an open gateway.`}</p>
+      <p>${tab==='foot'?'Capture a sector and hold off the counterattack. Stay on friendly ground to heal and resupply. Fire short bursts, use the launcher against troop carriers, or spot armour for air support. Mark a sector to advance. Look away to regroup or call reinforcements when isolated.':tab==='ground'?'Board friendly or abandoned vehicles. Watch the radar for enemy landings. Destroy the transport before it unloads to stop the wave. Repair at a friendly sector after combat.':`Aim at the lead circle. After DECOY, wait for LOCK before firing again. Break and release decoys on warning. Approach the Mako landing gate below ${approachSpeed(v.g.career.options.units)}. The Talon can hover or recharge at an open gateway.`}</p>
       <p>${key(v.pad?'View':'M')} Tactical map &nbsp; ${key(v.pad?'Menu':'P')} Pause &nbsp; ${key('F3')} Performance &nbsp; ${key('N')} Sound &nbsp; ${key('F')} Full screen</p>
       ${v.pad?'':v.touch?'<p>Slide on the left to move. Tap Aim to keep aiming, or hold it while dragging. Drag Fire to track a target. Push forward fully to sprint or boost.</p>':
         `<p>Use the arrow keys to ${tab==='sky'?'steer':'look'}, hold ${key('V')} to aim and press ${key('Enter')} to fire.</p>`}
@@ -248,6 +258,7 @@ export function options(v:View){
   return `<div class="iw-plate"></div>${top(v,'Back')}
     <section class="iw-guide"><h2>Settings</h2>
       <div class="iw-adjust">
+        ${factor('enemy','Enemy skill',opposition[f.enemy].name)}
         ${factor('sensitivity','Look sensitivity',f.mouse.toFixed(2)+'×')}
         ${factor('invert','Invert vertical look',t(f.inverted))}
         ${factor('hints','Control hints',t(f.hints))}
@@ -262,7 +273,8 @@ export function options(v:View){
         ${factor('weather','Weather',weatherNames[v.sky.weather])}
         ${factor('cycle','Day cycle',v.sky.cycle?v.sky.cycle+' min':'Fixed')}
       </div>
-      <p>${v.g.stage.backend} &nbsp;·&nbsp; ${v.g.quality.label} &nbsp;·&nbsp; Volume and display quality also apply to racing.</p>
+      <p>Enemy skill sets accuracy and reaction time. Volume and quality also apply to racing.</p>
+      <p>${v.g.stage.backend} &nbsp;·&nbsp; ${v.g.quality.label}</p>
       ${confirm(v,'back','Done')}
     </section>`
 }

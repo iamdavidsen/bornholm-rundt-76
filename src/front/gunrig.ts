@@ -1,8 +1,10 @@
 import * as T from 'three/webgpu'
 import {angle,clamp,damp,mix,random,sat,TAU} from '../math'
 import type {Campaign} from './gameplay'
+import type {Arsenal} from './arsenal'
 import {Canopy} from './canopy'
-import {HeldModel,type Held} from './equipment'
+import {scopeSeat} from './handling'
+import {HeldModel,shotgunHull,type Held} from './equipment'
 import {finishMaterial,Forge,gold,steel,blaze} from './workshop'
 import type {Side} from './battleTypes'
 import {flying} from './sides'
@@ -30,6 +32,77 @@ const origin=new T.Vector3(),v=new T.Vector3()
 const shape=(a:number,b:number,x:number)=>{const u=sat((x-a)/(b-a));return u*u*(3-2*u)}
 const envelope=(x:number,a:number,b:number,c:number,d:number)=>shape(a,b,x)*(1-shape(c,d,x))
 
+/** All articulated parts share the simulation's reload and shot clocks.
+ * The support hand pivots at the palm, so it can leave the fore-end,
+ * follow a magazine and reach the handle without swinging the barrel. */
+function mechanism(model:HeldModel,w:Arsenal,age:number,toss:number){
+  const {hand,magazine:m,slide,feed,d,kind}=model
+  const l=w.reload,empty=w.mag.loaded===0,small=kind==='pistol'
+  hand.position.set(0,-d.seat,-d.reach)
+  hand.rotation.set(0,0,0)
+  m.position.copy(feed)
+  model.rounds(w.mag.loaded,w.mag.profile.clip)
+  if(model.side==='alien'){
+    // The pair of cells opens, retracts into the shell and vents back
+    // into the muzzle coils. No reciprocating bolt or spent brass.
+    const change=envelope(l,.038,.236,.51,.86)
+    const vent=envelope(l,.047,.18,.249,.34)-envelope(l,.286,.406,.443,.512)
+    const pulse=.18*w.kick+.152*envelope(l,.457,.553,.581,.82)
+    m.scale.x=1+.192*vent+pulse*.44
+    m.position.z+=.021*vent
+    slide.scale.set(1+pulse,1+pulse,1)
+    slide.rotation.z=w.kick*.33+change*.41
+    slide.position.z=.022*w.kick+.046*vent
+    hand.position.lerp(v.set(kind==='launcher'?-.101:-.069,-.046,-.343),change)
+    hand.rotation.set(.16*change,0,.81*change)
+  }else if(kind==='shotgun'){
+    const pull=envelope(age,.115,.213,.246,.368)
+    const change=shape(.01,.18,w.loadTime-w.loading)*shape(0,.202,w.loading)
+    const shell=w.shell,reach=envelope(shell,0,.273,.37,.862)
+    const fetch=envelope(shell,.037,.254,.306,.581)
+    const push=shape(.522,.975,shell)+shape(.198,0,shell)*Number(w.shellSeated)
+    slide.position.z=.087*pull
+    hand.position.z+=slide.position.z
+    m.visible=shell>.273&&shell<.965
+    m.position.x+=.107*fetch-.073*reach
+    m.position.y-=.107*reach+.013-.035*push+.091*fetch
+    m.position.z+=.066-.103*push+.152*fetch
+    m.rotation.set(reach*.366,.44*reach,0)
+    hand.position.lerp(v.set(m.position.x+.017,m.position.y-.034,m.position.z+.011),change)
+    hand.rotation.set(.12*change,.3*reach,1.04*change)
+  }else if(kind==='launcher'){
+    const grip=envelope(l,.218,.36,.509,.809),away=1-shape(.321,.543,l)
+    m.visible=!empty||l>.289
+    if(empty){
+      m.position.x-=.072*away
+      m.position.y-=.163*away
+      m.position.z-=.243*away
+    }
+    hand.position.lerp(v.set(-.035,-.113-.16*away,-.917-.108*away),grip)
+    hand.rotation.set(.28*grip,0,.81*grip)
+  }else{
+    const change=envelope(l,.046,.16,.564,.754),away=envelope(l,.164,.292,.357,.523)
+    const handle=envelope(l,.618,.737,.849,.941),rack=envelope(l,.733,.813,.822,.883)
+    // Pivot the hand towards the belt for the exchange. Both magazines
+    // pass below the frame, even when the action is rolled onto its side.
+    const tuck=away*away
+    m.position.x+=.097*tuck-.036*away
+    m.position.y-=(small?.165:.256)*away
+    m.position.z+=.061*away+.147*tuck
+    m.rotation.set(.162*away,.132*away,.16*away)
+    const bolt=w.scoped?envelope(age,.191,.247,.271,.356):envelope(age,-.006,.019,.027,.084)
+    const open=empty?shape(.845,.79,l)*shape(.001,.018,age):0
+    slide.position.z=Math.max((small?.056:w.scoped?.078:.039)*bolt,.074*rack,(small?.048:.054)*open)
+    hand.position.lerp(v.set(m.position.x-.011,m.position.y-(small?.038:.011),m.position.z),change)
+    hand.position.lerp(v.set(-.085,-.006,-.326+slide.position.z),handle)
+    hand.rotation.set(.147*change,-.214*handle,.63*change+.16*away+1.217*handle)
+  }
+  if(toss){
+    hand.position.lerp(v.set(-.218,.069,-d.reach-.209),toss)
+    hand.rotation.set(.18*toss,-.132*toss,.69*toss)
+  }
+}
+
 export class GunRig {
   readonly group=new T.Group()
   private body=new T.Group()
@@ -41,9 +114,12 @@ export class GunRig {
   private spark=new T.Sprite(new T.SpriteMaterial({map:dazzle(),transparent:true,depthWrite:false,
     blending:T.AdditiveBlending,fog:false}))
   private cases:{shell:T.Mesh,velocity:T.Vector3,age:number}[]=[]
+  private readonly brass:T.BufferGeometry
+  private readonly hull:T.BufferGeometry
   private previous?:HeldModel
   private yaw=0
   private pitch=0
+  private pace=0
   private head=0
   private lastPitch=0
   private shot=0
@@ -63,9 +139,12 @@ export class GunRig {
     f.barrel([0,0,0],.006,.032,gold,10)
     f.barrel([0,0,.015],.007,.003,blaze,10)
     f.barrel([0,0,-.016],.005,.001,steel,10)
-    const geo=f.geometry()
+    this.brass=f.geometry()
+    const h=new Forge(3.2)
+    shotgunHull(h)
+    this.hull=h.geometry()
     for(let i=0;i<6;i++){
-      const shell=new T.Mesh(geo,this.material)
+      const shell=new T.Mesh(this.brass,this.material)
       shell.visible=false
       this.cases.push({shell,velocity:new T.Vector3(),age:1})
       this.group.add(shell)
@@ -121,87 +200,103 @@ export class GunRig {
     }
     if(this.lastCut!==c.cut){
       this.lastCut=c.cut
-      this.head=c.viewHeading;this.lastPitch=c.viewPitch
+      this.head=p.aimHeading;this.lastPitch=p.aimPitch;this.pace=p.stride
       this.pitch=this.yaw=0
       this.shot=w.shotCount
     }
     this.body.position.copy(camera.position)
     this.body.quaternion.copy(camera.quaternion)
     const dd=clamp(dt,0,.05)
-    this.yaw=damp(this.yaw+angle(c.viewHeading-this.head)*.24,0,14.4,dd)
-    this.pitch=damp(this.pitch+(c.viewPitch-this.lastPitch)*.165,0,13,dd)
-    this.head=c.viewHeading;this.lastPitch=c.viewPitch
+    // Lag responds to the operator's turn, not to the return spring
+    // already rotating the camera. It vanishes through the optic.
+    if(dd){
+      this.yaw=damp(this.yaw,.0147*angle(p.aimHeading-this.head)/dd,15.3,dd)
+      this.pitch=damp(this.pitch,.0118*(p.aimPitch-this.lastPitch)/dd,14.8,dd)
+      this.pace=damp(this.pace,p.stride,7.8,dd)
+    }
+    this.head=p.aimHeading;this.lastPitch=p.aimPitch
     const t=c.time,age=t-w.shotAt
-    const l=w.reload,optic=shape(.022,.983,p.ads)*(w.loading?1-shape(0,.15,l):1)*(1-sat(w.drawn*8))
-    const hip=1-optic,pump=w.weapon==='shotgun',small=w.weapon==='pistol'
-    const sprint=p.sprint*p.stride*hip
-    const down=Math.max(envelope(l,0,.21,.76,1),shape(0,.279,w.drawn))
-    const lurch=w.kick*mix(1,.27,optic)
+    const l=w.reload,optic=shape(.022,w.scoped?scopeSeat:.983,p.ads)*(1-sat(w.drawn*8))
+    const hip=1-optic,pump=w.weapon==='shotgun',small=w.weapon==='pistol',launcher=w.weapon==='launcher'
+    const down=shape(0,Math.min(.267,w.mag.profile.draw),w.drawn)
+    const change=w.mag.profile.tube?shape(0,.196,w.loadTime-w.loading)*shape(0,.22,w.loading):
+      envelope(l,0,.174,.803,1)*(w.scoped?hip:1)
+    const sprint=p.sprint*p.stride*hip*(1-change)*(1-.72*envelope(age,-.009,.047,.061,.137))
+    const movement=hip*motion
+    const stop=movement*(this.pace-p.stride)
+    const lurch=w.kick*mix(1,.442,optic)*mix(.65,1,motion)
+    const settle=envelope(age,.031,.083,.086,.173)*(pump||w.scoped?.014:.006)*motion
     const wave=Math.sin(p.gait*.5),beat=Math.cos(p.gait)
-    const lift=hip*(Math.sin(t*1.93)*.00177+p.stride*beat*(.0068+.0059*sprint))
-    const roll=hip*(wave*p.stride*(.011+sprint*.016)-p.lean*.027)
-    const swing=hip*clamp(this.yaw,-.084,.084)
-    const slip=hip*clamp(this.pitch,-.079,.079)
+    const lift=movement*(Math.sin(t*1.93)*.002+Math.cos(p.gait-.59)*p.stride*(.008+.009*sprint))
+    const roll=movement*(wave*p.stride*(.014+sprint*.017)-p.lean*.032)
+    const swing=movement*clamp(this.yaw,-.084,.084)
+    const slip=movement*clamp(this.pitch,-.079,.079)
     const arm=c.time-w.throwAt
     const toss=arm<.56?1-shape(.087,.56,arm):0
-    const flinch=clamp(p.vy,-7,7)*-.002-p.land*.033
-    const centre=small?.143:w.weapon==='launcher'?.228:.213
-    const x=(centre+.02*down)*hip+roll-swing*.27+.093*toss
-    const y=mix((small?-.202:w.weapon==='launcher'?-.239:-.219),-model.d.sight,optic)+lift
-      -.122*down-.072*sprint+flinch*hip*.61-.025*toss+slip*.24
-    const z=mix(small?-.105:-.074,w.scoped?.018:-.021,optic)+lurch*.038-.039*down
+    const flinch=movement*(clamp(p.vy,-7,7)*-.0029-p.land*.036)
+    const seat=motion*(w.mag.profile.tube?envelope(w.shell,.62,.85,.89,1):envelope(l,.482,.52,.531,.632))
+    const centre=small?.143:launcher?.228:.213
+    const x=(centre+.025*down)*hip+roll-swing*.27+.093*toss-.024*change
+    // Keep broad muzzles below the reticle as the action rolls over.
+    const dip=change*(1-change)*4
+    const y=mix(small?-.202:launcher?-.239:-.219,-model.d.sight,optic)+lift+stop*.026
+      -.132*down-.064*sprint+flinch-.025*toss+slip*.24+.044*change+.006*seat-.016*dip
+    const z=mix(small?-.105:-.074,w.scoped?.018:-.021,optic)
+      +lurch*.056-settle-.039*down-.082*change+stop*.038+movement*beat*p.stride*.005
+    const carry=launcher?.086:pump?.09:.103
+    model.root.rotation.set(hip*(carry-.171*sprint)-slip+down*.102+lurch*(small?.094:launcher?.034:.05)*mix(1,.31,optic)
+      -settle-.037*change+.015*seat+stop*.039,
+      hip*(small?.147:.22)+swing+.249*sprint-.181*down-.156*toss-.087*change,
+      hip*(-.054-roll)-.72*down-.304*sprint+w.recoilX*1.84-(alien?.722:.947)*change+.024*seat,'YXZ')
     model.root.position.set(x,y,z)
-    model.root.rotation.set(hip*(.133-.21*sprint)-slip+down*.103+lurch*.048,
-      hip*(small?.147:.22)+swing+.267*sprint-.184*down-.156*toss,
-      hip*(-.054-roll)-.71*down-.318*sprint+w.recoilX*1.8,'YXZ')
-    const lever=t-w.shotAt
-    const pull=pump?envelope(lever,.08,.23,.269,.392):0
-    const change=envelope(l,.112,.29,.69,.906)
-    const mag=envelope(l,.198,.39,.514,.701)
-    const extract=envelope(l,.646,.748,.78,.85)
-    const launcher=w.weapon==='launcher'
-    model.hand.position.set(-.054*change-.196*toss,-.066*change-.069*mag+.131*toss,
-      pull*.09+(small?.021:launcher?-.16:.116)*change-.222*toss)
-    model.hand.rotation.set(-.039*change+.18*toss,-.132*toss-.092*change,.051*change+.69*toss)
-    if(pump&&!alien)model.hand.position.set(-.078*toss,.022*toss,pull*.088)
-    model.slide.position.z=alien?.017*w.kick:pull*.036+.071*extract+
-      (age<.13?envelope(age,-.01,.018,.027,.093)*(small?.058:.036):0)
-    model.magazine.position.set(-.041*mag,-(small?.177:alien?.112:.22)*mag,launcher?-.082*mag:.027*mag)
-    model.magazine.rotation.z=.24*mag
-    model.magazine.visible=(!launcher||alien||w.mag.loaded>0||l>.397)&&(l<.385||l>.478)
+    if(optic){
+      // Recoil pivots around the eye-side sight. Keep the centre line
+      // visible through the physical aperture at full magnification.
+      v.set(0,model.d.sight,small?-.321:-.244).applyQuaternion(model.root.quaternion)
+      model.root.position.x-=v.x*optic
+      model.root.position.y-=(v.y-model.d.sight)*optic
+    }
+    mechanism(model,w,age,toss)
     // Spark extinction and ejection are measured from the authoritative
     // shot time. At low frame rates an old shot cannot flash for a frame.
-    this.spark.visible=age>=0&&age<.068&&!w.drawn
+    const life=launcher||pump?.061:small?.038:.045
+    this.spark.visible=age>=0&&age<life&&!w.drawn
     if(this.spark.visible){
-      const size=(small?.267:launcher?.64:pump?.539:.433)*(1-age*6)*mix(1,.57,optic)
-      this.spark.material.opacity=shape(.068,0,age)*.92
+      const size=(small?.254:launcher?.631:pump?.513:.367)*(1-age*5)*mix(1,w.scoped?.274:.458,optic)
+      this.spark.material.opacity=shape(life,.004,age)*mix(.58,.93,motion)
       this.spark.material.rotation=w.shotCount*2.503
       this.spark.material.color.setRGB(alien?4.7:5,alien?.45:2.1,alien?2.36:.408)
-      this.spark.scale.set(size,size,1)
+      this.spark.scale.set(size*(alien?1.23:.93),size*(alien?.676:1.04),1)
     }
     this.body.updateMatrixWorld(true)
-    if(this.shot!==w.shotCount){
+    // The operator advances at 120 Hz, twice the battle clock. Move
+    // existing hulls before ejecting so a new one starts at the port.
+    for(const slot of this.cases){
+      if(!slot.shell.visible)continue
+      slot.age+=dt
+      if(slot.age>.54){slot.shell.visible=false;continue}
+      slot.shell.position.addScaledVector(slot.velocity,dt)
+      slot.shell.position.y-=2.11*dt*dt
+      slot.velocity.y-=4.22*dt
+      slot.shell.rotateX(dt*39);slot.shell.rotateY(dt*19)
+    }
+    const ejectAt=pump?.194:w.scoped?.235:.016
+    if(this.shot!==w.shotCount&&age>=ejectAt){
       this.shot=w.shotCount
-      if(!alien&&!launcher&&age<.101&&tier>0){
+      if(!alien&&!launcher&&age<ejectAt+.107&&tier>0){
         const slot=this.cases[this.serial++%this.cases.length]
         const {shell,velocity}=slot
+        shell.geometry=pump?this.hull:this.brass
         model.eject.getWorldPosition(origin)
         shell.position.copy(origin)
         shell.quaternion.copy(this.body.quaternion)
-        v.set(-.37-this.random()*.37,.59+this.random()*.33,(this.random()-.5)*.24)
+        v.set(.46+this.random()*.27,.42+this.random()*.21,(this.random()-.5)*.193)
           .applyQuaternion(this.body.quaternion)
         velocity.set(p.vx+v.x,p.vy+v.y,p.vz+v.z)
-        shell.scale.setScalar(.37)
+        shell.scale.setScalar(pump?.3:.341)
+        if(small)shell.scale.z*=.637
         slot.age=0;shell.visible=true
       }
-    }
-    for(const slot of this.cases){
-      if(!slot.shell.visible)continue
-      slot.age+=dd
-      if(slot.age>.54){slot.shell.visible=false;continue}
-      slot.velocity.y-=dd*4.22
-      slot.shell.position.addScaledVector(slot.velocity,dd)
-      slot.shell.rotateX(dd*39);slot.shell.rotateY(dd*19)
     }
   }
 }

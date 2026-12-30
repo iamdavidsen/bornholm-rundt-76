@@ -45,6 +45,14 @@ export interface BattleSquad extends XYZ {
   /** Unit ids. Point is the current objective id. */
   members:number[];point:number;alive:number
 }
+/** Live for one aircraft life. A search contact is passive. Only a
+ * completed track or an actual missile launch alerts the pilot. */
+export interface AirDefence {
+  readonly hull:number
+  readonly decoy:boolean
+  readonly rearming?:boolean
+  warn(from:XYZ,launch:boolean):void
+}
 /** Aerial or parked actors supplied by the caller. Centre coordinates and
  * radius in metres. Use stable ids >= 10,000 and change epoch at respawn. */
 export interface BattleExtra extends XYZ {
@@ -55,12 +63,30 @@ export interface BattleExtra extends XYZ {
   /** Grounded aircraft can block a beam even outboard of the fuselage. */
   wing?:{aft:number;halfSpan:number;halfChord:number;up:number;halfHeight:number}
   airborne?:boolean;vx?:number;vy?:number;vz?:number
+  defence?:AirDefence;transport?:boolean
+  /** A friendly flight line. Only present while the stand is occupied. */
+  stand?:boolean
   hit:(damage:number,origin?:XYZ,source?:number)=>boolean|void
 }
-/** Supply transit. x/y/z tracks the delivery, not a second damageable jet. */
+/** Map transit. The final hover of a loaded shuttle uses a local hit volume. */
 export interface BattleDrop extends BattlePose {
   id:number;squad:number;side:Side;from:'ronne'|'deck'|'portal'
-  origin:XYZ;destination:XYZ;point:number;born:number;eta:number
+  origin:XYZ;destination:XYZ;point:number;born:number;eta:number;integrity?:number
+}
+/** A timed counterattack. The scoring clock and ownership of the sector
+ * keep advancing normally. Only actual, sustained control wins a push. */
+export interface Offensive {
+  side:Side
+  point:number
+  born:number
+  eta:number
+  until:number
+  held:number
+  contributor?:Side
+  effort?:number
+  plan?:'armour'|'flank'|'siege'
+  supportAt?:number
+  waves?:number
 }
 export interface BattleCommand {
   squad:number;point:number;side:Side;mode:'assist'|'advance'|'guard';until:number
@@ -74,7 +100,7 @@ export interface BattleShot extends XYZ {
   id:number;live:boolean;kind:UnitKind;side:Side;source:number;target:number
   born:number;origin:XYZ;vx:number;vy:number;vz:number
 }
-export type BattleEventKind='fire'|'reload'|'impact'|'hit'|'kill'|'explosion'|'capture'|'neutral'|'reinforce'|'victory'
+export type BattleEventKind='fire'|'reload'|'impact'|'hit'|'kill'|'explosion'|'capture'|'neutral'|'reinforce'|'victory'|'attack'|'defence'|'breakthrough'|'stalemate'|'rally'
 /** Recent events sorted by monotonically increasing id. Missing actor ids
  * are -2, missing point id is -1. AI weapon names match UnitKind. */
 export interface BattleEvent extends XYZ {
@@ -100,6 +126,7 @@ export interface BattleView {
   extra:BattleExtra[]
   readonly mounted?:BattleUnit
   readonly command?:BattleCommand
+  readonly offensive?:Offensive
   order(pointId?:number):BattleSquad|undefined
   update(dt:number,player:BattlePlayer):void
   /** Fire/reload cue. Source defaults to the player. Trace and impact do damage. */
@@ -114,5 +141,5 @@ export interface BattleView {
   /** Apply a traced impact once. Returns the actual damage including criticals. */
   impact(contact:BattleContact,damage:number,weapon:string,source?:number):number
   hit(uid:number,damage:number,weapon:string,source?:number):number
-  blast(at:XYZ,radius:number,damage:number,weapon:string,source?:number):void
+  blast(at:XYZ,radius:number,damage:number,weapon:string,source?:number,exclude?:number):void
 }

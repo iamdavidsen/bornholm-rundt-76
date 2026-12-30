@@ -10,15 +10,15 @@ export interface Kit {
   nose:number;offset:number;up:number
 }
 export const kit:Record<UnitKind,Kit>={
-  rifle:{hp:100,pace:5.72,range:119,power:17,area:0,speed:210,magazine:18,interval:.146,reload:1.88,spread:.029,
+  rifle:{hp:100,pace:5.72,range:119,power:17,area:0,speed:210,magazine:18,interval:.146,reload:1.88,spread:.031,
     height:1.8,radius:.36,length:0,duck:.46,nose:.81,offset:.19,up:1.43},
   heavy:{hp:155,pace:4.7,range:124,power:38,area:2.9,speed:124,magazine:5,interval:1.34,reload:2.46,spread:.031,
     height:1.91,radius:.41,length:0,duck:.46,nose:.94,offset:.23,up:1.50},
-  drone:{hp:65,pace:7.6,range:99,power:10,area:0,speed:129,magazine:15,interval:.172,reload:1.55,spread:.031,
+  drone:{hp:65,pace:7.6,range:116,power:13,area:0,speed:168,magazine:15,interval:.172,reload:1.55,spread:.026,
     height:2,radius:.51,length:0,duck:0,nose:.73,offset:0,up:1.6},
-  hunter:{hp:105,pace:5.9,range:123,power:18,area:0,speed:168,magazine:15,interval:.159,reload:1.82,spread:.028,
+  hunter:{hp:105,pace:5.9,range:123,power:18,area:0,speed:192,magazine:15,interval:.159,reload:1.82,spread:.026,
     height:2.12,radius:.38,length:0,duck:.50,nose:.86,offset:.24,up:1.62},
-  brute:{hp:200,pace:4.14,range:125,power:41,area:3.1,speed:109,magazine:5,interval:1.50,reload:2.62,spread:.032,
+  brute:{hp:200,pace:4.14,range:125,power:41,area:3.1,speed:134,magazine:5,interval:1.50,reload:2.62,spread:.029,
     height:2.74,radius:.55,length:0,duck:.55,nose:1.10,offset:.38,up:2.04},
   tank:{hp:620,pace:22,range:220,power:116,area:5,speed:153,magazine:3,interval:2.48,reload:3.54,spread:.027,
     height:3.18,radius:1.90,length:8.31,duck:0,nose:7.42,offset:0,up:2.93},

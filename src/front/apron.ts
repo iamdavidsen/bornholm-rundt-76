@@ -91,6 +91,7 @@ class Stand extends Hull {
   private returnAt=0
   constructor(id:number,war:BattleView,readonly site:StandSite,pose:BattlePose,readonly number:1|2){
     super(id,war,()=>this.vacate(war.time))
+    this.body.stand=true
     const alien=site==='ground'
     this.place(pose,alien?'alien':'human',alien?seatHealth.fighter:seatHealth.jet)
   }

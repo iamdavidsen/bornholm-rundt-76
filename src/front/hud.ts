@@ -73,7 +73,7 @@ function strip(i:Ink,tips:Tip[],y:number,size:number,limit:number,col=paper){
 function hints(i:Ink,v:View,age:number,full:boolean){
   if(!v.prefs.hints)return
   const {c}=v,{p,near,weapons:w,turret:t}=c,{g,cx,h,touch,w:width}=i
-  const air=flying(p.ride),lock=c.ball.tracker.locked
+  const air=flying(p.ride),tracker=c.ball.tracker,lock=tracker.locked
   const narrow=i.mobile
   const at=touch||width<726?h-i.edge-74:h*.933
   const limit=width*(touch?.364:width<726?.73:.525)
@@ -98,8 +98,7 @@ function hints(i:Ink,v:View,age:number,full:boolean){
     }else hint('Gliding   /   '+height,'WASD','L')
     return
   }
-  // An empty launcher can still track a target. Give the player a way
-  // to fight instead of prompting them to fire an empty weapon.
+  // Point to ammunition the player still carries.
   if(c.onFoot&&w.ready&&!w.mag.reserve&&!w.mag.loaded){
     const slot=w.belt.findIndex(m=>m.loaded>0||m.reserve>0)
     if(slot<0)hint('Resupply at a friendly sector','','',gold)
@@ -110,10 +109,22 @@ function hints(i:Ink,v:View,age:number,full:boolean){
     }
     return
   }
+  if(p.ride==='aa'&&t.missiles&&t.salvo<=0&&tracker.progress>0&&!lock&&!tracker.jammed){
+    hint(touch?'Centre for lock':'Keep the aircraft inside the ring for missile lock','','',gold)
+    return
+  }
+  if(c.onFoot&&tracker.jammed&&tracker.launcherWindow(c.war,p.eye)==='decoy'){
+    hint(touch?'Track through decoys':'Keep tracking through decoys','RMB','LT',warning)
+    return
+  }
   if(lock){
     const ready=c.onFoot||t.missiles&&t.salvo<=0
     if(c.onFoot){
-      hint(touch?'Fire locked shot':'Fire on lock','LMB','RT',i.team)
+      const chance=tracker.launcherWindow(c.war,p.eye)
+      if(chance==='wait')hint(touch?'Wait for a pass':'Wait for a closing pass or spent decoys','','',gold)
+      else if(chance==='spent')hint(touch?'Fire · Decoys spent':'Fire now   /   Decoys spent','LMB','RT',i.team)
+      else if(chance==='pass')hint(touch?'Fire now':'Fire now   /   Closing pass','LMB','RT',i.team)
+      else hint(touch?'Fire locked shot':'Fire on lock','LMB','RT',i.team)
     }else if(touch){
       hint(ready?width<720?'Missile ready':'Missile ready  ·  Hold aim for lead':'Hold aim for lead','','',i.team)
     }else if(ready){
@@ -134,6 +145,10 @@ function hints(i:Ink,v:View,age:number,full:boolean){
     hint(close?'Back up   /   Stay 8 m clear':name+'   ·   '+distance(d),'','',close?warning:i.team)
     return
   }
+  if(c.onFoot&&w.loading&&w.mag.profile.tube&&w.mag.loaded){
+    hint(touch?'Tap fire to interrupt':'Interrupt reload','LMB','RT',gold)
+    return
+  }
   if(c.onFoot&&!w.drawn&&!w.loading){
     const m=w.mag
     if(w.hasSpace&&m.loaded/m.profile.clip<=.22&&c.time-w.shotAt>.38){hint('Reload','R','X',gold);return}
@@ -142,7 +157,19 @@ function hints(i:Ink,v:View,age:number,full:boolean){
       return
     }
     if(w.weapon==='launcher'){
-      hint(touch?'Aim to lock':'Hold to lock onto vehicles','RMB','LT');return
+      const lift=c.contact?.kind==='landing'
+      hint(touch?'Aim to lock':lift?'Target the troop carrier':'Hold to lock onto vehicles','RMB','LT');return
+    }
+    const rockets=w.belt[2]
+    if((rockets.loaded||rockets.reserve)&&p.ads<.22&&age>4){
+      const incoming=c.contact?.kind==='landing'&&c.contact.eta-c.time>2.7
+      const threat=c.war.units.some(u=>u.vehicle&&u.side!==p.side&&u.hp>0&&u.target===-1&&distSq(u,p)<164**2)
+      if(incoming||threat&&age%12<4){
+        const label=incoming?'Intercept transport':'Counter armour'
+        hint(touch?(w.slot===0?'Tap Swap twice':'Tap Swap')+' · Launcher':label+'   /   Launcher',
+          '3',w.slot===0?'D-PAD ↓':'D-PAD ↑',gold)
+        return
+      }
     }
   }
   if(p.ads>.24||c.inFight&&!(c.onFoot&&near))return
@@ -161,6 +188,14 @@ function hints(i:Ink,v:View,age:number,full:boolean){
     strip(i,row,at,size,limit)
     g.restore()
     return
+  }
+  if(c.onFoot&&!near&&!c.quickPost&&!c.nextCommand&&!c.war.command&&age%15<5){
+    const support=c.war.backup
+    if(support){
+      const what=support==='call'?'Call squad':'Join inbound squad'
+      hint(touch?'Spot · '+what:what,'Q','RB',i.team)
+      return
+    }
   }
   if(c.onFoot&&!near&&c.order&&distSq(p,c.order)>377**2){
     let d=c.road.hasCar?distSq(c.car,p):Infinity,name=title.car
@@ -296,25 +331,47 @@ function radio(i:Ink,v:View){
     i.text(rows[k],cx+8,y+(k-(rows.length-1)*.5)*dy,size,paper,700,'center',false,width-42)
 }
 
-function down(i:Ink,c:Campaign){
-  const {w,h,g,cx}=i
-  const y=h*.694
+function down(i:Ink,c:Campaign,markers:boolean){
+  const {w,h,g,cx,lens}=i,s=c.lastShot,team=crest[enemy(c.p.side)]
+  const incoming=s.range>0
   g.save()
-  const tone=g.createLinearGradient(0,h*.4,0,h)
+  const tone=g.createLinearGradient(0,h*.36,0,h)
   tone.addColorStop(0,'#06131e00')
-  tone.addColorStop(.64,'#04101cc4')
-  tone.addColorStop(1,'#04101cef')
-  g.fillStyle=tone;g.fillRect(0,h*.4,w,h*.6)
-  i.text('DOWN',cx,y,i.short?31:48,white,900)
-  i.text(c.damageCause,cx,y+(i.short?29:41),17,paper,700)
-  const at=y+(i.short?63:85)
+  tone.addColorStop(.64,'#04101cb8')
+  tone.addColorStop(1,'#04101cf2')
+  g.fillStyle=tone;g.fillRect(0,h*.36,w,h*.64)
+  if(markers&&lens.threatVisible&&i.project(lens.threat)&&i.y>82&&i.y<h*.62){
+    const {x,y}=i,r=min(58,max(17,(s.heavy?3:1.04)*i.focal/max(5,s.range)))
+    // Corner marks leave the actual shooter unobscured, even at distance.
+    g.beginPath()
+    for(const a of [-1,1])for(const b of [-1,1]){
+      g.moveTo(x+a*r,y+b*(r-8));g.lineTo(x+a*r,y+b*r);g.lineTo(x+a*(r-8),y+b*r)
+    }
+    i.path(team,1.9,true)
+  }
+  g.globalAlpha=sat((c.time-c.died-.19)/.29)
+  const short=i.short||h<532
+  const w0=min(w-30,448),x=cx-w0/2
+  const y=min(h-(short?104:146),h*.715)
+  const label=incoming?'ELIMINATED BY':c.onFoot?'DOWN':'VEHICLE LOST'
+  const ribbon=incoming?label+'   /   '+distance(s.range):label
+  const col=incoming?team:i.team
+  i.text(ribbon,cx,y,short?13:15,col,800,'center',true,w0)
+  i.text(c.damageCause,cx,y+(short?23:34),short?23:32,white,900,'center',true,w0)
+  if(incoming&&s.hitsTaken){
+    const strikes=s.hitsTaken+(s.hitsTaken===1?' hit':' hits')+'   ·   '+s.damage+' damage'
+    const detail=s.attackers>1?'   /   '+s.attackers+' attackers':''
+    i.text(strikes+detail,cx,y+(short?45:64),short?13:16,paper,700,'center',true,w0)
+  }
+  const at=y+(short?71:101)
   const t=sat(1-c.respawnIn/3.1)
-  i.text('Deployment   /   '+countdown(c.respawnIn),cx,at,14.4,i.team,800)
-  i.box(cx-112,at+19,224,3,'#ffffff3b')
-  i.box(cx-112,at+19,t*224,3,i.team)
+  i.box(x,at-13,w0,29,pane)
+  i.text('Redeploy',x+12,at,14,i.team,800,'left')
+  i.text(countdown(c.respawnIn),x+w0-12,at,14,white,800,'right')
+  i.box(x,at+16,w0,3,'#ffffff3b')
+  i.box(x,at+16,t*w0,3,i.team)
   g.restore()
 }
-
 export class Visor {
   private ink:Ink
   private tracks=new Tracks()
@@ -346,7 +403,7 @@ export class Visor {
     if(v.phase==='down'){
       this.pilot.clear(i)
       scores(i,c)
-      down(i,c)
+      down(i,c,v.prefs.markers)
       feed(i,c)
     }else{
       this.tracks.draw(i,v)

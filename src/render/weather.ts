@@ -185,6 +185,7 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
     // Ground detail keeps its original budget. At altitude the flight
     // mesh and sea share a much longer, weather-dependent optical path.
     get visibility(){return localRange},
+    get aerialVisibility(){return fogEnd.value},
     setFlightHeight(amount:number){flightHeight=amount},
     update(position:T.Vector3,forward:T.Vector3,t:number,scale:number){
       clock.value=live?waterTime:t

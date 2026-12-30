@@ -120,6 +120,8 @@
   color:var(--sunlit);background:#051f2d;box-shadow:0 2px 6px #000b}
 #front .iw-ship:hover,#front .iw-ship[aria-pressed=true]{color:#10202a;background:var(--sunlit);box-shadow:0 0 0 3px #162c40,0 0 0 5px white}
 .iw-ship svg{width:75%;transform:rotate(-30deg)}
+.iw-force{font-size:.92em;color:var(--sunlit);font-weight:850;font-style:normal;padding-left:.15em;font-variant-numeric:tabular-nums}
+.iw-pin:is(:hover,[aria-pressed=true],:focus-visible) .iw-force{color:inherit}
 .iw-pin-name svg{display:inline-block;width:1.55em;height:.97em;margin-left:.48em;vertical-align:middle;color:var(--sunlit)}
 .iw-pin:is(:hover,[aria-pressed=true],:focus-visible) .iw-pin-name svg{color:inherit}
 .iw-pin-name.west{left:unset;right:calc(100% + .26rem)}

@@ -6,6 +6,11 @@ import {PerspectiveCamera,Texture,Vector3} from 'three/webgpu'
 import type {BattleUnit,FootKind} from '../src/front/battleTypes'
 import {FootRig,POSE_WIDTH} from '../src/front/footRig'
 import {Infantry,readFootModels} from '../src/front/infantry'
+import {fallRoot,fallTurn} from '../src/front/fall'
+import type {Campaign} from '../src/front/gameplay'
+import {Operator} from '../src/front/operator'
+import {Obstacles} from '../src/world/obstacles'
+import {carrier,deckHeight} from '../src/world/flotilla'
 
 const data=Uint8Array.from(gunzipSync(readFileSync(new URL('../public/front/infantry.bin.gz',import.meta.url)))).buffer
 const flat={height:()=>0}
@@ -125,4 +130,149 @@ test('A patrol can reverse its order without snapping a planted boot or stretchi
     solver.pose(rows,0,u,shape,3+70/60,muzzle)
     assert(Math.abs(origin(11).x-u.x)<1,shape.name)
   }
+})
+
+test('a late arriving close squad stays visible when two fronts fill the scope',()=>{
+  const troupe=new Infantry(flat,readFootModels(data),new Texture())
+  const camera=new PerspectiveCamera(65,1.81,.06,1100),tip=new Vector3()
+  camera.position.set(0,1.6,4)
+  const units=Array.from({length:148},(_,i)=>({...actor(kinds[i%5],i),z:-315+i}))
+  const near=actor('heavy',148)
+  units.push(near)
+  const pose={time:2,units}
+  troupe.update(pose,camera,4)
+  assert(troupe.muzzle(near.id,tip))
+  assert(!troupe.muzzle(0,tip))
+  assert.equal(units.filter(u=>troupe.muzzle(u.id,tip)).length,128)
+  units.reverse()
+  troupe.update(pose,camera,4)
+  assert(troupe.muzzle(near.id,tip))
+  assert(!troupe.muzzle(0,tip))
+  units.length=1
+  near.z=-527
+  troupe.update(pose,camera,4)
+  assert(!troupe.muzzle(near.id,tip))
+  camera.fov=30
+  camera.updateProjectionMatrix()
+  troupe.update(pose,camera,4)
+  assert(troupe.muzzle(near.id,tip))
+  assert(tip.toArray().every(Number.isFinite))
+  troupe.dispose()
+})
+
+function downed(grade=0){
+  const island={height:(_x:number,z:number)=>grade*z,waterline:()=>-20}
+  const p=new Operator(),walls=new Obstacles()
+  const state={p,walls,island,died:1,time:1,cut:2,onFoot:true,weapons:{weapon:'rifle'}}
+  const c=state as unknown as Campaign
+  const camera=new PerspectiveCamera(65,1.81,.06,1100)
+  camera.position.set(0,1.6,4)
+  const troupe=new Infantry(island,readFootModels(data),new Texture())
+  const tip=new Vector3()
+  const bone=(i:number)=>{
+    const rows=troupe['rows']
+    return new Vector3(rows[i*12+3],rows[i*12+7],rows[i*12+11])
+  }
+  const draw=(age:number,units:BattleUnit[]=[])=>{
+    state.time=state.died+age
+    troupe.update({time:state.time,units},camera,4,c)
+  }
+  return {island,p,walls,state,c,troupe,tip,bone,draw}
+}
+
+test('A fallen operator borrows a pose row through the full shot, then frees it without a stale muzzle',t=>{
+  const {p,state,troupe,tip,bone,draw}=downed()
+  t.after(()=>troupe.dispose())
+  const units=Array.from({length:148},(_,i)=>actor('rifle',i))
+  p.side='alien';p.kit='breach'
+  draw(0,units)
+  assert.ok(bone(2).y>2)
+  assert.equal(units.filter(u=>troupe.muzzle(u.id,tip)).length,127)
+  assert.equal(troupe.muzzle(-1,tip),false)
+  const body=troupe.group.getObjectByName('brute • 0')!
+  assert.ok(body.visible)
+  draw(.39,units)
+  const dropping=bone(2)
+  assert.ok(dropping.y>.5&&dropping.y<2)
+  draw(1,units)
+  const atRest=bone(2)
+  assert.ok(atRest.y<.46)
+  draw(3.099,units)
+  assert.deepEqual(bone(2),atRest)
+  assert.ok(body.visible)
+  p.hp=105;state.died=-10
+  draw(14,units)
+  assert.equal(body.visible,false)
+  assert.equal(units.filter(u=>troupe.muzzle(u.id,tip)).length,128)
+  assert.equal(units.length,148)
+})
+
+test('All four field kits settle onto a steep verge with their gun and helmet above the slope',t=>{
+  const {p,state,island,troupe,bone,draw}=downed(.32)
+  t.after(()=>troupe.dispose())
+  for(const [side,kit,name] of [['human','line','rifle'],['human','breach','heavy'],
+    ['alien','line','hunter'],['alien','breach','brute']] as const){
+    p.side=side;p.kit=kit;state.cut++
+    draw(1.19)
+    assert.ok(troupe.group.getObjectByName(name+' • 0')!.visible)
+    for(const id of [0,2,5,8,11,14,15]){
+      const {x,y,z}=bone(id)
+      const clearance=y-island.height(x,z)
+      assert.ok(clearance>.02&&clearance<.43,name+' joint '+id+' clearance '+clearance)
+    }
+  }
+  p.ride='jet';state.onFoot=false
+  draw(2)
+  assert.ok(!troupe.group.children.some(o=>o.visible))
+})
+
+test('The same falling root drives the camera and body over jumps, the deck and water',t=>{
+  const {c,p,state,island,walls,troupe,bone,draw}=downed()
+  t.after(()=>troupe.dispose())
+  p.airborne=p.glide=true;p.y=17;p.vx=7;p.vy=-4
+  draw(.85)
+  const at=fallRoot(c,new Vector3())
+  assert.ok(at.x>4&&at.y>6&&at.y<10)
+  // The airborne pose spins around the shared root. The hip keeps its
+  // radius even when the fall has turned the torso onto its side.
+  assert.ok(Math.abs(at.distanceTo(bone(0))-.249)<.001)
+  assert.ok(Math.abs(at.x-bone(0).x)>.05)
+  assert.equal(troupe.group.getObjectByName('Landing shadows')!.visible,false)
+  draw(2)
+  assert.equal(fallRoot(c,new Vector3()).y,0)
+  assert.equal(p.y,17)
+  assert.equal(p.x,0)
+  state.time=1.85
+  assert.ok(fallRoot(c,new Vector3()).distanceTo(at)<1e-6)
+  p.x=carrier.x;p.z=carrier.z;p.y=deckHeight+1;p.vx=0
+  draw(1)
+  assert.equal(fallRoot(c,new Vector3()).y,deckHeight)
+  assert.ok(troupe.group.getObjectByName('Landing shadows')!.visible)
+  p.x=p.z=0
+  island.waterline=()=>2
+  draw(3)
+  assert.ok(Math.abs(fallRoot(c,new Vector3()).y-1.82)<.001)
+  assert.equal(troupe.group.getObjectByName('Landing shadows')!.visible,false)
+  p.airborne=p.glide=false;p.y=0
+  walls.add('wall',0,0,.92,4,.2,0,3)
+  assert.notEqual(fallTurn(c),0)
+})
+
+test('A drop ends on a roof without revolving in place or balancing on a treetop',t=>{
+  const {c,p,walls,troupe,bone,draw}=downed()
+  t.after(()=>troupe.dispose())
+  p.airborne=p.glide=true;p.y=17;p.vy=-4
+  // The roof is crossed by less than 6 cm on the first frame below it.
+  const roof=walls.add('building',0,0,0,12,10,0,5.58)
+  draw(1.5)
+  assert.equal(fallRoot(c,new Vector3()).y,roof.top)
+  const resting=bone(2)
+  assert.ok(resting.y>roof.top&&resting.y<roof.top+.46)
+  assert.ok(troupe.group.getObjectByName('Landing shadows')!.visible)
+  draw(2.5)
+  assert.deepEqual(bone(2),resting)
+  p.x=20
+  walls.add('tree',20,0,0,.62,0,0,9)
+  draw(2.5)
+  assert.equal(fallRoot(c,new Vector3()).y,0)
 })

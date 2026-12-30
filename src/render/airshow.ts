@@ -134,8 +134,9 @@ export class AirShow{
     const deckTime=deckReserved?7:a.time-a.ready.deck+service.deck
     const ships=this.flotilla.update(camera,sky,this.stage.film.distance,range,liftHeight(deckTime),foldShield(deckTime))
     this.hangar.update(a,camera,ships,range+120)
+    this.hangar.rift.opening.value=battle?Math.min(.744,Math.max(0,(103-camera.position.distanceTo(a.gate))/91)):0
     this.stage.field.doors(openDoors(a.time-a.ready.ronne+service.ronne))
     if(mode===2)units?.update(a.time,camera.position,a.targets,recorded||!dt?undefined:a.fire,dt?this.stage.wake:undefined,car)
-    this.effects?.update(a,camera,sky,range,tier,pilot)
+    this.effects?.update(a,camera,sky,range,tier,pilot,battle)
   }
 }

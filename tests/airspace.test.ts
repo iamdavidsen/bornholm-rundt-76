@@ -4,6 +4,7 @@ import {test} from 'node:test'
 import {gunzipSync} from 'node:zlib'
 import * as T from 'three/webgpu'
 import {FIXED_DT} from '../src/drive/physics'
+import {Sortie} from '../src/front/flights'
 import {distSq} from '../src/math'
 import {Career} from '../src/profile'
 import {Driver} from '../src/race/ai'
@@ -83,6 +84,29 @@ test('pause freezes the battle and switching modes clears targets, shots and wak
 
 const packed=gunzipSync(readFileSync(new URL('../public/flight/squadron.bin.gz',import.meta.url)))
 const frames=readFlight(Uint8Array.from(packed).buffer)
+test('Island War reserves share the hangar and stow on return to a race',()=>{
+  const race=new Airspace(island),war=new Sortie(island),p=onRoad(0)
+  race.reset(p,2);war.reset(p,2)
+  const camera=new T.PerspectiveCamera()
+  camera.position.set(p.x,p.y+5,p.z)
+  const h=new Hangar({frames,material:new T.MeshStandardNodeMaterial()},race)
+  h.update(race,camera,false,1600)
+  const count=h.group.children.length,first=race.aircraft.length
+  h.update(war,camera,false,1600)
+  const extra=h.group.children.slice(count)
+  assert.ok(extra.length>0)
+  assert.equal(extra.length,war.aircraft.length-first)
+  for(const [i,o] of extra.entries()){
+    const f=war.aircraft[first+i]
+    assert.ok(o.visible&&distSq(o.position,f)<1e-6&&Math.abs(o.position.y-f.y)<1e-6)
+  }
+  h.update(race,camera,false,1600)
+  assert.ok(extra.every(o=>!o.visible))
+  h.update(war,camera,false,1600)
+  assert.equal(h.group.children.length,count+extra.length)
+  assert.ok(extra.every(o=>o.visible))
+})
+
 test('both jet liveries, landing gear, three alien hulls and rotating portal shells decode',()=>{
   for(const key of ['lark1','lark2','mako1','mako2','larkGear','makoGear','needle','talon','anvil'])
     assert.ok(frames.has(key),key)

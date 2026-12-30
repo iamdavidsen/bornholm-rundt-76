@@ -1,4 +1,5 @@
 import {clamp,sat} from '../math'
+import {Rumble} from '../rumble'
 import type {Ride} from './battleTypes'
 import {still,type Orders} from './sides'
 
@@ -53,6 +54,8 @@ export class BattleControls {
   private padY=0
   private base:number[]=[]
   private padIndex=-1
+  private device?:Gamepad
+  private rumble=new Rumble()
   private padBlocked=false
   private heldInMenu=0
   private moveFwd=0
@@ -254,10 +257,16 @@ export class BattleControls {
     this.dx+=e.movementX;this.dy+=e.movementY
   }
   clear(){
+    this.rumble.stop()
+    this.device=undefined
     this.keys.clear();this.fingers.clear();this.aimLatched=false
     this.dx=this.dy=this.padFwd=this.padSide=this.padX=this.padY=this.moveFwd=this.moveSide=0
     this.edges=still()
     this.left=this.right=this.padFire=this.padAim=this.padSprint=this.padCrouch=this.padHold=this.fireClick=false
+  }
+  recoil(force:number,gain:number){
+    if(this.live&&this.pad&&this.device&&gain>0&&!document.hidden)
+      this.rumble.flush(this.device,gain,performance.now(),true,force*17)
   }
   /** Poll at display rate, then integrate right-stick velocity at 120 Hz.
    * Controller menus never require a mouse click to get back into play. */
@@ -270,6 +279,7 @@ export class BattleControls {
       return
     }
     const active=pads&&Array.from(pads).find(v=>v?.connected&&v.buttons.length>=12)
+    this.device=active??undefined
     if(!active){
       if(this.padIndex!==-1){
         this.padIndex=-1;this.base=[];this.heldInMenu=0
@@ -288,8 +298,8 @@ export class BattleControls {
     }
     const edge=(i:number)=>b[i]>.47&&!(this.base[i]>.47)
     if(this.padIndex!==active.index){this.padIndex=active.index;this.base=b;return}
-    const event=b.some((_,i)=>edge(i))
     const drive=ride==='car'
+    const event=b.some((_,i)=>edge(i))||!drive&&!this.padFire&&b[7]>.31
     this.padSide=dead(a[0]??0)
     this.padFwd=drive?(b[7]??0)-(b[6]??0):-dead(a[1]??0)
     this.padX=curve(a[2]??0)
@@ -299,9 +309,10 @@ export class BattleControls {
       this.pad=true;this.touch=this.aimLatched=false
     }
     if(this.live){
-      this.padFire=!drive&&b[7]>.31;this.padAim=!drive&&b[6]>.31
+      const fire=!drive&&b[7]>(this.padFire?.21:.31)
+      if(fire&&!this.padFire)this.fireClick=true
+      this.padFire=fire;this.padAim=!drive&&b[6]>.31
       this.padHold=b[0]>.46;this.padSprint=b[10]>.46;this.padCrouch=b[1]>.46
-      if(edge(7)&&!drive)this.fireClick=true
       if(edge(3))this.edges.use=true
       if(edge(0))this.edges.jump=true
       if(edge(2))this.edges.reload=true
@@ -335,6 +346,7 @@ export class BattleControls {
     a.forward=clamp(key('KeyW')-key('KeyS')+this.padFwd+this.moveFwd,-1,1)
     a.side=clamp(key('KeyD')-key('KeyA')+this.padSide+this.moveSide,-1,1)
     a.fire=this.left||this.fireClick||k.has('Enter')||fire||this.padFire
+    a.firePressed=this.fireClick
     a.aim=this.right||k.has('KeyV')||aim||this.aimLatched||this.padAim
     a.sprint=held('Shift')||sprint||this.padSprint||this.moveFwd>.95
     a.crouch=held('Control')||k.has('KeyC')||crouch||this.padCrouch

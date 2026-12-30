@@ -1,10 +1,11 @@
 import {separate} from './contact'
 import type {XZ} from '../math'
-import {angle,clamp,damp,distSq,mix,sat} from '../math'
+import {clamp,damp,distSq,mix,sat} from '../math'
 import {footHeight,separateDeck} from './deck'
 import type {Island} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
 import {flySail} from './glide'
+import type {Arsenal} from './arsenal'
 import {penetration} from '../world/footprint'
 import type {BattlePlayer,BattlePose,BattleView,Ride,Side} from './battleTypes'
 import {armour,floorRig,seatHealth,type Kit,type Orders} from './sides'
@@ -120,14 +121,11 @@ export class Operator implements BattlePlayer {
     if(this.ride==='foot'&&time-this.lastDamage>5.3)this.hp=Math.min(this.maxHp,this.hp+22*dt)
   }
   /** Independent height, ground grace, buffered jump, short land compression. */
-  walk(a:Orders,dt:number,island:Island,walls:Obstacles,war:BattleView,scoped:boolean){
-    const sensitivity=mix(1,scoped?.24:.56,this.ads)
-    this.heading=this.aimHeading=angle(this.heading+a.yaw*sensitivity)
-    this.aimPitch=clamp(this.aimPitch+a.pitch*sensitivity,-1.47,1.44)
+  walk(a:Orders,dt:number,island:Island,walls:Obstacles,war:BattleView,weapons:Arsenal){
+    weapons.steer(this,a,dt)
     const sprint=a.sprint&&a.forward>.1&&!a.aim&&!a.fire&&!a.crouch&&!this.swim&&!this.glide
     this.sprint=damp(this.sprint,Number(sprint),sprint?10:17,dt)
     this.crouch=damp(this.crouch,Number(a.crouch&&!this.airborne&&!this.swim),14,dt)
-    this.ads=damp(this.ads,Number(a.aim&&!this.glide),16,dt)
     const alien=this.side==='alien'
     const sprintK=alien?9.8:8.45
     const prev=footHeight(island,this)

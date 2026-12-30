@@ -78,23 +78,33 @@ function approach(site:'deck'|'ronne'|'ground'){
 for(const site of ['deck','ronne','ground'] as const){
   test(site+' pilot steps out, walks on solid ground, reboards a damaged hull and relaunches',()=>{
     const c=approach(site),{p,air,war}=c
-    const a=still(),f=air.pilot!,hp=p.hp
-    a.use=true;c.tick(a)
+    const a=still(),f=air.pilot!
+    // The Talon is parked on a hostile airfield. Account for actual
+    // incoming hits between dismount and reboarding on each tick.
+    let remaining=p.hp
+    const transfer=()=>{
+      const last=war.events.at(-1)?.id??0
+      c.tick(a)
+      for(const e of war.events)if(e.id>last&&e.kind==='hit'&&
+        (e.target===parkedJet||e.target===-1&&air.pilot===f))remaining-=e.damage
+    }
+    a.use=true;transfer()
     assert.equal(p.ride,'foot')
     assert.ok(!p.glide&&!p.airborne)
     assert.equal(air.parked,f)
     assert.equal(air.pilot,undefined)
     assert.ok(war.extra.some(q=>q.id===parkedJet&&q.radius>0))
     assert.ok(c.apron.body.hit(26)===false)
+    remaining-=26
     a.use=false
-    for(let n=0;n<110;n++)c.tick(a)
+    for(let n=0;n<110;n++)transfer()
     assert.equal(c.near?.id,parkedJet)
     if(site==='deck')assert.equal(p.y,deckHeight)
-    a.use=true;c.tick(a)
+    a.use=true;transfer()
     assert.equal(air.pilot,f)
     assert.equal(air.parked,undefined)
     assert.ok(!war.extra.some(q=>q.id===parkedJet))
-    assert.equal(p.hp,hp-26)
+    assert.equal(p.hp,remaining)
     a.use=false;a.forward=1
     for(let n=0;n<12/FIXED_DT&&air.recovery.phase!=='flight';n++)c.tick(a)
     assert.equal(air.recovery.phase,'flight')

@@ -17,7 +17,7 @@ RUNTIME = ("index.html", "credits.html", "licenses/Three.txt", "licenses/Meshopt
            "world/routes.json", "world/relief.bin.gz", "world/copse.bin.gz", "world/stone.bin.gz",
            "sound/paddock.wav", "sound/island.wav", "sound/rain.ogg", "sound/venues.ogg", "audio/flight/intercept.wav",
            "radio/sprint.ogg", "radio/signal.ogg", "radio/vortex.ogg", "radio/still.ogg",
-           "front/gear.webp", "front/infantry.bin.gz", "front/overlook.webp",
+           "front/gear.webp", "front/ash.webp", "front/infantry.bin.gz", "front/overlook.webp",
            "flight/squadron.bin.gz", "flight/liveries.webp", "flight/plumes.webp",
            "defence/patrol.bin.gz", "defence/felt.webp", "flotilla/watch.bin.gz", "flotilla/hulls.bin.gz", "flotilla/deck.webp", "flotilla/grit.webp",
            "cars/rolling.webp", "cars/soiling.webp", "world/hedgerow.webp", "world/swell.webp",

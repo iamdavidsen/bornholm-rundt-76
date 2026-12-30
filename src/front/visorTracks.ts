@@ -7,6 +7,7 @@ import type {Descent} from './visorLanding'
 import {crest,enemy,flying,range,title} from './sides'
 import {kit,mid} from './armature'
 import {distance,clock} from './insignia'
+import {mission} from './intelligence'
 import {type Ink,paper,white,ink,gold,mist,pane,line,shadow,top,
   abs,min,max,sin,atan2,hypot,floor,round} from './visorInk'
 
@@ -83,6 +84,7 @@ export function scores(i:Ink,c:Campaign){
     const bar=active&&tight?10:3.3
     i.box(x-slot*.39,tight?y0+.6:y+h-7,slot*.78,bar,col)
     if(active&&tight)i.text(q.label,x,y0-8,11.3,col,800)
+    if(c.war.offensive?.point===q.id)i.box(x-slot*.42,y+h,slot*.84,3.8,gold)
     if(q.contested){
       g.globalAlpha=.72+.28*sin(c.time*6.2)
       i.box(x-slot*.31,y,slot*.62,3.8,gold)
@@ -153,11 +155,14 @@ function objective(i:Ink,c:Campaign,q:BattlePoint,y:number,hints:boolean){
   const squad=c.war.command
   const follow=squad&&squad.side===c.p.side&&squad.until>c.time?c.war.squads[squad.squad]:undefined
   const tiny=touch||slim||short
+  const push=mission(c.war,c.p.side)
   if(tiny){
     const width=min(w*.516,308),y0=y+(short?41:55)
     if(!i.lens.scope){
       i.box(cx-width*.5,y0-12,width,25,shadow,2.4)
-      i.text(q.label+'   '+q.name+'   ·   '+(here?action:d),cx,y0+.4,13.3,col,800,'center',false,width-15)
+      const lead=push?.q===q?push.action.toUpperCase()+' '+q.label+'   ·   '+push.clock:
+        q.label+'   '+q.name+'   ·   '+(here?action:d)
+      i.text(lead,cx,y0+.4,13.3,push?.q===q?gold:col,800,'center',false,width-15)
     }
   }else{
     const x=left,b=edge*.76
@@ -174,15 +179,26 @@ function objective(i:Ink,c:Campaign,q:BattlePoint,y:number,hints:boolean){
     i.text(intent,x+69,b+18,12.7,col,800,'left',false,align)
     i.text(q.name,x+68,b+40,19.6,white,800,'left',false,align)
     if(follow&&squad){
-      const order=squad.mode==='assist'?'Regroup':squad.mode==='advance'?'Advance':'Defend'
+      const lift=c.war.squadLift
+      const order=lift?'Inbound':squad.mode==='assist'?'Regroup':squad.mode==='advance'?'Advance':'Defend'
       const tail=squad.point>=0?' '+c.war.points[squad.point].label:''
       const status=follow.name+'   ·   '+order+tail
       i.box(x,b+64,width,28,shadow)
       i.text(status,x+13,b+78,13.7,paper,700,'left',false,width-80)
-      i.text(clock(Math.ceil(squad.until-c.time)),x+width-13,b+78,13.1,gold,800,'right')
-    }else if(hints&&!c.inFight&&c.onFoot&&!c.p.glide&&!c.spot&&c.quickPost===q){
+      i.text(clock(Math.ceil((lift?.eta??squad.until)-c.time)),x+width-13,b+78,13.1,gold,800,'right')
+    }else if(!push&&hints&&!c.inFight&&c.onFoot&&!c.p.glide&&!c.spot&&c.quickPost===q){
       const label=q.owner===c.p.side?'Call defenders':'Send squad'
       i.prompt(label,x+width*.5,b+80,width,13.5,i.key('Q','RB'),gold)
+    }
+    if(push){
+      const offset=b+(follow?94:64)
+      const phase=push.overtime?'OVERTIME':push.hold?'CONTROL':push.inbound?
+        push.plan==='armour'?'ARMOUR':push.plan==='siege'?'SIEGE':push.plan==='flank'?'FLANK':'INBOUND':'ASSAULT'
+      const text=push.action.toUpperCase()+' '+push.q.label+'    /    '+phase
+      i.box(x,offset,width,29,pane)
+      i.box(x+1.5,offset,3.2,29,crest[push.side])
+      i.text(text,x+13,offset+14,12.5,gold,800,'left',false,width-65)
+      i.text(push.clock,x+width-12,offset+14,14,white,800,'right')
     }
     g.restore()
   }
@@ -203,7 +219,31 @@ function objective(i:Ink,c:Campaign,q:BattlePoint,y:number,hints:boolean){
   g.restore()
 }
 
-function radar(i:Ink,c:Campaign,survey:Survey,descent:Descent){
+/** One bearing below the compass, never a target through a wall.
+ * The capture meter takes this space when a flag is changing hands. */
+function report(i:Ink,c:Campaign,y:number,a:number,d:number,tint:string,label:string){
+  const q=c.objective
+  if(i.mobile||c.inFight||d>390||c.p.airborne||i.lens.aimAlpha>.2||
+      q&&(q.contested||q.owner!==c.p.side||abs(q.capture)<.999))return false
+  const g=i.g,at=y+57
+  const width=label.length>9?207:165,stem=i.cx-width*.5
+  g.save()
+  i.box(stem,at-13,width,26,pane,2.4)
+  i.ring(stem+16,at,9,tint+'70',1.25)
+  g.save()
+  g.translate(stem+16,at)
+  g.rotate(a)
+  g.beginPath()
+  g.moveTo(0,-7.2);g.lineTo(5,5);g.lineTo(0,2.39);g.lineTo(-5,5);g.closePath()
+  g.fillStyle=tint;g.fill()
+  g.restore()
+  i.text(label,stem+32,at+.55,12.4,tint,800,'left',false,width-89)
+  i.text(distance(round(d/10)*10),stem+width-10,at+.55,12.4,paper,800,'right')
+  g.restore()
+  return true
+}
+
+function radar(i:Ink,c:Campaign,survey:Survey,descent:Descent,markers:boolean,bar:number){
   const {g,w,h,left,edge,slim,touch,short,team,lens}=i
   const flight=flying(c.p.ride),tiny=touch||slim||short
   const radius=tiny?max(28,min(w*.092,h*.106,77)):min(96,h*.105,w*.077)
@@ -224,6 +264,31 @@ function radar(i:Ink,c:Campaign,survey:Survey,descent:Descent){
     const a=top+n*TAU*.25
     i.ring(x,y,radius+8,n?'#f3f5e5bb':team,n?1.86:2.8,a-.116,a+.116)
   }
+  const signal=markers&&!flight&&!c.p.glide&&c.contact
+  if(signal&&lens.aimAlpha<.52){
+    const landing=signal.kind==='landing'
+    const d=Math.hypot(signal.x-c.p.x,signal.z-c.p.z)
+    const a=atan2(signal.x-c.p.x,c.p.z-signal.z)-lens.heading
+    if(landing||signal.kind==='contact'||d>span*.85||!tiny&&!c.inFight){
+      const tint=landing?gold:crest[enemy(c.p.side)]
+      g.save()
+      g.translate(x,y)
+      g.rotate(a)
+      i.ring(0,0,radius+4,tint,4.4,top-.25,top+.25)
+      g.beginPath();g.moveTo(-5.4,-radius-10);g.lineTo(0,-radius-16);g.lineTo(5.4,-radius-10)
+      i.path(tint,2.1,true)
+      g.restore()
+      if(!tiny&&!c.inFight){
+        const label=landing?'ENEMY DROP   '+max(1,Math.ceil(signal.eta-c.time))+'s':
+          signal.kind==='contact'?'CONTACT':'GUNFIRE'
+        if(!report(i,c,bar,a,d,tint,label)&&signal.kind!=='contact'){
+          const text=landing?'ENEMY DROP   /   '+max(1,Math.ceil(signal.eta-c.time))+'s':
+            'GUNFIRE   /   '+distance(d)
+          i.prompt(text,x,y-radius-33,201,12.2,'',tint)
+        }
+      }
+    }
+  }
   if(!tiny){
     const label='Squad orders'
     i.prompt(label,x,y+radius+29,218,13.6,i.key('M','VIEW'),paper)
@@ -237,7 +302,7 @@ export function instruments(i:Ink,v:View,s:Survey,descent:Descent){
   compass(i,c,y)
   const q=steer(c)
   if(q)objective(i,c,q,y,v.prefs.hints&&v.prefs.markers)
-  radar(i,c,s,descent)
+  radar(i,c,s,descent,v.prefs.markers,y)
 }
 
 interface Seen {epoch:number;next:number;clear:boolean}

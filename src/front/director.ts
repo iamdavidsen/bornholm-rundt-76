@@ -2,7 +2,7 @@ import './interface.css'
 import type {Game} from '../game'
 import {Car,FIXED_DT} from '../drive/physics'
 import {setupSpec} from '../drive/setups'
-import {handlingModes,steeringModes,qualityNames,scaleNames} from '../profile'
+import {handlingModes,steeringModes,qualityNames,scaleNames,padFeedback} from '../profile'
 import {mod,sat} from '../math'
 import {skyAt,advance,timeText,dayLengths,weatherNames,modes,moments,type SkyPlan} from '../world/conditions'
 import {BattleControls,type Phase,type FrontAction} from './controls'
@@ -13,6 +13,7 @@ import {Dispatch} from './dispatch'
 import {keepScenery} from './shock'
 import {inventory,type Cargo} from './delivery'
 import {Journal,startSky,squadModes} from './journal'
+import {opposition} from './opposition'
 import {enemy,flying,armour,fronts} from './sides'
 import type {Side,Ride} from './battleTypes'
 import {kits} from './arsenal'
@@ -119,6 +120,7 @@ export class FrontMode implements View {
     const {island,stage,career,net}=this.g,o=career.options
     const car=new Car(career.car.body,setupSpec(career.car.body,career.tune()))
     const c=new Campaign(island,net,stage.obstacles,car,seed)
+    c.difficulty(this.prefs.enemy)
     const {cornerHelp,stability}=handlingModes[o.handling]
     c.road.assists({cornerHelp,stability,steerResponse:steeringModes[o.steering].response})
     return c
@@ -237,7 +239,9 @@ export class FrontMode implements View {
     const node=this.sheets.querySelector<HTMLElement>('.iw-map')
     if(!node)return
     const orders=this.phase==='map'
-    this.survey.map(node,this.c,orders?this.c.p.side:this.plan.side,this.focus,orders,onCarrier(this.plan))
+    const side=orders?this.c.p.side:this.plan.side
+    const front=!orders&&this.focus<0&&!onCarrier(this.plan)&&(!flying(this.plan.ride)||this.plan.entry==='front')
+    this.survey.map(node,this.c,side,front?this.c.war.front(side).goal.id:this.focus,orders,onCarrier(this.plan))
   }
   private paint(){
     this.deckRequest++
@@ -491,6 +495,10 @@ export class FrontMode implements View {
     const {g,sky,prefs}=this,o=g.career.options
     const sensitivity=[.25,.4,.55,.7,.85,1,1.15,1.35,1.6,2,2.4]
     switch(id){
+      case 'enemy':
+        prefs.enemy=mod(prefs.enemy+delta,opposition.length)
+        this.c.difficulty(prefs.enemy)
+        break
       case 'sensitivity':prefs.mouse=cycle(sensitivity,prefs.mouse,delta);break
       case 'invert':prefs.inverted=!prefs.inverted;break
       case 'motion':prefs.motion=prefs.motion?0:1;break
@@ -714,6 +722,7 @@ export class FrontMode implements View {
       this.newFrame=false
     }
     this.accumulator+=Math.min(.125,dt)
+    const fired=c.weapons.shotCount
     while(this.accumulator>=FIXED_DT){
       this.accumulator-=FIXED_DT
       advance(this.sky,FIXED_DT)
@@ -721,6 +730,8 @@ export class FrontMode implements View {
       c.tick(controls.sample(FIXED_DT))
       if(c.result)break
     }
+    if(c.alive&&c.onFoot&&c.weapons.shotCount!==fired)
+      controls.recoil(c.weapons.mag.profile.recoil,padFeedback[g.career.options.rumble].gain)
     if(!c.alive&&this.phase==='play')this.set('down')
     art.draw(c,this.weather,dt,motion)
     this.mix()

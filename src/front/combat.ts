@@ -3,6 +3,8 @@ import type {BattleContact,BattleEvent,BattleEventKind,BattleExtra,BattlePlayer,
   BattleUnit,Side,UnitKind} from './battleTypes'
 import {alive,kit,mid,nozzle,vehicle} from './armature'
 import {Sight} from './sight'
+import {UnitGrid} from './unitGrid'
+import {regular,type Opposition} from './opposition'
 
 const past=-1e4
 const small=new Set(['rifle','pulse','marksman','shotgun','pistol','hunter','drone'])
@@ -29,6 +31,7 @@ export interface Round extends BattleShot {expires:number}
 /** The player, live battle and imported aircraft use the same hit events.
  * No object references escape an actor's life into a delayed shot. */
 export class Combat {
+  opposition:Opposition=regular
   time=0
   readonly units:Actor[]=[]
   readonly shots:Round[]=[]
@@ -40,10 +43,13 @@ export class Combat {
   protected sequence={seed:0}
   protected random=()=>nextRandom(this.sequence)
   readonly sight:Sight
+  protected readonly grid=new UnitGrid()
+  protected indexed=false
+  private readonly path:Actor[]=[]
   constructor(sight:Sight,seed:number){
     this.sight=sight
     this.sequence.seed=seed
-    for(let i=0;i<192;i++){
+    for(let i=0;i<384;i++){
       this.shots.push({id:0,live:false,kind:'rifle',side:'human',source:nobody,target:nobody,
         born:past,expires:0,origin:{x:0,y:0,z:0},x:0,y:0,z:0,vx:0,vy:0,vz:0})
     }
@@ -79,10 +85,11 @@ export class Combat {
   /** Solid hulls provide cover even when empty. A passing soldier can
    * stop a round but does not hide a squad or absorb the whole blast. */
   protected clearLine(from:XYZ,to:XYZ,source:number,target:number){
-    const hit=this.sight.trace(from,to,source,undefined,this.units,this.player,this.extra,true)
+    const hit=this.sight.trace(from,to,source,undefined,this.indexed?this.grid.hulls:this.units,this.player,this.extra,true)
     return !hit||hit.target===target
   }
   protected onDeath(_u:Actor){}
+  protected onStrike(_at:XYZ,_damage:number){}
 
   /** Central ownership check for direct damage and all splash contacts. */
   private damage(id:number,power:number,weapon:string,source:number,side:Side,at?:XYZ){
@@ -91,8 +98,14 @@ export class Combat {
     const location=at??a
     if('hit' in a){
       if(a.radius<=0)return 0
-      if(source<10000&&small.has(weapon))power*=.39
+      if(source<10000&&small.has(weapon)){
+        // Player rifles hit instantly. Account for the heavier Guard hull
+        // so either side can cripple a fighter with one perfect magazine.
+        if(source===-1&&a.airborne&&!a.transport)power*=a.side==='human' ? .27 : .19
+        else power*=.39
+      }
       const killed=a.hit(power,this.actor(source),source)
+      if(source===-1)this.onStrike(location,power)
       this.cue('hit',location,side,weapon,source,id,1,power)
       if(killed)this.cue('kill',location,side,weapon,source,id,4.6,power)
       return power
@@ -102,7 +115,7 @@ export class Combat {
     const machine=unit?.vehicle??(this.player?.ride!==undefined&&this.player.ride!=='foot')
     // Keep rifle fire useful against heavy units while leaving room for
     // an infantry player to escape the first vehicle blast.
-    if(machine&&source<10000&&small.has(weapon))power*=.39
+    if(machine&&source<10000&&small.has(weapon))power*=!unit&&this.player?.ride==='car'?.19:.39
     if(!unit&&!machine&&source>=0&&source<10000)power*=this.units[source].vehicle?.54:.78
     const damage=Math.min(a.hp,power)
     a.hp-=damage
@@ -111,6 +124,7 @@ export class Combat {
       unit.attacker=source
       unit.readAt=Math.min(unit.readAt,this.time+.11)
     }
+    if(source===-1)this.onStrike(location,damage)
     this.cue('hit',location,side,weapon,source,id,machine?1.9:1,damage)
     if(a.hp<=0){
       this.cue('kill',a,side,weapon,source,id,machine?4.6:1,damage)
@@ -161,8 +175,8 @@ export class Combat {
     for(const a of this.units)if(alive(a))touch(a,a.id)
     for(const a of this.extra)touch(a,a.id)
   }
-  blast(at:XYZ,radius:number,power:number,weapon:string,source=-1){
-    this.burst(at,radius,power,weapon,source,this.actor(source)?.side??'human',nobody)
+  blast(at:XYZ,radius:number,power:number,weapon:string,source=-1,exclude=nobody){
+    this.burst(at,radius,power,weapon,source,this.actor(source)?.side??'human',exclude)
   }
 
   protected fire(u:Actor,aim:XYZ){
@@ -187,7 +201,9 @@ export class Combat {
     }
     const dx=aim.x-from.x,dy=aim.y-from.y,dz=aim.z-from.z
     const distance=Math.max(1,Math.sqrt(dx*dx+dy*dy+dz*dz))
-    const spread=k.spread*Math.min(128,distance)*(u.crouch>.55?.77:1)
+    const transit=u.target===-1&&p?.ride==='car'?Math.min(1,Math.hypot(p.vx??0,p.vz??0)/32):0
+    const dispersion=u.target===-1?this.opposition.spread:1
+    const spread=k.spread*Math.min(128,distance)*(u.crouch>.55?.77:1)*dispersion+transit*(u.vehicle?2.25:4.7)
     const off=(this.random()+this.random()-1)*spread*2.15
     const x=dx+Math.cos(u.aimHeading)*off,z=dz+Math.sin(u.aimHeading)*off
     const y=dy+(this.random()+this.random()-1)*spread*1.52
@@ -210,7 +226,10 @@ export class Combat {
       if(!s.live)continue
       if(s.expires<this.time){s.live=false;continue}
       dest.x=s.x+s.vx*dt;dest.y=s.y+s.vy*dt;dest.z=s.z+s.vz*dt
-      const contact=this.sight.trace(s,dest,s.source,s.side,this.units,this.player,this.extra)
+      // A 60 Hz round moves at most five metres per step. Include the
+      // hull extent and dismount radius in addition to the tick margin.
+      const local=this.indexed?this.grid.near(s.x,s.z,23,this.path):this.units
+      const contact=this.sight.trace(s,dest,s.source,s.side,local,this.player,this.extra)
       if(!contact){s.x=dest.x;s.y=dest.y;s.z=dest.z;continue}
       s.x=contact.x;s.y=contact.y;s.z=contact.z;s.live=false
       const k=kit[s.kind]

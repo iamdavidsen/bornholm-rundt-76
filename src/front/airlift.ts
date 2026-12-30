@@ -1,18 +1,17 @@
 import * as T from 'three/webgpu'
 import {smoothstep,uv,vec2} from 'three/tsl'
-import {angle,ease,mix,TAU,type XYZ} from '../math'
+import {ease,mix,TAU,type XYZ} from '../math'
 import {PlumeBatch,plumeSheet} from '../render/skyfire'
-import type {BattleDrop,Side,VehicleKind} from './battleTypes'
+import type {BattleDrop,Side} from './battleTypes'
 import type {Campaign} from './gameplay'
+import {approach,arrivalPose,type Landing} from './airbridge'
 import type {Delivery} from './delivery'
-import type {Transfer} from './records'
 import {Forge,steel,gold} from './workshop'
 import {havorn,turbine,canticle,collar,cocoon,locker,pivot,iris,hook} from './shuttles'
 
 type Tint=readonly[number,number,number]
 type Flight=BattleDrop|Delivery
 type Sound=XYZ & {side:Side,id:number,distance:number,thrust:number}
-type Landing=XYZ & {flight:BattleDrop,kind?:VehicleKind,yaw:number,reverse:boolean}
 const {sin,cos,sqrt,max,min,PI}=Math
 const exhaust=[.43,1.98,2.38] as const,plasma=[2.6,.24,1.14] as const
 const white=[2.67,2.54,2.23] as const,clay=[.507,.422,.279] as const
@@ -22,27 +21,6 @@ const upAxis=new T.Vector3(0,1,0),one=new T.Vector3(1,1,1)
 const axis=new T.Vector3(),v=new T.Vector3(),start=new T.Vector3(),end=new T.Vector3()
 const turn=new T.Quaternion(),attitude=new T.Euler(0,0,0,'YXZ')
 const part=new T.Matrix4(),frame=new T.Matrix4(),sling=new T.Matrix4(),scale=new T.Vector3()
-
-/** Match Battle.deploy's lane once for each transfer. Air routes and
- * ground routes usually meet at an angle. With the symmetric doors,
- * the pilot never has to turn more than a quarter turn on approach. */
-function approach(c:Campaign,d:Transfer):Landing{
-  const {squads,units,land}=c.war
-  const group=squads[d.squad],kind=units[group.transport]?.kind
-  const target:Landing={flight:d,...d.destination,yaw:0,reverse:false}
-  if(kind!=='skimmer'&&kind!=='aa'&&kind!=='tank')return target
-  target.kind=kind
-  let heading=0
-  if(group.from!==d.point){
-    const path=land.path(group.from,d.point)
-    const lane=land.lane(path,max(3,path.at(-1)!.s-d.remaining),kind)
-    target.x=lane.x;target.z=lane.z;target.y=c.island.height(lane.x,lane.z)
-    heading=lane.heading
-  }
-  target.reverse=cos(heading-d.heading)<0
-  target.yaw=angle(heading-d.heading+(target.reverse?PI:0))
-  return target
-}
 
 /** Different shuttles, nacelles and port/starboard doors all share
  * geometry. Camera culling is per flight, before adding any instances. */
@@ -86,6 +64,7 @@ export class Airlift {
   readonly group=new T.Group()
   readonly audible:Sound[]=[]
   private readonly sources:Sound[]=Array.from({length:36},()=>({x:0,y:0,z:0,side:'human',id:0,distance:0,thrust:0}))
+  private readonly inbound={x:0,y:0,z:0,pitch:0,heading:0,roll:0}
   private readonly flights=new Map<number,Landing>()
   private order?:Delivery
   private campaign?:Campaign
@@ -276,17 +255,15 @@ export class Airlift {
     const bend=-turnIn*travel*.698
     let x=q.x-a*travel+b*bend,z=q.z+b*travel+a*bend
     let y=q.y+12.36+6.46*max(0,-age-.94)**2+11.23*max(0,age-.39)**2
-    if(ai&&age<0){
-      // Follow the actual map transit in cruise. Only the last few
-      // seconds need an eased stop so the sling can descend vertically.
-      const u=ease(inbound/3.26)
-      x=mix(q.x,d.x,u);z=mix(q.z,d.z,u)
-      y=mix(q.y+12.36,d.y+14.28,ease((-age-1.119)/2.73))
+    const incoming=ai&&pad&&age<0
+    if(incoming){
+      const body=arrivalPose(pad,this.time,c.island,this.inbound)
+      x=body.x;y=body.y;z=body.z
     }
     const p=this.sphere.center
     p.set(x,y,z)
     if(p.distanceToSquared(this.eye)>(visualRange+110)**2)return
-    y=max(y,c.island.height(x,z)+11+18*(1-hover))+.121*sin(this.time*2.86+id)
+    if(!incoming)y=max(y,c.island.height(x,z)+11+18*(1-hover))+.121*sin(this.time*2.86+id)
     p.y=y
     const distance=p.distanceTo(this.eye)
     if(distance>visualRange)return
@@ -309,6 +286,25 @@ export class Airlift {
     body.setMatrixAt(body.count++,frame)
     const k=thrust*this.power
     this.motors(alien,engine,near,hover,k)
+    if(ai&&d.integrity!==undefined&&d.integrity<.93&&distance<675){
+      // A damaged lift trails a rolling plume from a failing nacelle.
+      const strength=1-d.integrity,life=1.16+strength
+      const hot=Math.floor(d.id*.618)%2?1:-1
+      const mount=alien?iris:pivot
+      start.set(hot*mount.x,mount.y,mount.z).applyMatrix4(frame)
+      const glow=strength*(.9+.08*sin(this.time*89)+.11*sin(this.time*153))
+      this.glow(start,3.8,4.6,exhaust,glow*1.63)
+      const age=this.time-d.born
+      for(let j=0;j<9;j++){
+        const a=((age*1.7+j/9)%1)
+        if(a*life>age)continue
+        const rise=a*life
+        const r=1.4+a*strength*5
+        end.set(start.x+sin(7*a+d.id)*a*1.3-rise*sin(course)*(3.1+min(24,inbound*12)),
+          start.y+rise*(3.1+min(18,inbound*7)),start.z+rise*cos(course)*(3.1+min(24,inbound*12)))
+        this.glow(end,r,r*1.25,clay,glow*(1-a)*.64,true)
+      }
+    }
     this.cargo(c,d,pad,shutter,near,age,landed,k,y-q.y)
     this.wash(c,d,q,age,landed,k,distance)
   }
@@ -333,7 +329,7 @@ export class Airlift {
     for(const d of c.war.drops)if(this.flights.get(d.id)?.flight!==d)this.flights.set(d.id,approach(c,d))
     for(const pad of this.flights.values()){
       const d=pad.flight
-      if(this.time>=d.eta+leaveAfter)this.flights.delete(d.id)
+      if(d.integrity===0||this.time>=d.eta+leaveAfter)this.flights.delete(d.id)
       else this.fly(c,d,pad)
     }
     for(const m of this.batches)if(m.visible=m.count>0)m.instanceMatrix.needsUpdate=true

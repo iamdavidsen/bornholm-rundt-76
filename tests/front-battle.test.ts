@@ -35,8 +35,9 @@ function dummy(b:Battle,side:Side,z:number){
 test('the front uses actual passable Bornholm roads and both teams spawn with backup',()=>{
   const b=make()
   assert.equal(b.points.length,13)
-  assert.equal(b.units.length,110)
-  assert.ok(b.units.every((u,id)=>u.id===id&&u.hp>0))
+  assert.equal(b.units.filter(a=>a.hp>0).length,476)
+  assert.equal(b.squads.filter(g=>g.alive>0).length,102)
+  assert.ok(b.units.every((u,id)=>u.id===id&&(u.hp>0||b.squads[u.squad].order==='reserve')))
   const network=b.land
   let links=0
   for(const p of b.points){
@@ -71,7 +72,7 @@ for(const seed of [76,77])test('campaign '+seed+' opens outside each flag with A
   const ro=b.points[5]
   const lead=b.units.find(u=>u.vehicle&&u.side==='human'&&distSq(ro,u)<(ro.radius+15)**2)
   assert.equal(lead?.kind,seed===76?'tank':'aa')
-  const coverage=new Set(b.units.filter(u=>u.kind==='aa').map(u=>b.squads[u.squad].point))
+  const coverage=new Set(b.units.filter(u=>u.kind==='aa'&&alive(u)).map(u=>b.squads[u.squad].point))
   assert.equal(coverage.size,3)
   for(const q of b.points.filter(p=>p.owner==='neutral')){
     assert.equal(q.alien+q.human,0)
@@ -221,7 +222,7 @@ test('foot patrols and armour steer around the parked rally car without treating
       assert.ok(Math.hypot(Math.max(0,across),Math.max(0,along))>=(unit.vehicle?1.90:.36))
     }
     assert.ok(unit.routeS>=s+12)
-    assert.equal(b.units.length,110)
+    assert.equal(b.units.length,b.squads.reduce((n,g)=>n+g.members.length,0))
     assert.ok(!b.events.some(e=>e.kind==='fire'&&e.target===road.parked.id))
   }
 })
@@ -579,7 +580,7 @@ test('a mid-game JSON save restores time, commands, shots and reinforcements wit
   const copy=():BattleSave=>JSON.parse(JSON.stringify(b.snapshot()))
   const snapshot=copy()
   assert.ok(snapshot.drops.length&&snapshot.shots.length&&snapshot.command)
-  assert.ok(JSON.stringify(snapshot).length<180000)
+  assert.ok(JSON.stringify(snapshot).length<760000)
   assert.ok(resumed.restore(snapshot))
   assert.equal(resumed.events.length,0)
   const bad=copy()

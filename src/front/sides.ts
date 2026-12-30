@@ -36,6 +36,8 @@ export interface Orders {
   yaw:number
   pitch:number
   fire:boolean
+  /** A release and a fresh press may both occur between fixed steps. */
+  firePressed?:boolean
   aim:boolean
   sprint:boolean
   crouch:boolean

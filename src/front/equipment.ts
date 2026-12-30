@@ -4,7 +4,7 @@ import {Forge,steel,gunmetal,dark,rubber,gold,silver,bone,plum,pink,cyan,cell,bl
 import {support,trigger} from './gauntlets'
 import type {Side} from './battleTypes'
 import type {SmallArm} from './ballistics'
-import {arms} from './arsenal'
+import {arms,armProfile} from './arsenal'
 
 export type Held=SmallArm|'launcher'
 interface Dims {
@@ -16,7 +16,7 @@ const form:Record<Held,Dims>={
   pulse:{length:.906,sight:.118,grip:.239,reach:.56,seat:.066,width:.041},
   pistol:compact,
   marksman:{length:1.074,sight:.124,grip:.213,reach:.67,seat:.068,width:.042},
-  shotgun:{length:.95,sight:.084,grip:.248,reach:.622,seat:.085,width:.037},
+  shotgun:{length:.95,sight:.099,grip:.248,reach:.622,seat:.085,width:.037},
   launcher:{length:1.005,sight:.151,grip:.274,reach:.603,seat:.121,width:.046}
 }
 const hilt=[0x64422b,.487,.09,0,2] as const
@@ -32,6 +32,17 @@ const violet=[0x5b405d,.23,.7,0,3] as const
 const milk=[0xffe6d3,.246,.38,0,3] as const
 const carmine=[0x7d2c50,.33,.41] as const
 const sea=[0x3e5548,.489,.384] as const
+const redShell=[0x9d251b,.484,.038] as const
+
+/** Reuse the hull for the shell going in and the spent one coming out.
+ * The small recessed centre is the primer at the rear. */
+export function shotgunHull(b:Forge){
+  b.barrel([0,0,-.006],.011,.057,redShell,16)
+  b.barrel([0,0,.026],.0114,.014,gold,16)
+  b.barrel([0,0,.033],.0125,.002,brassRing,16)
+  b.barrel([0,0,.034],.0042,.002,silver,10)
+  for(let i=0;i<2;i++)b.barrel([0,0,.009-i*.007],.0111,.002,ivory,16)
+}
 
 function screw(b:Forge,x:number,y:number,z:number,r=.004){
   const n=Math.sign(x)
@@ -69,7 +80,7 @@ function sight(b:Forge,d:Dims,kind:Held,alien:boolean){
     }
     b.rod([0,y+.045,z-.085],[0,y+.074,z-.085],.027,alien?violet:blue,.023,24)
     b.rod([0,y+.07,z-.085],[0,y+.076,z-.085],.021,gold,.021,24)
-    b.rod([-.039,y,z-.086],[-.077,y,z-.086],.021,side,.024,24)
+    b.rod([-.045,y,z-.086],[-.077,y,z-.086],.021,side,.024,24)
     b.rod([-.076,y,z-.086],[-.08,y,z-.086],.022,alien?pink:ocean,.022,24)
     b.box([0,y-.06,z-.064],[.063,.041,.086],alien?violet:steel,.008)
     for(const s of [-1,1]){
@@ -83,14 +94,15 @@ function sight(b:Forge,d:Dims,kind:Held,alien:boolean){
     return
   }
   if(kind==='shotgun'||kind==='pistol'){
+    if(kind==='shotgun')b.box([0,y-.041,z],[.049,.021,.051],alien?plum:gunmetal,.003)
     b.box([0,y-.024,z],[.063,.024,.056],alien?violet:steel,.004)
     for(const s of [-1,1]){
       b.box([.023*s,y-.01,z],[.013,.032,.037],side,.002)
       b.barrel([.022*s,y,z+.019],.003,.002,face,12)
     }
-    const front=-d.length+.031
-    b.box([0,(y+.012)/2,front],[.01,y-.019,.024],alien?plum:steel,.003)
-    b.barrel([0,y-.003,front+.009],.0044,.02,face)
+    const front=-d.length+.031,bead=y-(kind==='pistol'?.006:.011)
+    b.box([0,(bead+.012)/2,front],[.01,bead-.019,.024],alien?plum:steel,.003)
+    b.barrel([0,bead-.003,front+.009],.0044,.02,face)
     return
   }
   const launcher=kind==='launcher'
@@ -122,6 +134,33 @@ function sight(b:Forge,d:Dims,kind:Held,alien:boolean){
   }
   b.box([0,y-.051,z+.043],[.024,.007,.004],cyanGlass,.001)
   b.box([0,y-.05,z+.047],[.011,.002,.001],face)
+}
+
+/** Recessed paired witness lights alongside the sight. Each row, left
+ * and right together, is a fixed number of indices in one rigid mesh.
+ * Shorten the range of that mesh as the magazine runs down. */
+function gauge(b:Forge,d:Dims,kind:Held,alien:boolean,mat:T.Material){
+  const iron=kind==='shotgun'||kind==='pistol'
+  const x=iron?.023:.039,y=d.sight
+  const z=kind==='pistol'?-.289:iron?-.212:-.202
+  const rows=kind==='shotgun'?armProfile(kind,alien?'alien':'human').clip:6
+  const step=kind==='shotgun'?.0168/rows:iron?.0021:.0037
+  const center=iron?y-.014:y-.037
+  const width=iron?.009:.0086
+  const lights=new Forge(3.2)
+  for(const s of [-1,1]){
+    b.box([s*x,center,z-(iron?.008:.004)],[width+.001,rows*step+.003,iron?.016:.007],alien?plum:gunmetal,.001)
+    b.box([s*x,center,z],[width-.001,rows*step+.001,.0015],dark,.0004)
+  }
+  for(let i=0;i<rows;i++){
+    const paint=i===0?amber:alien?iris:cyan
+    for(const s of [-1,1]){
+      lights.box([s*x,center+(i-(rows-1)*.5)*step,z+.001],[width-.003,step*.56,.0008],paint)
+    }
+  }
+  const mesh=lights.mesh('Magazine indicators',mat)
+  mesh.receiveShadow=false
+  return {mesh,rows,stride:mesh.geometry.index!.count/rows}
 }
 
 function action(b:Forge,m:Forge,slide:Forge,kind:Held,d:Dims){
@@ -174,6 +213,10 @@ function action(b:Forge,m:Forge,slide:Forge,kind:Held,d:Dims){
     b.barrel([0,-.039,-.68],.018,.462,ocean)
     b.barrel([0,-.039,-.901],.023,.033,brassRing)
     b.box([0,-.037,-.405],[.075,.061,.109],hilt,.006)
+    b.box([0,-.068,-.414],[.05,.006,.087],steel,.002)
+    b.box([0,-.071,-.414],[.035,.004,.077],dark,.001)
+    for(const s of [-1,1])b.box([s*.017,-.074,-.414],[.003,.003,.071],brassRing,.001)
+    shotgunHull(m)
   }else{
     m.loft([[-.484,0,-.099,.028,.141],[-.453,0,-.098,.03,.146],
       [-.364,0,-.094,.029,.145],[-.353,0,-.092,.027,.136]],scope?rubber:blue,12,.27)
@@ -341,6 +384,8 @@ export class HeldModel {
   readonly magazine=new T.Group()
   readonly muzzle=new T.Object3D()
   readonly eject=new T.Object3D()
+  readonly feed=new T.Vector3()
+  private readonly indicator?:ReturnType<typeof gauge>
   readonly d:Dims
   constructor(readonly kind:Held,readonly side:Side,mat:T.Material){
     const isChoir=side==='alien',d=this.d=form[kind]
@@ -353,16 +398,38 @@ export class HeldModel {
       this.root.add(inspection(kind))
     }
     const left=support(isChoir,d.reach,d.seat,d.width)
-    const still=kind==='shotgun'?left:b
-    fore(still,kind,d,isChoir)
+    const pump=kind==='shotgun'&&!isChoir
+    // The fore-end stays on the action while the support hand reaches
+    // beneath the receiver. The Choir's shatter weapon has no pump.
+    fore(pump?r:b,kind,d,isChoir)
     sight(b,d,kind,isChoir)
-    this.hand.add(left.mesh('Brace',mat))
-    this.magazine.add(m.mesh('Cell',mat))
+    if(kind!=='marksman'&&kind!=='launcher'){
+      this.indicator=gauge(b,d,kind,isChoir,mat)
+      this.root.add(this.indicator.mesh)
+    }
+    const glove=left.mesh('Brace',mat),cell=m.mesh('Cell',mat)
+    this.hand.position.set(0,-d.seat,-d.reach)
+    glove.position.copy(this.hand.position).negate()
+    this.hand.add(glove)
+    if(isChoir)this.feed.set(0,0,-.327)
+    else if(kind==='pistol')this.feed.set(0,-.164,-d.grip)
+    else if(kind==='launcher')this.feed.set(0,0,-.94)
+    else if(pump)this.feed.set(0,-.083,-.418)
+    else this.feed.set(0,-.158,-.421)
+    if(!pump)cell.position.copy(this.feed).negate()
+    this.magazine.position.copy(this.feed)
+    this.magazine.add(cell)
     if(kind!=='launcher'||isChoir)this.slide.add(r.mesh('Slide',mat))
     this.muzzle.position.set(0,0,-d.length-.018)
-    this.eject.position.set(.058,.034,-.32)
+    this.eject.position.set(.053,.028,-.32)
     this.root.add(b.mesh('Carrier',mat),this.hand,trigger(isChoir,d.grip).mesh('Glove',mat),
       this.slide,this.magazine,this.muzzle,this.eject)
     this.root.traverse(o=>{o.castShadow=false})
+  }
+  rounds(loaded:number,capacity:number){
+    if(!this.indicator)return
+    const {mesh,rows,stride}=this.indicator
+    mesh.visible=loaded>0
+    mesh.geometry.setDrawRange(0,Math.ceil(rows*loaded/capacity)*stride)
   }
 }

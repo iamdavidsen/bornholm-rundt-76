@@ -42,6 +42,23 @@ function ready(){
   return {driver,mix,car}
 }
 
+test('short infantry pulses track cadence, scale by weapon and honour stop and opt-out',()=>{
+  const {pad,packets}=controller(),mix=new Rumble()
+  mix.flush(pad,0,0,true,.2)
+  mix.flush(pad,1,1,false,.2)
+  assert.equal(packets.length,0)
+  for(let i=0;i<5;i++)mix.flush(pad,1,70+i*77,true,.2)
+  mix.flush(pad,1,381,true,.2)
+  assert.equal(packets.length,5)
+  mix.flush(pad,1,479,true,1)
+  assert.equal(packets.length,6)
+  assert.ok(packets[0].duration!<40&&packets[5].duration!<=80)
+  assert.ok(packets[0].strongMagnitude!<packets[5].strongMagnitude!)
+  mix.stop()
+  mix.flush(pad,1,490,true)
+  assert.equal(packets.length,6)
+})
+
 test('loaded wheels distinguish loose ground, paired kerb taps and a single fast pass',()=>{
   for(const fps of [30,60,120,165]){
     function run(surface:'asphalt'|'grass'|'gravel',speed=110,kerb=0){

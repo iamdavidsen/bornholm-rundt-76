@@ -176,7 +176,8 @@ export class FootRig{
     const trunk=u.heading+base*.74+fall*(.18+.26*variant)+ready*(.246+.052*variant)+sway*(.056+.04*run)
     const tilt=-.057-.061*ready-(.125+.023*variant)*run-.144*u.crouch-.072*kneel+.099*hit+.037*kick+fall*(1.59+.028*variant)
     const twist=-.066*sway-.155*hit-(.136+.13*variant)*fall-.036*ready+.065*variant*kneel
-    const crouch=mix(duck+.066*striding+.033*run+.015*ready,s.hip-.212,fall)
+    const restHeight=human?heavy?.276:.249:heavy?.283:.234
+    const crouch=mix(duck+.066*striding+.033*run+.015*ready,s.hip-restHeight,fall)
     this.yaw(u.heading)
     this.hip.set(u.x,u.y+s.hip-crouch+bounce,u.z).addScaledVector(this.right,.029*sway)
     // The leg with less available reach sets the pelvis height before
@@ -228,6 +229,7 @@ export class FootRig{
     this.bone(1,this.hip,chest)
     const head=this.start.set(.006*ready,s.height-s.hip-(human?.181:s.name==='hunter'?.192:.322)+breath,-.034)
       .applyQuaternion(chest).add(this.hip)
+    if(fall)head.y=mix(head.y,u.y+(human?.192:heavy?.346:.287),ease((fall-.82)/.18))
     this.bone(2,head,this.orient(this.rotation,u.aimHeading+.018*sway+.34*fall*variant,
       u.aimPitch*.7-.29*turn+fall*1.2+.034*hit-.022*ready,.054*sway+twist*.52-.079*ready))
     for(const d of sides){
@@ -264,7 +266,7 @@ export class FootRig{
     if(fall){
       const drop=ease(fall),side=s.width+s.upper*.83
       const land=this.end.set(u.x+cos(u.heading)*side-sin(u.heading)*.43,
-        u.y+(heavy?.13:.076),u.z+sin(u.heading)*side+cos(u.heading)*.43)
+        u.y+(human?heavy?.133:.077:heavy?.224:.149),u.z+sin(u.heading)*side+cos(u.heading)*.43)
       aft.lerp(land,drop)
       hold.slerp(this.orient(this.rotation,u.heading+.27+.13*variant,-.034,1.39),drop)
     }
@@ -285,13 +287,17 @@ export class FootRig{
       }
       if(d<0&&fall>0){
         const away=this.end.copy(shoulder).addScaledVector(this.right,-s.upper*1.16)
-        away.y=u.y+.072
+        away.y=u.y+(human?.075:heavy?.135:.116)
         grip.lerp(away,ease(fall*1.62))
       }
       // Slide the released palm instead of stretching the forearm.
       const distance=grip.distanceTo(shoulder),reach=s.upper+s.lower-.003
       if(distance>reach)grip.lerp(shoulder,(distance-reach)/distance)
-      this.reach(id,shoulder,grip,s.upper,s.lower,d*(.39+.32*run),-1,d<0?.035:-.18)
+      // Spread the elbows along the ground as the arms release the
+      // stock. The upright bend pole would drive both sleeves into it.
+      const flat=ease((fall-.44)/.5)
+      this.reach(id,shoulder,grip,s.upper,s.lower,d*(.39+.32*run),-1+.83*flat,
+        d<0?.035+flat:-.18-flat)
       this.bone(id+2,grip,hold)
     }
   }

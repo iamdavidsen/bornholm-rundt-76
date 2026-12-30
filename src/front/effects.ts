@@ -1,13 +1,17 @@
 import * as T from 'three/webgpu'
+import {attribute} from 'three/tsl'
 import {distSq,clamp,ease,random,TAU,type XYZ} from '../math'
 import {PlumeBatch,plumeSheet} from '../render/skyfire'
+import {Wake} from '../race/airspace'
 import type {SkyFrame} from '../world/conditions'
 import type {Infantry} from './infantry'
 import type {GunRig} from './gunrig'
 import type {Campaign} from './gameplay'
 import type {BattleEvent,Side} from './battleTypes'
+import type {Munition} from './ballistics'
 import {range} from './sides'
 import {SurfaceWake} from './surfaceWake'
+import {BattleSmoke} from './crossfire'
 import {deckHeight} from '../world/flotilla'
 import {onDeck} from './deck'
 
@@ -27,13 +31,51 @@ const {sin,cos,sqrt,exp,min,max}=Math
 const tail=new T.Vector3(),tip=new T.Vector3(),center=new T.Vector3(),edge=new T.Vector3()
 const delta=new T.Vector3(),axis=new T.Vector3(),spot=new T.Vector3()
 
+/** A low explosion can intersect the road. Fade its fire and glare at
+ * the same contact plane as the dust, without sampling a depth texture. */
+class GroundBatch extends PlumeBatch {
+  private clearance=new T.BufferAttribute(new Float32Array(this.quads.capacity*4).fill(1),1)
+    .setUsage(T.StreamDrawUsage)
+  private touched=0
+  constructor(parent:T.Group,additive:boolean){
+    super(parent,plumeSheet(),additive)
+    const {geometry,material}=this.quads.mesh
+    geometry.setAttribute('clearance',this.clearance)
+    const opacity=material.opacityNode as T.Node<'float'>
+    material.opacityNode=opacity.mul(attribute('clearance','float').smoothstep(0,1))
+  }
+  contact(offset:number,y:number,ay:number,by:number,scale:number){
+    if(offset===this.count)return
+    const base=offset*4
+    this.clearance.setX(base,(y-ay-by)*scale)
+    this.clearance.setX(base+1,(y+ay-by)*scale)
+    this.clearance.setX(base+2,(y-ay+by)*scale)
+    this.clearance.setX(base+3,(y+ay+by)*scale)
+    this.touched=base+4
+  }
+  clear(){
+    super.clear()
+    if(this.touched){
+      this.clearance.array.fill(1,0,this.touched)
+      this.clearance.needsUpdate=true
+      this.touched=0
+    }
+  }
+  draw(){
+    if(this.touched)this.clearance.needsUpdate=true
+    super.draw()
+  }
+}
+
 /** Render directly from swept shots. Impact timing, material and muzzle
  * follow the event stream even when several fixed steps share a present.
- * Two pooled draws stay the same size during a whole campaign. */
+ * The light and fire sheets, sunlit dust and salvage all use fixed pools. */
 export class Crossfire {
   readonly group=new T.Group()
-  private light=new PlumeBatch(this.group,plumeSheet(),true)
-  private smoke=new PlumeBatch(this.group,plumeSheet(),false)
+  private light=new GroundBatch(this.group,true)
+  private smoke=new GroundBatch(this.group,false)
+  private floor?:number
+  private field:BattleSmoke
   private wake:SurfaceWake
   private eye=new T.Vector3()
   private right=new T.Vector3()
@@ -46,11 +88,15 @@ export class Crossfire {
   private wind=1
   private day=1
   private fog=800
+  private width=1
+  private height=1
   private tier=3
   private last=0
   private bursts:BattleEvent[]=[]
   private scars:BattleEvent[]=[]
-  constructor(private squad:Infantry,private gun:GunRig){
+  private trails=Array.from({length:6},()=>({serial:-1,stamp:-10,head:new T.Vector3(),track:new Wake(42)}))
+  constructor(private squad:Infantry,private gun:GunRig,finish?:T.Material){
+    this.field=new BattleSmoke(this.group,finish)
     this.wake=new SurfaceWake(this.smoke,this.light,squad)
     this.group.name='Island War • crossfire'
     this.light.quads.mesh.name='Tracer fire and muzzle light'
@@ -58,13 +104,58 @@ export class Crossfire {
   }
   clear(){
     this.light.clear();this.smoke.clear()
-    this.wake.clear()
+    this.wake.clear();this.field.clear()
+    for(const s of this.trails){s.stamp=-10;s.serial=-1;s.track.clear()}
     this.bursts.length=this.scars.length=0
     this.last=0;this.best=0
   }
+  /** The launch cloud belongs to the world, not the current steering
+   * tangent. Reuse the aircraft's sampled history when the rocket banks,
+   * then let each section diffuse in place after impact. */
+  private rocket(r:Munition){
+    let path=this.trails[0]
+    for(const a of this.trails){
+      if(a.serial===r.serial){path=a;break}
+      if(a.stamp<path.stamp)path=a
+    }
+    if(path.serial!==r.serial){
+      path.serial=r.serial;path.track.clear()
+      path.track.add(r.born,r.origin.x,r.origin.y,r.origin.z,.031)
+    }
+    path.head.copy(r)
+    path.stamp=this.time
+    path.track.add(this.time,r.x,r.y,r.z,.031)
+  }
+  private exhaust(){
+    for(const {stamp,head,track} of this.trails){
+      const age=this.time-stamp
+      if(!track.count||age<0||age>1.27)continue
+      let a=.39*ease((1.27-age)*1.5),w=.33+1.85*age
+      tip.set(head.x+this.wind*age,head.y+.87*age,head.z-.43*this.wind*age)
+      const data=track.data
+      for(let j=0;j<track.count;j++){
+        const k=track.at(j),t=this.time-data[k+3]
+        if(t>1.27)break
+        edge.set(data[k]+this.wind*t,data[k+1]+t*.87,data[k+2]-.43*this.wind*t)
+        const d=this.range(edge,18)
+        const opacity=.38*ease((1.27-t)*1.38)*ease((d-.73)*.29)
+        const size=.391+1.85*t
+        if(d>1.2){
+          this.line(this.smoke,tip,edge,w,size,fog,this.day,a,opacity)
+          if(d<462&&this.tier>=2&&t>.072){
+            this.bill(this.smoke,16,edge,size*1.41,size*1.25,fog,this.day,opacity*.51,data[k+3]*6.47)
+          }
+        }
+        a=opacity;w=size
+        tip.copy(edge)
+      }
+    }
+  }
   private range(p:XYZ,pad=1){
     const x=p.x-this.eye.x,y=p.y-this.eye.y,z=p.z-this.eye.z
-    if(pad+x*this.ahead.x+y*this.ahead.y+z*this.ahead.z<.034)return 0
+    const depth=x*this.ahead.x+y*this.ahead.y+z*this.ahead.z
+    if(depth+pad<.034||Math.abs(x*this.right.x+y*this.right.y+z*this.right.z)>depth*this.width+pad*2||
+      Math.abs(x*this.up.x+y*this.up.y+z*this.up.z)>depth*this.height+pad*2)return 0
     const l=x*x+y*y+z*z
     return l>(this.fog+pad)**2?0:sqrt(l)
   }
@@ -80,11 +171,13 @@ export class Crossfire {
     lamp.distance=reach
     lamp.intensity=energy/(1+energy/(distance+4.43)*.45)
   }
-  private bill(batch:PlumeBatch,tile:number,p:XYZ,w:number,h:number,t:Tint,k:number,a:number,angle=0){
+  private bill(batch:GroundBatch,tile:number,p:XYZ,w:number,h:number,t:Tint,k:number,a:number,angle=0){
     const x=this.right,y=this.up,c=cos(angle),s=sin(angle)
     const ax=(x.x*c+y.x*s)*w,ay=(x.y*c+y.y*s)*w,az=(x.z*c+y.z*s)*w
     const bx=(x.x*s-y.x*c)*h,by=(x.y*s-y.y*c)*h,bz=(x.z*s-y.z*c)*h
+    const before=batch.count
     batch.strip(tile,p.x-ax,p.y-ay,p.z-az,p.x+ax,p.y+ay,p.z+az,bx,by,bz,bx,by,bz,t,k,a)
+    if(this.floor!=null)batch.contact(before,p.y-this.floor,ay,by,1/(.045+.32*min(h,4)))
   }
   private glow(p:XYZ,w:number,t:Tint,k:number,h=w){this.bill(this.light,18,p,w,h,t,k,1)}
   private line(batch:PlumeBatch,from:XYZ,to:XYZ,b:number,w:number,t:Tint,k:number,a:number,end=a){
@@ -95,23 +188,29 @@ export class Crossfire {
     const {x,y,z}=axis.multiplyScalar(1/len)
     batch.strip(17,from.x,from.y,from.z,to.x,to.y,to.z,x*b,y*b,z*b,x*w,y*w,z*w,t,k,a,end)
   }
-  private tracer(start:XYZ,end:XYZ,s:Side,strength:number,age:number,round=false,exhaust=false){
-    const d=this.range(end,32)
+  private tracer(start:XYZ,end:XYZ,s:Side,strength:number,age:number,round=false,exhaust=false,personal=false){
+    const d=this.range(end,round?74:32)
     if(!d||d<.41||strength<.001)return
-    const light=strength*ease((this.fog-d)/(.7*this.fog))*this.energy
+    const distant=ease((d-432)/1324)
+    const light=strength*ease((this.fog-d)/(.68*this.fog))*this.energy*(1-.58*distant)
     if(light<.001)return
     const tone=colour(s)
-    const w=round?.079+.00147*d:.032+.00118*d
-    const len=range(start,end),count=round?62:18
+    const width=round?.067+.00136*d:.026+.00104*d
+    const w=personal?min(width,d*this.height*.013):width
+    const len=range(start,end),count=round?62:16+26*distant
     if(!len)return
     tail.copy(end).lerp(start,min(1,count/len))
-    this.line(this.light,tail,end,w*.32,w,tone,light*2.7,.14,1)
+    this.line(this.light,tail,end,w*.35,w,tone,light*3.1,.14,1)
     this.line(this.light,tail,end,w*.137,w*.473,hot,light*2.87,.17,1)
-    this.glow(end,w*(round?7.81:4.7),tone,light*1.72)
+    this.glow(end,w*(round?6.81:4.7),tone,light*1.87)
+    if(!round&&this.tier>0&&d<220){
+      this.line(this.light,tail,end,w*1.91,w*3.46,tone,light*.63,0,.47)
+      this.glow(end,w*2.33,hot,light*2.61)
+    }
     if(round){
       this.line(this.light,tail,end,w,w*2.69,tone,light*.63,.061,.55)
       this.tint(end,tone,light*(exhaust?43:6),exhaust?27:16)
-      if(exhaust&&age>0){
+      if(exhaust&&age>0&&d<779){
         this.line(this.smoke,tail,end,w*5.25,w*.738,fog,this.day,.17,.48)
         this.glow(end,w*12,tone,light*.61)
       }
@@ -120,7 +219,7 @@ export class Crossfire {
   private shots(c:Campaign){
     for(const s of c.war.shots){
       if(!s.live)continue
-      const heavy=s.kind==='tank'||s.kind==='skimmer'
+      const heavy=s.kind==='tank'||s.kind==='skimmer'||s.kind==='brute'||s.kind==='heavy'
       const age=this.time-s.born
       const close=age<.04&&this.squad.muzzle(s.source,spot)
       this.tracer(close?spot:s.origin,s,s.side,1,age,heavy,heavy)
@@ -146,18 +245,10 @@ export class Crossfire {
       // launch position through a bend in a guided projectile's path.
       const k=min(t,.108)
       center.set(r.x-r.vx*k,r.y-r.vy*k,r.z-r.vz*k)
-      this.tracer(center,r,r.side,heavy?1.18:.91,t,heavy,rocket)
-      if(rocket&&this.tier>=2&&this.range(r,115)){
-        for(let j=1;j<=7;j++){
-          const l=j*.026
-          if(l>t)break
-          const t0=this.time-l
-          const w=.179+j*.107
-          edge.set(r.x-r.vx*l+l*this.wind,r.y-r.vy*l+l*.8,r.z-r.vz*l)
-          this.bill(this.smoke,16,edge,w,w,fog,this.day,(8-j)*.069,t0*2.81)
-        }
-      }
+      this.tracer(center,r,r.side,heavy?1.18:.91,t,heavy,rocket,true)
+      if(rocket&&this.tier>0)this.rocket(r)
     }
+    if(this.tier>0)this.exhaust()
     for(const ray of c.ball.streaks){
       const age=this.time-ray.born
       if(age>.167||age<=0)continue
@@ -172,9 +263,10 @@ export class Crossfire {
       // Taper the bright segment away from the muzzle and out of the
       // very centre of the optic. Damage was resolved by the shot ray.
       tail.copy(spot).lerp(ray.to,min(hit,max(1.35/l,(age*815-16)/l)))
-      const strength=exp(-age*17)*w*(ray.kind==='shotgun'?.36:.88)
+      const strength=exp(-age*17)*w*(ray.kind==='shotgun'?.36:1.04)
       const r=.03+hit*l*.0018
-      this.line(this.light,tail,tip,r*.45,r,colour(ray.side),strength*2,.33,.74)
+      this.line(this.light,tail,tip,r*.43,r,colour(ray.side),strength*2.4,.33,.84)
+      if(ray.kind!=='shotgun')this.line(this.light,tail,tip,r*.14,r*.36,hot,strength*2.43,.17,.81)
     }
   }
   private report(e:BattleEvent,age:number,c:Campaign){
@@ -191,48 +283,124 @@ export class Crossfire {
     const d=this.range(p,14)
     if(!d||d<.34)return
     const heavy=e.size>1.46||e.source===-1&&(e.weapon==='cannon'||e.weapon==='missile'||e.weapon==='plasma')
-    const r=(heavy?1.28:e.weapon==='flak'||e.weapon==='aa'?.709:.382)+d*.003
-    const flash=exp(-age*27)*this.energy*ease((this.fog-d)/475)
+    // At the periscope the Manta's emitter is only three metres away.
+    // Keep the muzzle flash inside the sight, including at maximum zoom.
+    const radius=(heavy?1.28:e.weapon==='flak'||e.weapon==='aa'?.709:.382)+d*.00271
+    const r=e.source===-1?min(radius,d*this.height*.103):radius
+    const flash=exp(-age*24)*this.energy*ease((this.fog-d)/min(911,this.fog*.5))*
+      (1-.47*ease((d-581)/1145))*(.29+.71*r/radius)
     const t=colour(e.side)
     this.glow(p,r*1.87,t,flash*3.47)
     this.glow(p,r*.65,hot,flash*2.63)
-    if(this.tier>0){
+    if(this.tier>0&&d<433){
       this.glow(p,r*3.92,t,flash*.83,r*.48)
       this.tint(p,t,flash*(heavy?139:12.9),heavy?25:11)
+      if(e.end&&age<.115){
+        delta.subVectors(e.end,e)
+        const l=max(.01,delta.length())
+        tip.copy(p).addScaledVector(delta,(heavy?1.31:.725)*r/l)
+        this.line(this.light,p,tip,r*.37,r*.11,hot,flash*3.41,.844,.22)
+      }
     }
+    if(d>283)return
     edge.set(p.x+age*this.wind,p.y+age*.9,p.z)
     this.bill(this.smoke,16,edge,r*(.5+age*2),r*(.5+age*2),fog,this.day,(1-age/.185)*.174,e.id)
   }
-  private hit(e:BattleEvent,age:number){
+  private hit(e:BattleEvent,age:number,c:Campaign){
     const d=this.range(e,3)
     if(d<.46||d>331)return
     const water=e.material==='water'
-    const metal=e.material==='rail'||e.material==='unit'||e.material==='deck'
-    const dust=e.material==='tree'?leaf:e.material==='terrain'?earth:water?fog:rock
+    const unit=e.material==='unit'
+    const metal=e.material==='rail'||unit||e.material==='deck'
+    const soft=unit&&e.target>=0&&!c.war.units[e.target]?.vehicle&&e.target<10000
+    const dust=e.material==='tree'?leaf:e.material==='terrain'?earth:water?fog:unit?soot:rock
     const t=colour(e.side),flare=exp(-age*22)
-    const r=.16+d*.002
+    const r=(.16+d*.002)*(e.source===-1?1.26:1)
     if(age<.095){
-      this.glow(e,r*2.55,t,flare*.741*this.energy)
-      this.glow(e,r,hot,flare*1.79)
+      this.glow(e,r*2.74,t,flare*.97*this.energy)
+      this.glow(e,r,hot,flare*2.41)
+      if(metal&&d<125)this.glow(e,r*4.11,t,flare*.56*this.energy,r*.27)
     }
+    if(!soft)this.field.impact(e,age,d,water,metal,dust)
     const dur=metal?.24:water?.72:.686
     if(age>dur)return
     const v=age/dur,alpha=(1-v)**1.39
     const size=r*(.83+v*1.39)
-    if(!metal||d<65){
+    if(d>148||soft||water){
       center.set(e.x+this.wind*age*.37,e.y+(water?3.5:1.021)*v*(1.31-v),e.z)
       this.bill(this.smoke,16,center,size,size*(water?2.54:1),dust,this.day,alpha*.57,e.id)
     }
     if(this.tier===0||d>145||age>.31)return
-    const n=metal?6:water?4:3
+    const n=soft?4:metal?9:water?6:4
     for(let i=0;i<n;i++){
       const spin=e.id*1.732+i*2.399
-      const u=(metal?7:3)+2.16*cos(spin*4.7889),h=1.98+sin(spin*8)*1.59
-      const point=(p:T.Vector3,s:number)=>p.set(e.x+u*cos(spin)*s,e.y+s*(h-5*s),e.z+u*sin(spin)*s)
-      point(tip,age);point(tail,max(0,age-.041))
-      const w=.021+d*.001
-      if(metal)this.line(this.light,tail,tip,w*.52,w,t,3.2,alpha*.31,alpha*.96)
+      const u=(soft?2.36:metal?8.21:2.79)+2.16*cos(spin*4.7889)
+      const h=(soft?.86:water?3.81:metal?2.37:1.98)+sin(spin*8)*(metal?4.37:1.59)
+      const x=u*cos(spin),z=u*sin(spin),a=max(0,age-.039)
+      tip.set(e.x+x*age,e.y+age*(h-5*age),e.z+z*age)
+      tail.set(e.x+x*a,e.y+a*(h-5*a),e.z+z*a)
+      const w=.013+d*.00084
+      if(metal){
+        this.line(this.light,tail,tip,w*.42,w,i%3?t:hot,3.2,alpha*.24,alpha)
+        if(!soft&&i%2===0)this.glow(tip,w*3.13,brass,alpha*1.9)
+      }
       else this.line(this.smoke,tail,tip,w*.56,w,dust,this.day,alpha*.33,alpha*.86)
+    }
+  }
+
+  private flames(p:XYZ,d:number,time:number,seed:number,height:number,size:number,t:Tint,power:number){
+    const strength=power*(.86+.093*sin(time*12.69+seed)+.083*cos(time*22.48))
+    center.set(p.x,p.y+height,p.z)
+    const distant=ease((d-133)/517)
+    this.glow(center,4.14*size+d*.0061,t,this.energy*strength*(.67+.55*distant))
+    if(d>456)return
+    this.tint(center,t,strength*71*size,9+4*size)
+    const n=this.tier<2?3:5
+    for(let j=0;j<n;j++){
+      const off=j*2.39+seed
+      const a=time*(6.34+j*.57)+off
+      const r=size*(.93+.26*sin(off*2.73))*(.97+.16*sin(a))*(.55+.45*power)
+      const frame=off+time*(17.18+2.67*j)
+      tip.set(p.x+cos(off)*size,p.y+height*.548,p.z+sin(off)*1.32*size)
+      this.field.flame(tip.x,tip.y,tip.z,r,r*(1.43+.189*cos(a*.79)),.186*sin(a*.6),frame,t,strength)
+      tip.y+=r*.48
+      this.glow(tip,r*1.49,t,strength*.46,r*2.11)
+    }
+  }
+  private fires(){
+    for(const f of this.field.fronts){
+      const t=this.time-f.start
+      const hot=ease(t*.43)*ease((f.end-this.time+2.7)*.34)
+      if(hot<=0)continue
+      const d=this.range(f,18)
+      if(d)this.flames(f,d,t,f.seed,.447,.973,fire,hot*ease((this.fog-d)/(this.fog*.51)))
+    }
+    // Secondary fire, heated engine parts and lifted cinders persist
+    // beyond the short detonation, including across a redeployment cut.
+    for(const w of this.field.wrecks){
+      const age=this.time-w.start
+      if(age<1.53||age>30)continue
+      const d=this.range(w,19)
+      if(!d)continue
+      const power=ease((age-1.53)/1.77)*ease((30-age)/13.6)*ease((this.fog-d)/(this.fog*.5))
+      if(power<.013)continue
+      const t=w.alien?pulse:fire
+      const height=1.33-.58*ease((age-3.85)/1.38)
+      this.flames(w,d,age,w.seed,height,1.15,t,power)
+      if(this.tier<1||d>156)continue
+      for(let j=0;j<13;j++){
+        const f=w.seed+j*1.56,life=.829+.421*sin(f*1.791)
+        const a=(age/life+j*.367)%1
+        const h=4.2+sin(f*3.89)*2.77
+        const x=cos(f)*1.74,z=sin(f)*1.74
+        const gust=this.wind+.73*sin(f+a*4.14)
+        tip.set(w.x+x+a*gust,w.y+height+a*h,w.z+z-a*gust*.31)
+        tail.set(tip.x-.035*gust,tip.y-.035*h,tip.z+.013*gust)
+        const r=.017+.00068*d
+        const glow=power*sin(Math.PI*a)
+        this.line(this.light,tail,tip,r*.32,r,j%2?brass:t,2.77,glow*.21,glow)
+        this.glow(tip,r*3.6,t,glow*1.04)
+      }
     }
   }
 
@@ -245,10 +413,21 @@ export class Crossfire {
     const span=wreck?4.65:e.size>4?2.45:.982
     const t=age/span
     if(t>=1)return
+    if(d>557){
+      if(age>.94||e.size<1.82)return
+      const fall=exp(-age*5.77)*this.energy*ease((this.fog-d)/(this.fog*.65))
+      const radius=scale*2.74+d*.0054
+      center.set(e.x,e.y+scale*1.5,e.z)
+      this.glow(center,radius*1.72,e.side==='alien'?pulse:fire,fall*2.84)
+      this.glow(center,radius*.641,hot,fall*2.11)
+      return
+    }
     const deck=e.y>=deckHeight-.5&&onDeck(e.x,e.z)
     const gnd=deck?deckHeight:c.island.height(e.x,e.z)
     const low=e.y-gnd<scale*1.7
     const water=low&&c.island.waterline(e.x,e.z)>gnd+.4
+    this.floor=low&&!water?gnd:undefined
+    this.field.blast(e,age,gnd,low,water,deck,d)
     const w=scale*(wreck?1.26:1)
     const hue=water?beam:e.side==='alien'?pulse:fire
     const glow=this.energy*ease((this.fog-d)/(this.fog*.52))
@@ -266,7 +445,7 @@ export class Crossfire {
       this.glow(center,r*1.79,hot,flash*4.29)
       this.bill(this.light,19,center,r*1.66,r*(low?.43:1.55),colour(e.side),glow*.84,exp(-age*5)*proximity)
     }
-    const n=this.tier<2?3:d<265?7:4
+    const n=e.size<1.42?2:this.tier<2?3:d<265?7:4
     for(let i=0;i<n;i++){
       const spin=seed()*TAU
       const delay=i*.012,u=(t-delay)/(1-delay)
@@ -291,23 +470,22 @@ export class Crossfire {
     }
     if(age<1.6){
       const size=w*(1+sqrt(t)*2.53)
-      if(low){
+      if(low&&(water||e.size<1.38)){
         const h=water?.116:.296
         edge.set(e.x+wind,e.y+.19+age*h,e.z)
         this.bill(this.smoke,16,edge,size*1.85,size*h,water?fog:deck?soot:earth,this.day,(1-ease(age/1.53))*.84,e.id*.064%1-.46)
       }
-      const shards=this.tier<2?8:d<177?26:14
+      const shards=e.size<1.42?4:this.tier<2?8:d<177?26:14
+      const fragment=random(e.id*271)
       for(let j=0;j<shards;j++){
-        const a=seed()*TAU,s=(seed()*.8+.38)*w*4.62,h=(seed()*1.4-(low?0:.44))*w*4.8
+        const a=fragment()*TAU,s=(fragment()*.8+.38)*w*4.62,h=(fragment()*1.4-(low?0:.44))*w*4.8
         const dx=cos(a)*s,dz=sin(a)*s
-        const w0=(.018+seed()*.049)*sqrt(w)+d*.00071
-        const point=(p:T.Vector3,t:number)=>{
-          const length=(1-exp(-t*1.67))*.58
-          p.set(e.x+dx*length,e.y+.21+h*length-6.04*t*t,e.z+dz*length)
-        }
-        point(tip,age)
+        const w0=(.018+fragment()*.049)*sqrt(w)+d*.00071
+        const length=(1-exp(-age*1.67))*.58
+        tip.set(e.x+dx*length,e.y+.21+h*length-6.04*age*age,e.z+dz*length)
         if(tip.y<gnd-.03)continue
-        point(tail,max(0,age-.089))
+        const before=max(0,age-.089),back=(1-exp(-before*1.67))*.58
+        tail.set(e.x+dx*back,e.y+.21+h*back-6.04*before*before,e.z+dz*back)
         const f=1-ease(age/1.58)
         this.line(this.smoke,tail,tip,w0*2.7,w0,water?fog:soot,this.day,f*.16,f*.69)
         if(!water){
@@ -316,12 +494,12 @@ export class Crossfire {
         }
       }
     }
-    if(wreck&&age>.36&&low&&!water){
+    if(wreck&&age>.36&&age<2.66&&low&&!water){
       // A low secondary flame clings to the hull while the first
       // incandescent column rises above it.
       for(let i=0;i<4;i++){
         const a=(age*.751+i*.25)%1
-        const k=sin(a*Math.PI)*ease((1-t)*3)
+        const k=sin(a*Math.PI)*ease((2.66-age)*1.19)
         const r=w*(.4+a*.86)
         tip.set(e.x+cos(i*9.76)*1.26+this.wind*a,e.y+1.57+a*3.9,e.z+sin(i*8)*1.46)
         this.bill(this.smoke,Math.floor(1+a*13),tip,r,r*1.22,hue,1.49,k,i+.27*a)
@@ -335,15 +513,30 @@ export class Crossfire {
     while(i&&events[i-1].id>this.last&&this.time-events[i-1].time<5)i--
     for(;i<events.length;i++){
       const e=events[i]
+      this.field.observe(c,e)
       if(e.kind==='explosion'){
-        if(distSq(this.eye,e)>(this.fog+135)**2)continue
+        const d=distSq(this.eye,e)
+        if(d>(this.fog+135)**2||d>625**2&&e.size<1.82)continue
         this.bursts.push(e)
-        if(this.scars.length<67)this.scars.push(e)
+        if(d<413**2&&e.size>1.17){
+          if(this.scars.length>=88)this.scars.shift()
+          this.scars.push(e)
+        }
       }else if(e.kind==='impact'&&distSq(this.eye,e)<330**2)this.bursts.push(e)
-      else if(e.kind==='fire'&&distSq(this.eye,e)<644**2)this.bursts.push(e)
+      else if(e.kind==='fire'&&distSq(this.eye,e)<this.fog**2)this.bursts.push(e)
     }
     this.last=events.at(-1)?.id??0
-    if(this.bursts.length>390)this.bursts.splice(0,this.bursts.length-390)
+    if(this.bursts.length>640)this.bursts.splice(0,this.bursts.length-640)
+  }
+  private scorch(c:Campaign,a:XYZ,r:number,alpha:number){
+    if(alpha<.014||!this.range(a,r))return
+    const deck=a.y>=deckHeight-.5&&onDeck(a.x,a.z)
+    const h=deck?deckHeight:c.island.height(a.x,a.z)
+    if(Math.abs(h-a.y)>3.54||h<c.island.waterline(a.x,a.z)||deck&&!onDeck(a.x,a.z,r*1.42))return
+    // Project the contact burn onto the local grade, never onto the
+    // top of a wall. It stays for a few seconds after the smoke drifts off.
+    const hx=deck?0:c.island.height(a.x+r,a.z)-h,hz=deck?0:c.island.height(a.x,a.z+r)-h
+    this.smoke.strip(16,a.x-r,h-hx+.044,a.z,a.x+r,h+hx+.044,a.z,0,hz,r,0,hz,r,soot,.56,alpha)
   }
   private ground(c:Campaign){
     let j=0
@@ -351,46 +544,48 @@ export class Crossfire {
       const age=this.time-a.time
       if(age>=24)continue
       this.scars[j++]=a
-      if(age<.051||!this.range(a,6))continue
-      const deck=a.y>=deckHeight-.5&&onDeck(a.x,a.z)
-      const h=deck?deckHeight:c.island.height(a.x,a.z)
-      if(Math.abs(h-a.y)>3.54||h<c.island.waterline(a.x,a.z))continue
-      const r=clamp(a.size*.488,.663,4)
-      if(deck&&!onDeck(a.x,a.z,r*1.42))continue
-      // Contact burn projected onto the local grade, never the top of
-      // a wall. It stays for a few seconds after the smoke drifts off.
-      const hx=deck?0:c.island.height(a.x+r,a.z)-h,hz=deck?0:c.island.height(a.x,a.z+r)-h
-      this.smoke.strip(16,a.x-r,h-hx+.044,a.z,a.x+r,h+hx+.044,a.z,0,hz,r,0,hz,r,soot,.56,.81*ease((24-age)/6))
+      // Nearby blasts already leave a detailed crater, so keep the broad
+      // soot only as a soft edge. Farther away it carries the silhouette.
+      const ink=this.tier&&a.size>=2.1?.24+.57*ease((distSq(this.eye,a)-70**2)/14000):.81
+      if(age>.051)this.scorch(c,a,clamp(a.size*.764,.663,6),ink*ease((24-age)/6))
     }
     this.scars.length=j
+    for(const f of this.field.fronts)this.scorch(c,f,3.8,.72*ease(this.time-f.start)*ease((f.end+6-this.time)*.16))
+    for(const w of this.field.wrecks)this.scorch(c,w,4.76,.65*ease(this.time-w.start)*ease((w.end+12-this.time)*.11))
   }
   update(c:Campaign,camera:T.PerspectiveCamera,sky:SkyFrame,distance:number,tier:number,lamp:T.PointLight){
+    if(c.time<this.time)this.clear()
     this.eye.copy(camera.position)
     this.right.setFromMatrixColumn(camera.matrixWorld,0)
     this.up.setFromMatrixColumn(camera.matrixWorld,1)
     camera.getWorldDirection(this.ahead)
     this.time=c.time
     this.tier=tier
+    this.height=1/camera.projectionMatrix.elements[5]
+    this.width=this.height*camera.aspect
     this.energy=1.16-.529*sky.night-.283*sky.mist
     this.day=max(.146,1.04-.764*sky.night-.381*sky.cloud)
     this.wind=.58+sky.wind*2.83
-    this.fog=min(1064,max(238,distance))
+    this.fog=min(camera.far,max(238,distance))
     this.lamp=lamp
     this.best=lamp.intensity/(this.eye.distanceToSquared(lamp.position)+1)
     this.light.clear();this.smoke.clear()
+    this.field.begin(c,camera,sky,this.fog,this.day,tier)
     this.scan(c)
     this.ground(c)
     this.shots(c)
     let j=0
     for(const e of this.bursts){
       const age=this.time-e.time
-      if(age<0||age>(e.kind==='fire'?.186:e.kind==='impact'?.76:4.7))continue
+      if(age<0||age>(e.kind==='fire'?.186:e.kind==='impact'?1.31:e.size===5.4?4.7:e.size>4?2.45:.985))continue
       this.bursts[j++]=e
       if(e.kind==='fire')this.report(e,age,c)
-      else if(e.kind==='impact')this.hit(e,age)
-      else this.detonate(e,age,c)
+      else if(e.kind==='impact')this.hit(e,age,c)
+      else {this.detonate(e,age,c);this.floor=undefined}
     }
     this.bursts.length=j
+    this.fires()
+    this.field.draw()
     this.wake.update(c,camera,sky,tier,this.day)
     this.light.draw();this.smoke.draw()
   }

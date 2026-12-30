@@ -1,4 +1,5 @@
 import type {Campaign} from './gameplay'
+import {level} from './opposition'
 import {clamp} from '../math'
 import {readPlan,worldPlan,type SkyPlan} from '../world/conditions'
 
@@ -8,13 +9,14 @@ type Checkpoint=ReturnType<Campaign['checkpoint']>
 const valid=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)
 export const squadModes=['Voice + text','Voice','Text','Off'] as const
 export interface BattlePrefs{
+  enemy:number
   radio:number
   mouse:number;inverted:boolean;score:boolean;hints:boolean;markers:boolean;motion:number
 }
 function preferences(raw:unknown):BattlePrefs{
   const a=raw as Partial<BattlePrefs>|null
   const radio=a?.radio
-  return {radio:typeof radio==='number'&&Number.isInteger(radio)&&radio>=0&&radio<squadModes.length?radio:0,
+  return {enemy:level(a?.enemy),radio:typeof radio==='number'&&Number.isInteger(radio)&&radio>=0&&radio<squadModes.length?radio:0,
     mouse:valid(a?.mouse)?clamp(a!.mouse!,.18,2.4):1,inverted:a?.inverted===true,
     score:a?.score!==false,hints:a?.hints!==false,markers:a?.markers!==false,
     motion:valid(a?.motion)?clamp(a!.motion!,0,1):1}

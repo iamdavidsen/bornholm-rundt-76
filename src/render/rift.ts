@@ -30,6 +30,7 @@ function stellar(){
 }
 export class Rift{
   readonly group=new T.Group()
+  readonly opening=uniform(0)
   private readonly shells:{m:T.Mesh,speed:number}[]=[]
   private readonly clock=uniform(0)
   private readonly pulse=uniform(0)
@@ -84,6 +85,9 @@ export class Rift{
       .add(pearl.mul(hot).mul(flash))
       .add(vec3(.14,.096,.61).mul(inside).mul(ray).mul(.38))
     mat.colorNode=mix(starfield,disc,show)
+    // Let a pilot pass through the pupil. Keep the rotating outer
+    // accretion ring and its depth occlusion all the way to the edge.
+    mat.maskNode=r.greaterThanEqual(this.opening)
     const horizon=new T.Mesh(new T.CircleGeometry(239,96),mat)
     horizon.name='Breach';horizon.position.z=2
     this.group.add(horizon)

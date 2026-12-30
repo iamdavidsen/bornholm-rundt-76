@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import {clamp,sat} from '../math'
+import {clamp,ease,sat} from '../math'
 import {Fn,If,attribute,cameraPosition,dot,float,ivec2,mix,normalGeometry,normalLocal,normalWorld,positionGeometry,positionPrevious,positionWorld,
   smoothstep,texture,textureLoad,uv,vec2,vec3,vec4} from 'three/tsl'
 import {binary} from '../assets'
@@ -7,6 +7,10 @@ import type {Island} from '../world/terrain'
 import type {BattleUnit,BattleView,FootKind} from './battleTypes'
 import {sunDirection,twilight,wetness} from '../render/lighting'
 import {FootRig,POSE_WIDTH,type Anatomy} from './footRig'
+import type {Campaign} from './gameplay'
+import {member} from './combat'
+import {fallRoot,fallTurn} from './fall'
+import {footHeight} from './deck'
 
 const capacity=128
 const linear=Float32Array.from({length:256},(_,i)=>new T.Color().setRGB(i/255,0,0,T.SRGBColorSpace).r)
@@ -85,9 +89,18 @@ export function fieldMaterial(atlas:T.Texture,palette:T.DataTexture,flightDeck=f
   // actual emission intact within the same seven vertex buffers.
   const optical=smoothstep(.077,.097,finish.x).oneMinus()
   const panel=smoothstep(.99,.999,finish.z)
+  // Keep the team lights, skin and weapon finishes intact. A patrol
+  // shares one field dye or nacre tint, with slight wear per member.
+  const fabric=smoothstep(.75,.85,finish.x)
+  const nacre=smoothstep(.18,.38,cloth.g).mul(smoothstep(.20,.24,finish.x))
+    .mul(smoothstep(.36,.41,finish.x).oneMinus()).mul(smoothstep(.63,.7,finish.y).oneMinus())
+    .mul(smoothstep(.01,.08,finish.z).oneMinus())
+  const tint=mix(vec3(.71,.91,1.35),vec3(1.38,1.07,.75),actor.y)
+  const shell=mix(vec3(.81,.89,1.14),vec3(1.14,1.04,.93),actor.y)
   const dye=flightDeck?mix(cloth.mul(mix(vec3(1),actor.yzw,panel)),
-    vec3(.064,.228,.337),actor.x.mul(.573).fract().mul(optical)):cloth
-  const coat=card.mul(dye).mul(flightDeck?1:actor.y)
+    vec3(.064,.228,.337),actor.x.mul(.573).fract().mul(optical)):
+    cloth.mul(mix(mix(vec3(1),tint,fabric),shell,nacre))
+  const coat=card.mul(dye).mul(flightDeck?1:actor.y.mul(.142).add(.937))
   mat.colorNode=coat.mul(1.15).mul(float(1).sub(wetness.mul(finish.x).mul(.29)))
   mat.roughnessNode=finish.x.add(card.r.sub(.73).mul(.115)).sub(wetness.mul(.14)).max(.115)
   mat.metalnessNode=finish.y
@@ -129,10 +142,10 @@ class Contact{
     this.mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
     this.mesh.renderOrder=-2
   }
-  add(x:number,z:number,radius:number,stretch=1){
-    const g=this.floor,y=g.height(x,z)
-    const dx=g.height(x+.23,z)-g.height(x-.23,z)
-    const dz=g.height(x,z+.23)-g.height(x,z-.23)
+  add(x:number,z:number,radius:number,stretch=1,plane?:number){
+    const g=this.floor,y=plane??g.height(x,z)
+    const dx=plane==null?g.height(x+.23,z)-g.height(x-.23,z):0
+    const dz=plane==null?g.height(x,z+.23)-g.height(x,z-.23):0
     right.set(1,dx/.46,0).multiplyScalar(radius)
     front.set(0,dz/.46,1).multiplyScalar(radius*stretch)
     matrix.makeBasis(right,up,front).setPosition(x,y+.024,z)
@@ -164,7 +177,17 @@ export class Infantry{
   private lens=new T.Matrix4()
   private sphere=new T.Sphere()
   private serial=new Map<number,number>()
+  private visible:BattleUnit[]=[]
+  private distance:number[]=[]
+  private nearer=(a:BattleUnit,b:BattleUnit)=>this.distance[a.id]-this.distance[b.id]||a.id-b.id
   private tips=Array.from({length:capacity},()=>new T.Vector3())
+  // Keep the operator out of the battle's targeting table and muzzle map.
+  // A death view borrows the first pose row until the next deployment.
+  private fallen=member(-1,'rifle','human',0)
+  private turn=0
+  private bank=new T.Quaternion()
+  private tumble=new T.Euler()
+  private joint=new T.Vector3()
   static async load(island:Island){
     const [parts,fabric]=await Promise.all([
       binary('./front/infantry.bin.gz').then(readFootModels),new T.TextureLoader().loadAsync('./front/gear.webp')
@@ -219,37 +242,119 @@ export class Infantry{
     out.set(this.rows[j+3],this.rows[j+7]-shape.ankle,this.rows[j+11])
     return step
   }
-  update(battle:Pick<BattleView,'time'|'units'>,camera:T.PerspectiveCamera,tier:number){
+  private operator(c:Campaign){
+    const {p}=c,u=fallRoot(c,this.fallen)
+    const equipped=p.kit==='breach'||c.weapons.weapon==='launcher'
+    if(u.epoch!==c.cut||u.died!==c.died)this.turn=fallTurn(c)
+    u.kind=p.side==='human'?equipped?'heavy':'rifle':equipped?'brute':'hunter'
+    u.side=p.side
+    u.epoch=c.cut
+    u.died=u.hitAt=c.died
+    const balance=1-ease((c.time-c.died)/.52)
+    const turn=this.turn*(1-balance)
+    u.heading=p.heading+turn;u.aimHeading=p.aimHeading+turn
+    u.aimPitch=p.aimPitch*balance
+    u.gait=p.gait;u.crouch=p.crouch*balance
+    u.vx=p.vx*balance;u.vz=p.vz*balance
+    return u
+  }
+  // Rotate the complete pose about its root. Position and normal follow
+  // the bank together, preserving the length of every limb.
+  private rotatePose(row:number){
+    const u=this.fallen,v=this.joint,r=this.rows
+    for(let j=row*POSE_WIDTH*4,end=j+18*12;j<end;j+=12){
+      for(let i=j;i<j+4;i++){
+        v.set(r[i],r[i+4],r[i+8])
+        if(i===j+3)v.sub(u)
+        v.applyQuaternion(this.bank)
+        if(i===j+3)v.add(u)
+        r[i]=v.x;r[i+4]=v.y;r[i+8]=v.z
+      }
+    }
+  }
+  private settle(c:Campaign,row:number){
+    const u=this.fallen,g=c.island
+    let h=footHeight(g,u)
+    const water=g.waterline(u.x,u.z)
+    if(u.y>h+.12&&(c.p.airborne||c.p.glide)){
+      // The trajectory can finish on a roof well above the terrain.
+      // Use its plane for the resting pose and boot shadows, as on deck.
+      const roof=c.walls.at(u.x,u.z,.29,true)
+      if(roof&&u.y===roof.top)h=roof.top
+    }
+    const t=c.time-c.died,age=ease(t/.65)
+    const height=u.y-Math.max(water-.18,h)
+    if(height>.12){
+      // The released harness carries residual spin until touchdown.
+      const k=ease((height-.15)/3)*ease(t/.61)
+      this.bank.setFromEuler(this.tumble.set(-k*(.47+.63*t),k*t*.43,k*.79,'YXZ'))
+      this.rotatePose(row)
+      return
+    }
+    if(h<water-.93)return
+    const plane=Math.abs(h-g.height(u.x,u.z))>.1?h:undefined
+    if(plane==null&&age>0){
+      const dx=g.height(u.x+.5,u.z)-g.height(u.x-.5,u.z)
+      const dz=g.height(u.x,u.z+.5)-g.height(u.x,u.z-.5)
+      this.bank.setFromUnitVectors(up,this.joint.set(-dx*age,1,-dz*age).normalize())
+      this.rotatePose(row)
+    }
+    this.contacts.add(u.x,u.z,1.14,1,plane)
+    if(age<.04)return
+    // A broad shadow follows the shoulders as they settle, and a
+    // tighter contact catches the side of the boots.
+    const j=row*POSE_WIDTH*4+2*12
+    this.contacts.add(this.rows[j+3],this.rows[j+11],.89*age,1,plane)
+    this.contacts.add(u.x+Math.sin(u.heading)*.68,u.z-Math.cos(u.heading)*.68,.78*age,1,plane)
+  }
+  update(battle:Pick<BattleView,'time'|'units'>,camera:T.PerspectiveCamera,tier:number,deadPlayer?:Campaign){
     const t=battle.time,p=camera.position
     this.clear()
     camera.updateMatrixWorld()
     this.view.setFromProjectionMatrix(this.lens.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),
       camera.coordinateSystem,camera.reversedDepth)
     const reach=clamp(camera.projectionMatrix.elements[5]*.614,.73,3)
-    const ultra=tier>=4,near=(ultra?13:tier>=3?10:7)*reach
-    const mid=(ultra?40:tier>=3?31:21)*reach
-    const far=(ultra?245:tier>=3?202:157)*Math.min(reach,1.52)
-    let row=0
+    const ultra=tier>=4,near=(ultra?18:tier>=3?12:7)*reach
+    const mid=(ultra?55:tier>=3?36:21)*reach
+    const far=(ultra?374:tier>=3?287:192)*Math.min(reach,1.96)
+    // Under magnification or from a cockpit the view may cross several
+    // fronts. Reserve the pose budget for the closest visible actors,
+    // independent of faction, spawn order or the age of their squad.
     for(const u of battle.units){
-      if(u.vehicle||u.state==='aboard'||u.state==='mounted'||row>=capacity)continue
+      if(u.vehicle||u.state==='aboard'||u.state==='mounted')continue
       const dead=u.state==='dead'||u.hp<=0
       if(dead&&(u.died<0||t-u.died>2.9))continue
       const model=this.rigs.get(u.kind as FootKind)
       if(!model)continue
       const dx=u.x-p.x,dy=u.y-p.y,dz=u.z-p.z,ds=dx*dx+dy*dy+dz*dz
       if(ds>far*far)continue
-      const {shape,batches}=model
+      const {shape}=model
       this.sphere.center.set(u.x,u.y+shape.height*.52,u.z)
       this.sphere.radius=shape.height*.94
       if(ds>16&&!this.view.intersectsSphere(this.sphere))continue
+      this.visible.push(u)
+      this.distance[u.id]=ds
+    }
+    const player=deadPlayer&&deadPlayer.died>=0&&!deadPlayer.p.living&&deadPlayer.onFoot?
+      this.operator(deadPlayer):undefined
+    if(this.visible.length>capacity-(player?1:0))this.visible.sort(this.nearer)
+    if(player)this.visible.unshift(player)
+    let row=0
+    for(const u of this.visible){
+      if(row===capacity)break
+      const {shape,batches}=this.rigs.get(u.kind as FootKind)!
+      const ds=u===player?0:this.distance[u.id],dead=u.state==='dead'||u.hp<=0
       const level=ds<near*near?0:ds<mid*mid?1:2
       const {geo,actors}=batches[level]
-      this.solver.pose(this.rows,row,u,shape,t,this.tips[row],level===0)
+      const poseTime=u===player?Math.min(u.died+.9,t):t
+      this.solver.pose(this.rows,row,u,shape,poseTime,this.tips[row],level===0&&u!==player)
       const pulse=u.hitAt<0?0:1-sat((t-u.hitAt)/.136)
-      actors.setXYZW(geo.instanceCount++,row,.937+.143*((u.id*17+u.squad*5)%23)/22,pulse*.36,
+      const dye=u===player?.51:((u.squad*17+9)%29)*.030+(u.id*7%11)*.016
+      actors.setXYZW(geo.instanceCount++,row,dye,pulse*.36,
         dead?.08:u.side==='human'?1.39:2.61+.28*Math.sin(t*3.94+u.id))
       if(!dead)this.serial.set(u.id,row)
-      if(ds<52**2){
+      if(u===player)this.settle(deadPlayer!,row)
+      else if(ds<52**2){
         this.contacts.add(u.x,u.z,u.kind==='drone'?1.63:shape.height*.62)
         if(level===0&&u.kind!=='drone'&&!dead)for(const leg of [11,14]){
           const j=row*POSE_WIDTH*4+leg*12
@@ -271,6 +376,7 @@ export class Infantry{
   }
   clear(){
     this.serial.clear()
+    this.visible.length=0
     for(const {batches}of this.rigs.values())for(const {geo,mesh}of batches){
       mesh.visible=false
       geo.instanceCount=0

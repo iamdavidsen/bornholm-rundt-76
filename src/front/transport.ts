@@ -70,10 +70,11 @@ export class Transport {
   }
   /** Prefer an unoccupied road bay, with a radial fallback for a field.
    * Check both ends of a long vehicle and leave room to drive out. */
-  bay(war:BattleView,where:BattlePose,kind:VehicleKind|'car',side:Side,beside=false){
+  bay(war:BattleView,where:BattlePose,kind:VehicleKind|'car',side:Side,beside=false,path?:XZ){
     const rig=kind==='car'?this.car.spec:floorRig[kind]
     const len=rig.length,r=rig.width*.51
     const lane=this.roads.nearest(where.x,where.z)
+    const route=path?Math.atan2(path.x-where.x,where.z-path.z):0
     // A clear patch at the wheels can still leave the camera in a
     // canopy and the barrel facing a birch. Look along the exit lane and
     // over the rear deck. A spare seat for infantry should be reachable
@@ -86,6 +87,14 @@ export class Transport {
       if(beside&&distance<len*.46+.9)return
       const y=this.island.height(x,z)
       const close=Math.abs(angle(heading-where.heading))>Math.PI*.5?angle(heading+Math.PI):heading
+      if(path){
+        // Leave the walk to the flight stand clear. A tank parked at
+        // an angle can still jut across the path with one corner.
+        const along=(x-where.x)*Math.sin(route)-(z-where.z)*Math.cos(route)
+        const across=(x-where.x)*Math.cos(route)+(z-where.z)*Math.sin(route)
+        const extent=len*.5*Math.abs(Math.sin(close-route))+r*Math.abs(Math.cos(close-route))
+        if(along>0&&Math.abs(across)<extent+.85)return
+      }
       const at={x,z,y,heading:close}
       const angleCost=Math.abs(angle(close-where.heading))
       if(isRoad&&distance>(beside?17:39))return
@@ -103,10 +112,17 @@ export class Transport {
         if(d<(len*.5+(u.vehicle?4.7:1.15))**2)return
         if(beside)continue
         if(u.side!==side&&u.state!=='parked'&&d<minimum**2)penalty+=28+(minimum-Math.sqrt(d))*2
-        if(!u.vehicle||d>18**2)continue
-        const cross=(u.x-x)*Math.cos(close)+(u.z-z)*Math.sin(close)
+        if(d>18**2)continue
+        const cross=Math.abs((u.x-x)*Math.cos(close)+(u.z-z)*Math.sin(close))
         const lead=(u.x-x)*Math.sin(close)-(u.z-z)*Math.cos(close)
-        if(Math.abs(cross)<r+1.97&&lead>-8)penalty+=lead>0?13:5
+        // The hull can fit even when a squadmate would be framed in
+        // the sight on the first trigger pull. Keep a clear departure
+        // lane, allowing for the initial turret traverse and a short run.
+        if(u.vehicle){
+          if(cross<r+1.97&&lead>-8)penalty+=lead>0?13:5
+        }else if(u.side===side&&lead>0&&lead<14&&cross<r+.51+lead*.14){
+          penalty+=cross<1.38+lead*.11?14:3.1
+        }
       }
       if(!beside){
         for(let l=-8;l<=19;l+=3){

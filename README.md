@@ -51,12 +51,16 @@ The first profile starts with **3,500 kr**. An owned model includes every livery
 
 **[Choose a side](https://iamdavidsen.github.io/bornholm-rundt-76/#invasion)** or press **I** on the title screen. In this solo sandbox you can join the **Island Guard** or **The Choir**. The invasion shares Bornholm's roads, buildings, weather, coast and your chosen garage car with the racing game. The two modes keep separate saves.
 
-Thirty AI squads fight over 13 sectors from Hammershus to Dueodde. Columns move along the actual roads and exchange fire even when you're on the other side of the island. Each held sector scores one point per second. Reach **4,500** to win. Choose **Keep playing** to continue the same battle after the score settles.
+**102 ground squads** start in the field, with 32 more held in reserve. The 476 opening ground units include infantry and vehicles, plus up to 168 more slots for reinforcements. The air battle has a separate pool of 28 aircraft. Columns travel the island’s roads and fight over 13 sectors from Hammershus to Dueodde, including places out of sight. Each held sector earns one point per second. Reach **4,500** to win. Choose **Keep playing** to continue after the score settles.
+
+**Front line** looks for a fighting squad with space to deploy. To pick a fight yourself, choose a sector on the map. The two counts show Guard and Choir ground forces within 220 m. A hostile sector needs a friendly foothold before you can deploy there.
+
+Watch for timed assaults. A siege can bring a second wave from another direction. An armoured attack leads with vehicles, and a flank attack can come from several roads. Take the flag and hold it for four seconds, including in overtime. Fighting for the sector or holding the flag can earn a **400-point personal bonus** when your side wins the assault. Personal points and team control are scored separately.
 
 ### First deployment
 
 1. Choose a faction with **← / →** and press **Enter**. Leave **Front line** selected to join a fight or choose a friendly post. **K** changes kit and **V** cycles vehicles. At deployment, press **1–5** for the Guard or **1–4** for the Choir to select a slot directly. Use **[ / ]** to choose an infantry insertion or aircraft launch point. Press **Enter** to deploy.
-2. Follow the marked objective and fight inside the boundary. Stay near a friendly post for ammunition and healing. **Q** spots an enemy. Mark a hostile vehicle for air support. Point at the marked objective within 220 m to send your squad there. Aim away from both to regroup. Open **M** to send a squad to attack or defend a particular sector. **Z** expands the map. **Enter** confirms.
+2. Follow the marked objective and fight inside the boundary. Stay near a friendly post for ammunition and healing. **Q** spots an enemy. Mark a hostile vehicle for air support. Point at the marked objective within 220 m to send your squad there. Aim away from both to regroup. If you're isolated, **Q** can call an available squad by air. Follow the inbound marker and meet them at the landing zone. Open **M** to send a squad to attack or defend a particular sector. **Z** expands the map. **Enter** confirms.
 3. On foot, face a clearing and press **B**. Choose a vehicle and confirm the drop. Keep the landing site free. Press **E** beside the vehicle to board. You can also take over friendly or abandoned vehicles.
 4. Use **P** to pause and save the battle. Choose **Redeploy** to change kit or vehicle. **T** changes team at deployment. **Return to racing** takes you back to the title. Returning to a saved war puts you at deployment.
 
@@ -67,6 +71,15 @@ Thirty AI squads fight over 13 sectors from Hammershus to Dueodde. Columns move 
 | Rally car | Drive your current car with **WASD** and **Space** for the handbrake. Press **E** to get out and fight on foot. |
 | Vagt 62, Lyn 40 or Manta | Drive with **WASD**, **Shift** to boost. Aim independently with the mouse. Hold right click to zoom and left click to fire. **Space** launches missiles on the Lyn and Manta. |
 | Mako V or Talon Vesper | Steer with the mouse, bank with **A / D** and control speed with **W / S**. **Shift** boosts. Hold right click to track a target, left click for the gun, **Space** for a missile and **Q** for decoys. **E** ejects in flight. |
+
+### Surviving a firefight
+
+- On foot, fire short bursts and pull gently against the climb. The Guard’s Fjord 8 loads one shell at a time. Fire partway through a reload to use the shells already in the tube. The Choir’s Splinter reloads its whole magazine.
+- To intercept a troop carrier, select the launcher with **3**. Destroying the transport before touchdown stops that wave. When it’s quiet, follow the arrow below the compass or the coloured arc on your radar. They point towards nearby gunfire, enemy drops and close contacts. A patrol can land ahead of you or investigate gunfire. Doubling back can shake a patrol.
+- Against a fighter, keep tracking after it releases decoys. Fire on a close pass or when the sight says **Decoys spent**. In the Lyn, keep the aircraft inside the ring for a missile lock, then aim at the lead dot for the guns.
+- Press **O** and choose **Enemy skill**. Recruit gives you more time to react, Regular is the default and Veteran makes enemies track and return fire faster. Your choice affects how bots fight you. Armour, weapon damage and battles elsewhere stay the same.
+
+### Operating aircraft
 
 You can also reach the aircraft from the ground. As the Guard, head for **D · Rønne Airfield** or choose **Foot → Carrier** on the deployment screen. As the Choir, head southwest from **K · Svaneke**. Find the gold aircraft on your radar. Walk up, press **E** and hold **W** to launch. When the Mako finishes its automatic climb, hold **Shift** to boost toward the front.
 
@@ -234,7 +247,7 @@ node --import tsx tests/race-season.ts
 
 The full season check uses the shipped surface and weather, and keeps the simulated player slow enough for every AI entry to cross the finish. Browser checks use Playwright Chromium with an isolated profile. On a machine with the test browser installed, run `node tests/garage.mjs` against the preview server for purchase, reload and test-drive checks. Use `node tests/steering.mjs` to check the selector, settings persistence and high-speed runway driving. `node tests/speed-audio.mjs` compares the game mix at matched revs. Run `node tests/strip.mjs` for the skidpad and timed runway, or `node tests/career.mjs` against the development server for a full rendered race. Browser test switches apply to that temporary process alone. The extra instrumentation at `?test` exists only in development.
 
-For Island War, run `node tests/island-war.mjs` against the development server. This covers both teams, squad orders, vehicles, aircraft, airdrops, combat, victory, controller input, saving, reloading and returning to racing. Repeat with `NO_LOCK=1 FILM=webgl` to exercise WebGL 2 and aiming without mouse capture. Run `WALKS=1 node tests/airbase.mjs` to check failed carrier downloads, safe cancellation, deployment on deck and boarding all three parked aircraft. Use `node tests/island-touch.mjs` to exercise simultaneous movement and fire, support and map controls, armour and flight. Try `W=390 H=844 DPR=2` for a narrow screen.
+For Island War, run `node tests/island-war.mjs` against the development server. This covers both teams, enemy skill settings, squad orders, vehicles, aircraft, airdrops, combat, victory, controller input, saving, reloading and returning to racing. Repeat with `NO_LOCK=1 FILM=webgl` to exercise WebGL 2 and aiming without mouse capture. Run `WALKS=1 node tests/airbase.mjs` to check failed carrier downloads, safe cancellation, deployment on deck and boarding all three parked aircraft. Use `node tests/island-touch.mjs` to exercise simultaneous movement and fire, support and map controls, armour and flight. Try `W=390 H=844 DPR=2` for a narrow screen.
 
 With the development server running, use `node tests/airshow.mjs` to check the portal, land and sea launches. `node tests/replay.mjs` drives a race to completion, exercises the cameras, seeks and checks for changes to scoring and live state. Set `CUP=1` or `SOLO=1` for the other formats. Set `FILM=webgl` to check the fallback. `node tests/flight-audio.mjs` and `node tests/replay-audio.mjs` measure the sound in a temporary browser. `node tests/quick.mjs` drives a map race through the finish and replay. `node tests/retake.mjs` checks a live rewind, with `CUP=1` for the series or `SOLO=1` to verify protection. `node tests/visibility.mjs` compares the same streets with and without visibility filtering.
 

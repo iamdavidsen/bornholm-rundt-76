@@ -2,10 +2,11 @@ import {angle,clamp,sat,TAU} from '../math'
 import type {View} from './panels'
 import type {Campaign} from './gameplay'
 import {flying,look,range,step} from './sides'
-import {intercept,shells,target} from './ballistics'
+import {intercept,levelDrop,shells,target} from './ballistics'
+import {transportId} from './airbridge'
 import {distance} from './insignia'
 import {warningBounds} from './visorSignals'
-import {type Ink,paper,white,ink,gold,warning,shadow,top,abs,min,max,cos,sin,hypot,round} from './visorInk'
+import {type Ink,paper,white,gold,warning,shadow,top,abs,min,max,cos,sin,hypot,round} from './visorInk'
 
 /** Ink on the ocular belongs to the same perspective as the actual 3D
  * weapon. Keep the receiver's rim, blank the periphery and let the sight
@@ -45,12 +46,14 @@ function optic(i:Ink,c:Campaign){
       const d=k*bore*.079,b=k%2===0?bore*.026:bore*.016
       g.moveTo(-b,d);g.lineTo(b,d)
     }
+    // Keep a fine light edge over deep woodland and a dark core over sky.
+    i.path('#f3f5d960',2.55)
     i.path('#081119e6',1.36)
     i.box(-2.2,bore*.69,4.4,bore*.345,'#060d10')
     if(n===0){
       for(let k=2;k<=8;k+=2){
         const d=k*bore*.079
-        i.text(String(k),bore*.071,d,max(9,min(14,bore*.052)),ink,700)
+        i.text(String(k),bore*.071,d,max(9,min(14,bore*.052)),paper,700,'center',true)
       }
     }
     g.restore()
@@ -64,13 +67,26 @@ function reticle(i:Ink,c:Campaign){
   const {p,weapons:w,turret:t}=c
   const hip=1-lens.aimAlpha,hand=c.onFoot,ring=hand&&w.weapon==='shotgun'
   const flight=flying(p.ride)
-  const lock=hand?w.weapon==='launcher'&&lens.aimAlpha>.34:p.ride!=='tank'
+  const lock=hand?w.weapon==='launcher'&&lens.aimAlpha>.34&&w.ready&&w.mag.loaded>0:p.ride!=='tank'
   const load=hand?w.loading>0:t.loading>0
   const r=min(i.w,i.h)*.002
-  const radius=max(4.5,min(63,hand?w.spread*focal+(ring?0:3):14+t.kick*7))
+  const spread=focal*Math.tan(w.spread)
+  const radius=max(4.5,min(ring?min(i.w,i.h)*.19:63,hand?spread+(ring?0:3):14+t.kick*7))
   const size=max(1.73,r)
   const tint=hand&&lens.aimAlpha<.7?white:i.team
-  if(!c.armed||flight&&!c.air.canFire||lens.scope>.5)return
+  if(!c.armed||flight&&!c.air.canFire)return
+  if(hand&&w.ready&&w.mag.loaded&&w.fireWait>0&&(ring||w.scoped)){
+    // The arc follows the pump or bolt. On short screens, move it
+    // above the crosshair to clear the first scope graduation.
+    const r=max(25,min(i.w,i.h)*.035,ring?radius+8:0)
+    const start=TAU*(i.short&&w.scoped?.634:.134),sweep=TAU*.232
+    g.save()
+    g.globalAlpha=.78*sat(w.fireWait*30)
+    i.ring(x,y,r,shadow,3.8,start,start+sweep)
+    i.ring(x,y,r,i.team,2.1,start,start+sweep*sat(1-w.fireWait/w.mag.profile.cycle))
+    g.restore()
+  }
+  if(lens.scope>.5)return
   if(!hand&&(x<0||x>i.w||y<0||y>i.h||lens.cross.z>1||lens.cross.z< -1))return
   g.save()
   g.globalAlpha=load?.56:1
@@ -86,8 +102,21 @@ function reticle(i:Ink,c:Campaign){
     }
   }
   if(hand){
-    if((ring||hip>.015)&&!load&&w.drawn<.12){
-      g.globalAlpha=ring?.52+.43*hip:hip*.95
+    if(lock&&lens.aimAlpha>.94&&!c.ball.tracker.progress&&!c.ball.tracker.jammed){
+      // Unlocked rockets retain gravity. The two lower stadia are for
+      // level shots at 200 and 400 metres, offset by the in-game drop.
+      const step=focal*levelDrop('launcher',200)
+      for(const n of [1,2]){
+        const tick=y+n*step
+        if(tick-y<6)continue
+        i.box(x-5,tick-1.6,10,3.2,shadow)
+        i.box(x-5,tick-.7,10,1.4,tint)
+        if(step>=12||n===2)i.text(String(200*n),x+10,tick,10.5,paper,700,'left',true)
+      }
+    }
+    const unsettled=lock?0:.39*sat((spread-4)/8)
+    if((ring||hip>.015||unsettled)&&!load&&w.drawn<.12){
+      g.globalAlpha=ring?.52+.43*hip:max(hip*.95,unsettled)
       if(ring){
         for(let j=0;j<4;j++){
           const a=j*TAU*.25
@@ -123,10 +152,9 @@ function reticle(i:Ink,c:Campaign){
     if(t.weapon==='cannon'){
       // Sight ladder for the gravity in shells.cannon. Tick numbers
       // denote hundreds of metres along a level bore.
-      const {gravity,speed}=shells.cannon
       g.beginPath()
       for(let n=2;n<=6;n++){
-        const d=focal*gravity*n*50/speed**2
+        const d=focal*levelDrop('cannon',n*100)
         if(d<=bore+11)continue
         const l=n%2===0?8:4
         g.moveTo(x-l,y+d);g.lineTo(x+l,y+d)
@@ -140,13 +168,14 @@ function reticle(i:Ink,c:Campaign){
 
 function seeker(i:Ink,c:Campaign){
   const t=c.ball.tracker
-  if(!t.progress||t.id<0)return
+  if(!(t.progress||t.jammed&&c.onFoot)||t.id<0)return
   const body=target(c.war,t.id)
   if(!body||body.epoch!==t.epoch||!i.project(body))return
   const {g,x,y}=i
   const origin=c.centre,metres=range(origin,body)
   const r=clamp(i.focal*body.radius/max(1,metres)+6,16,min(i.w,i.h)*.137)
-  const tint=t.locked?i.team:gold
+  const chance=c.onFoot?t.launcherWindow(c.war,origin,body):undefined
+  const tint=t.jammed?warning:t.locked&&chance!=='wait'?i.team:gold
   g.save()
   g.beginPath()
   const k=t.locked?r*.5:r*.32
@@ -154,7 +183,12 @@ function seeker(i:Ink,c:Campaign){
     g.moveTo(x+a*k,y+b*r);g.lineTo(x+a*r,y+b*r);g.lineTo(x+a*r,y+b*k)
   }
   i.path(tint,2.1,true)
-  if(!t.locked)i.ring(x,y,r+3,gold,2.5,top,top+TAU*t.progress,true)
+  if(!t.locked)i.ring(x,y,r+3,tint,2.5,top,top+TAU*t.progress,true)
+  if(body.defence&&body.defence.hull<1){
+    const w=clamp(r*1.6,32,64)
+    i.box(x-w*.5-1,y+r+4,w+2,5,shadow)
+    i.box(x-w*.5,y+r+5,w*body.defence.hull,3,body.defence.hull<.4?warning:paper)
+  }
   const guide=t.locked&&!c.onFoot&&i.project(intercept(origin,body,shells[c.turret.weapon].speed))
   const dx=i.x-x,dy=i.y-y,d=hypot(dx,dy)
   // Try the closest free edge. A lock box and lead circle can coincide
@@ -162,7 +196,7 @@ function seeker(i:Ink,c:Campaign){
   const sky=flying(c.p.ride)
   const alert=sky&&c.air.danger>0?warningBounds(i,c):undefined
   const award=i.mobile&&c.awards[0]&&c.time-c.awards[0].time<2.65
-  const edge=x<i.ax?-1:1,up=y-r-18,down=y+r+18
+  const edge=x<i.ax?-1:1,up=y-r-18,down=y+r+(body.defence&&body.defence.hull<1?25:18)
   for(let n=0;n<6;n++){
     const tx=clamp(x+(n<2?0:n%2?-edge:edge)*(r+85),68,i.w-68)
     const ty=n===0?up:n===1?down:n<=3?y:y<i.ay?down:up
@@ -174,7 +208,9 @@ function seeker(i:Ink,c:Campaign){
     if(i.touch&&ty>i.h*.49&&ty<i.h*.637&&tx<i.w*.32+61)continue
     if(c.time-c.lastHit<.52&&abs(tx-(i.ax+45))<90&&abs(i.ay-ty)<42)continue
     if(abs(tx-x)<r+52&&abs(ty-y)<r+14)continue
-    i.prompt((t.locked?'LOCK':'TRACK')+'   '+distance(metres),tx,ty,129,12.7,'',tint)
+    const mode=t.jammed?'DECOY':chance==='wait'?'HOLD':chance?'FIRE':t.locked?'LOCK':'TRACK'
+    const tag=t.id>=transportId?'LIFT   /   ':''
+    i.prompt(tag+mode+'   '+distance(metres),tx,ty,tag?164:129,12.7,'',tint)
     break
   }
   if(guide&&d>11){

@@ -4,6 +4,10 @@ import type {Island} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
 import {Car,FIXED_DT} from '../drive/physics'
 import {Battle} from './battle'
+import {LastShot} from './lastShot'
+import {level,opposition} from './opposition'
+import {Airbridge,transportId,transportName} from './airbridge'
+import {bulletin,type Contact} from './intelligence'
 import {approachSeconds,cargoIssue,deliverySite,occupied,turnaround,type Delivery,type Cargo} from './delivery'
 import {sample} from '../race/line'
 import {AirSupport} from './support'
@@ -37,6 +41,11 @@ export const unitNames:Record<UnitKind,string>={
   rifle:'Ranger',heavy:'Vanguard',drone:'Scout',hunter:'Hunter',brute:'Sentinel',
   tank:title.tank,aa:title.aa,skimmer:title.skimmer
 }
+// Squad projectiles carry a unit kind, handheld and air hits a weapon id.
+const squadGuns:Partial<Record<UnitKind,string>>={
+  hunter:arms.alien.pulse,drone:'Light pulse',brute:'Plasma cannon',
+  heavy:'Grenade launcher',tank:arms.human.cannon,aa:arms.human.flak,skimmer:arms.alien.plasma
+}
 export const rankNames=['Volunteer','Pathfinder','Outrider','Sentinel','Vanguard','Ace','Commander','Island legend']
 export const rankAt=(value:number)=>clamp(Math.floor(Math.sqrt(Math.max(0,value)/345)),0,rankNames.length-1)
 const stats=()=>({kills:0,assists:0,air:0,armour:0,captures:0,deaths:0,points:0,streak:0,longest:0})
@@ -46,6 +55,7 @@ const parked=(u:BattleUnit)=>u.state==='parked'||u.state==='mounted'||u.state===
  * simulation tick. Menus can suspend it without losing any state. */
 export class Campaign {
   readonly p=new Operator()
+  readonly lastShot=new LastShot()
   readonly ball=new Ballistics()
   readonly weapons=new Arsenal()
   turret=new Turret()
@@ -75,6 +85,8 @@ export class Campaign {
   private battleStarted=false
   private lives=0
   private serial=0
+  private readonly shuttleTargets=new Airbridge()
+  contact?:Contact
   private healing=0
   private team:Side='human'
   private lastDeploy=initialPlan()
@@ -109,6 +121,7 @@ export class Campaign {
     this.road=new Transport(island,roads,walls,car)
     this.pick=random(seed^1066)
   }
+  difficulty(value:number){this.war.opposition=this.air.opposition=opposition[level(value)]}
   get time(){return this.war.time}
   get started(){return this.battleStarted}
   /** A checkpoint resumes on the deployment map. Return any occupied
@@ -186,6 +199,10 @@ export class Campaign {
   }
   name(id:number){
     if(id===-1)return 'You'
+    if(id>=transportId){
+      const g=this.war.squads[id-transportId]
+      return g?transportName(g.side):'Transport'
+    }
     if(id===parkedJet)return title[this.apron.body.side==='human'?'jet':'fighter']
     if(id>parkedJet){
       const stand=this.apron.stands.find(s=>s.id===id)
@@ -235,6 +252,7 @@ export class Campaign {
     this.spot=this.near=undefined
     this.objective=this.order=undefined
     this.damageCause=this.caption=''
+    this.lastShot.clear()
     this.nextSupply=this.nextScan=this.nextOrder=this.nextLanding=0
     this.landing=this.dispatch=undefined
     this.lastKill=this.lastHit=this.lastSupply=this.lastRank=this.lastCapture=this.critical=this.captionAt=-10
@@ -276,9 +294,10 @@ export class Campaign {
       if(p.ride==='foot'&&onCarrier(plan)){
         p.stop(this.apron.deckSpawn())
       }else if(p.ride==='foot'){
-        const bay=road.bay(war,spawn,'car',side,true)
+        const path=this.apron.stands.find(s=>s.side===side&&distSq(spawn,s)<245**2)
+        const bay=road.bay(war,spawn,'car',side,true,path)
         if(bay)road.park(bay,side)
-        this.stageArmour(spawn)
+        this.stageArmour(spawn,path)
         if(plan.airdrop&&ride==='foot')p.drop(this.island,face)
       }
       if(air.mode!==2||this.lives===1)air.reset(p,2)
@@ -332,20 +351,21 @@ export class Campaign {
       this.say(title[d.kind]+' delivered')
     }
   }
-  private stageArmour(at:BattlePose){
+  private stageArmour(at:BattlePose,path?:XYZ){
     const {p,war,road}=this
     if(war.units.some(u=>u.hp>0&&u.side===p.side&&u.vehicle&&distSq(at,u)<22**2))return
     const kind=p.side==='human'?(this.lives%2===1?'tank':'aa'):'skimmer'
-    const bay=road.bay(war,at,kind,p.side,true)
+    const bay=road.bay(war,at,kind,p.side,true,path)
     if(bay)war.spawnVehicle(kind,p.side,bay)
   }
   /** Keep the squad's exact deployment point. Look for an open first
    * stride around a wall or tree instead of staring into it at eye level. */
   private approach(at:BattlePose,target:number){
     let best=target,cost=Infinity
-    for(const delta of [0,.16,-.16,.33,-.33,.54,-.54,.79,-.79,1.05,-1.05,1.32,-1.32]){
+    for(const delta of [0,.16,-.16,.33,-.33,.54,-.54,.79,-.79,1.05,-1.05,1.32,-1.32,1.65,-1.65,2.1,-2.1,2.65,-2.65,Math.PI]){
       const h=target+delta,s=Math.sin(h),c=Math.cos(h)
       let effort=Math.abs(delta)*2.62
+      if(!this.war.land.open(at.x+.65*s,at.z-.65*c,.64))effort+=17
       for(let d=1.5;d<18;d+=2){
         const x=at.x+d*s,z=at.z-d*c
         const margin=d<5?.78:d<10?1.52:2.17
@@ -385,6 +405,11 @@ export class Campaign {
    * objective selection with the map without moving or spawning the player. */
   frontFor(p:Pick<Operator,'side'|'x'|'z'>,goal?:BattlePoint){
     if(goal&&(goal.owner!==p.side||goal.contested))return goal
+    const push=this.war.offensive
+    if(push){
+      const q=this.war.points[push.point]
+      if(distSq(p,q)<550**2)return q
+    }
     let best=Infinity,at=goal??this.war.points[6]
     for(const q of this.war.points){
       const d=distSq(p,q)*(q.contested?.55:1)
@@ -398,6 +423,7 @@ export class Campaign {
     this.air.populate(list)
     if(this.road.hasCar)list.push(this.road.parked)
     this.apron.populate(this.p,list)
+    this.shuttleTargets.populate(this)
   }
   private stow(){
     const u=this.war.mounted
@@ -475,10 +501,12 @@ export class Campaign {
     const {p,war}=this
     this.objective=war.points.find(q=>distSq(p,q)<=q.radius**2&&p.y-q.y<26)
     this.near=this.onFoot&&!p.glide?this.apron.near(p,this.road.closest(p,war)):undefined
+    this.contact=bulletin(war,p)
     const assignment=this.followingCommand&&war.command
     if(assignment&&assignment.side===p.side&&assignment.point>=0&&assignment.until>this.time)
       this.order=war.points[assignment.point]
-    else if(this.followingCommand||!this.order||this.order.owner===p.side&&!this.order.contested){
+    else if(this.followingCommand||!this.order||this.order.owner===p.side&&!this.order.contested||
+        war.offensive&&distSq(p,war.points[war.offensive.point])<380**2){
       // Re-evaluate the local fight once when the order times out or the
       // assigned squad falls, even if its old target is still hostile.
       this.followingCommand=false
@@ -495,6 +523,22 @@ export class Campaign {
       const e=war.events[i]
       this.eventId=e.id
       if(e.kind==='explosion')shock(war.sight,e,e.size)
+      if(e.kind==='attack'){
+        const point=war.points[e.point]
+        if(distSq(p,point)<700**2||point===this.order)
+          this.say(point.name+(e.side===p.side?' • Assault force inbound':' • Enemy counterattack'))
+      }
+      if(e.kind==='stalemate'||e.kind==='rally'){
+        const point=war.points[e.point]
+        if(distSq(p,point)<540**2||point===this.order)
+          this.say(point.name+(e.kind==='stalemate'?' • Assault stalled':' • Reinforcements inbound'))
+      }
+      if(e.kind==='defence'||e.kind==='breakthrough'){
+        const point=war.points[e.point]
+        if(e.source===-1)this.award(e.kind==='defence'?'Counterattack repelled':'Breakthrough',400)
+        if(distSq(p,point)<700**2||point===this.order)
+          this.say(point.name+(e.kind==='defence'?' • Line held':' • Line breached'))
+      }
       if(e.kind==='capture'||e.kind==='neutral'){
         const point=war.points[e.point]
         if(e.source===-1){
@@ -510,6 +554,7 @@ export class Campaign {
         if(e.target===-1){
           const from=e.source>=aircraftId?this.air.aircraft[e.source-aircraftId]:war.units[e.source]
           p.registerDamage(this.time,e.damage,from)
+          this.lastShot.hit(war,e)
         }
         if(e.source===-1){
           this.hits.set(e.target,e.time)
@@ -526,8 +571,9 @@ export class Campaign {
       }
       if(wasMe){
         const source=this.name(e.source)
-        const gun=arms[e.side][e.weapon as Weapon]??''
+        const gun=squadGuns[e.weapon as UnitKind]??arms[e.side][e.weapon as Weapon]??''
         this.damageCause=source+(gun&&gun!==source?' • '+gun:'')
+        this.lastShot.finish(war,p,e)
       }else if(mine){
         const air=e.target>=aircraftId&&e.target<aircraftId+this.air.aircraft.length
         const tank=war.units[e.target]?.vehicle
@@ -535,7 +581,8 @@ export class Campaign {
         this.stats.streak++
         this.stats.longest=Math.max(this.stats.longest,this.stats.streak)
         this.lastKill=e.time
-        if(air){this.stats.air++;this.award('Air intercept',220)}
+        if(e.target>=transportId){this.stats.air++;this.award('Airlift intercepted',320)}
+        else if(air){this.stats.air++;this.award('Air intercept',220)}
         else if(tank||e.target>=aircraftId){this.stats.armour++;this.award('Vehicle destroyed',180)}
         else{
           this.award(e.weapon==='ram'?'Roadblock cleared':this.headshot?'Precision hit':'Hostile down',this.headshot?125:100)
@@ -585,7 +632,7 @@ export class Campaign {
     const squad=this.war.order(q?.id)
     this.followingCommand=!!squad&&!!q
     this.order=q??this.frontFor(this.p,this.objective)
-    const intent=q?q.owner===this.p.side?'defend ':'advance to ':'regroup'
+    const intent=q?q.owner===this.p.side?'defend ':'advance to ':this.war.squadLift?'reinforcements inbound':'regroup'
     this.say(squad?squad.name+' • '+intent+(q?.name??''):q?'Marked '+q.name:'No squad in range')
     this.nextOrder=this.time+(squad?2.45:.43)
     return !!squad
@@ -640,7 +687,7 @@ export class Campaign {
       if(a.camera&&!this.onFoot){this.firstPerson=!this.firstPerson;this.cut++}
       if(a.light&&p.ride==='car')road.lamps=!road.lamps
       if(this.onFoot){
-        p.walk(a,dt,this.island,this.walls,war,weapons.scoped)
+        p.walk(a,dt,this.island,this.walls,war,weapons)
         road.separateCar(p);this.apron.separate(p)
       }
       else if(p.ride==='car')road.drive(p,a,war,dt)
@@ -648,6 +695,10 @@ export class Campaign {
       else{
         const was=air.recovery.phase
         air.pilotStep(war,p,a,dt,this.walls)
+        // The rail, runway and vertical lift lock both steering and weapons.
+        // Renew cover for just this step. Waiting in a parked aircraft,
+        // starting a landing or taking back the controls grants no cover.
+        if(air.rolling||air.recovery.phase==='lift')p.protect(Math.max(dt,p.protectedFor))
         if(was==='service'&&air.recovery.phase==='ready')this.turret.reset(p)
         if(!air.canFire)this.ball.tracker.clear()
       }

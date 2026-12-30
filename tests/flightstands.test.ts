@@ -43,13 +43,28 @@ for(const [i,plan] of [
     for(let n=0;n<16;n++)c.tick(wait)
     assert.equal(c.near?.id,parkedJet)
     assert.equal(c.near?.kind,f.kind)
+    if(i===0){
+      assert.ok(!war.drops.some(d=>d.side!==p.side&&distSq(d.destination,f)<135**2),
+        'the operator approaching a friendly flight line must not summon a new hostile patrol')
+      assert.equal(p.hp,p.maxHp)
+    }
+    // The stand and the reparked airframe can both catch stray fire.
+    // Account only for real incoming impacts on this hull.
+    let remaining=f.hp-21
     assert.equal(f.body.hit(21),false)
+    assert.equal(f.hp,remaining)
+    const transfer=(order:typeof wait)=>{
+      const last=war.events.at(-1)?.id??0
+      c.tick(order)
+      for(const e of war.events)if(e.id>last&&e.kind==='hit'&&
+        (e.target===parkedJet||e.target===-1&&air.pilot))remaining-=e.damage
+    }
     const clock=air.time,serial=air.gate.serial
-    c.tick(use)
+    transfer(use)
     assert.equal(air.gate.serial,serial)
     assert.ok(Math.abs(air.time-clock-FIXED_DT)<1e-8)
     assert.equal(p.ride,f.kind)
-    assert.equal(p.hp,seatHealth[f.kind]-21)
+    assert.equal(p.hp,remaining)
     assert.equal(p.airborne,false)
     assert.equal(air.recovery.site,f.site)
     assert.equal(air.recovery.phase,'ready')
@@ -57,22 +72,30 @@ for(const [i,plan] of [
     assert.equal(distSq(f,p),0)
     assert.equal(f.y,p.y)
     assert.ok(!f.active&&!war.extra.some(v=>v.id===f.id))
-    for(let n=0;n<48;n++)c.tick(wait)
-    c.tick(use)
+    for(let n=0;n<48;n++)transfer(wait)
+    transfer(use)
     assert.equal(p.ride,'foot')
     assert.equal(air.parked?.number,f.number)
     assert.ok(!f.active&&war.extra.includes(apron.body))
-    for(let n=0;n<48;n++)c.tick(wait)
-    c.tick(use)
-    assert.equal(p.hp,seatHealth[f.kind]-21)
+    for(let n=0;n<48;n++)transfer(wait)
+    transfer(use)
+    assert.equal(p.hp,remaining)
     assert.equal(distSq(p,f),0)
     let peak=0
+    const beforeLaunch=p.hp
+    assert.ok(!p.invulnerable,'waiting in the seat gives no protection')
     for(let n=0;n<12/FIXED_DT&&!air.canFire;n++){
       const x=p.x,y=p.y,z=p.z
       c.tick(launch)
+      if(!air.canFire){
+        assert.ok(p.invulnerable)
+        assert.equal(war.hit(-1,20,'rifle'),0)
+        assert.equal(p.hp,beforeLaunch)
+      }
       peak=Math.max(peak,Math.hypot(p.x-x,p.y-y,p.z-z))
     }
     assert.equal(air.recovery.phase,'flight')
+    assert.ok(!p.invulnerable&&air.canFire,'vulnerable once the weapons and flight controls unlock')
     assert.ok(p.airborne&&p.living&&air.speed>75&&air.agl>12)
     assert.ok(peak<1,'physical takeoff without a position jump')
   })

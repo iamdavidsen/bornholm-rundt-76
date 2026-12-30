@@ -95,6 +95,20 @@ test('lack of a clear pass costs no charge and cannot bend an aircraft onto a ta
   assert.equal(aid.mark(p,u.id),false)
 })
 
+test('both squadrons strafe hostile armour without spending the spotter’s support request',()=>{
+  for(const side of ['human','alien'] as const){
+    const {b,air,aid,u,p,source,step}=crossing(side)
+    air.mode=2;air.time=3
+    assert.deepEqual(step(1.7),[])
+    const shots=b.events.filter(e=>e.kind==='fire'&&e.source===source)
+    assert.equal(shots.length,5)
+    assert.ok(shots.every(e=>e.side===side&&e.end))
+    assert.equal(u.maxHp-u.hp,95)
+    assert.equal(aid.readyIn(side),0)
+    assert.equal(aid.mark(p,u.id),true)
+  }
+})
+
 test('a late obstruction, seat change and either respawn invalidate support damage',()=>{
   for(const change of ['wall','driver','target','aircraft','passer']){
     const {b,p,aid,u,step,at,y,body,scenery}=crossing()

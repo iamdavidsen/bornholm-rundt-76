@@ -5,10 +5,12 @@ import {deckHeight} from '../world/flotilla'
 import type {VehicleVisual} from '../render/vehicles'
 import {flying,look,step} from './sides'
 import type {Campaign} from './gameplay'
+import {fallRoot} from './fall'
+import {scopeSeat} from './handling'
 
 const v=new T.Vector3(),a=new T.Vector3(),dest=new T.Vector3()
 const orbit={lookX:0,lookY:0,stickX:0,stickY:0,looking:true,rear:false}
-const marksman=(ads:number)=>ease((ads-.42)/.55)
+const marksman=(ads:number)=>ease((ads-scopeSeat)/(.97-scopeSeat))
 const footAim=(ads:number)=>ease((ads-.035)/.937)
 
 /** One world lens. A zoom changes perspective for the world, reticle,
@@ -24,6 +26,13 @@ export class BattleLens {
   private angle=0
   private step=0
   readonly cross=new T.Vector3()
+  readonly threat=new T.Vector3()
+  threatVisible=false
+  private readonly perch=new T.Vector3()
+  private readonly departure=new T.Quaternion()
+  private readonly focus=new T.Vector3()
+  private contact=false
+  private lostAt=Infinity
   heading=0
   mountHidden=false
   aimAlpha=0
@@ -44,9 +53,11 @@ export class BattleLens {
     c.updateMatrixWorld()
     this.heading=-c.rotation.y
   }
-  private clearance(c:Campaign,from:XYZ,to:T.Vector3,dt:number){
+  private clearance(c:Campaign,from:XYZ,to:T.Vector3,dt:number,strict=false){
     const n=to.distanceTo(v.copy(from)),wall=c.war.trace(from,to)
-    const stop=wall&&wall.material!=='unit'&&wall.material!=='tree'?
+    // A passing soldier may cross the shot. Pulling the camera in to the
+    // soldier on a single tick causes a violent zoom.
+    const stop=wall&&wall.material!=='unit'&&(strict||wall.material!=='tree')?
       Math.max(0,n-wall.distance+.37):0
     this.compression=Math.max(stop,damp(this.compression,stop,8,dt))
     if(n>0)to.lerp(v,sat(this.compression/n))
@@ -67,7 +78,7 @@ export class BattleLens {
     const narrow=sat((1.13-cam.aspect)/.67)
     const zoom=w.scoped?23:w.weapon==='launcher'?47:48
     this.aimAlpha=1-hip
-    this.scope=w.scoped?marksman(p.ads):0
+    this.scope=w.scoped&&!w.drawn?marksman(p.ads):0
     const lens=mix(68+motion*(p.sprint*5+Number(p.glide)*(3+p.dive*4.8))+narrow*13,zoom,1-hip)
     this.lens(.017,lens)
   }
@@ -146,18 +157,76 @@ export class BattleLens {
     boom.drive(c.car,rig,c.firstPerson?3:0,orbit,dt,motion,this.stamp)
     this.heading=boom.heading
   }
-  private end(c:Campaign,dt:number){
-    const cam=this.camera,p=c.p
-    const time=clamp(c.time-c.died,0,4)
-    const h=p.aimHeading+time*.268+.49
-    const r=(c.onFoot?3.2:flying(p.ride)?25:12)+time*(c.onFoot?1.12:2.16)
-    a.set(p.x,p.y+(c.onFoot?.65:2.55),p.z)
-    dest.copy(a);dest.x-=Math.sin(h)*r;dest.z+=Math.cos(h)*r
-    dest.y+=r*.57+time*.79
-    this.clearance(c,a,dest,dt)
-    cam.position.copy(dest);cam.rotation.order='YXZ'
-    cam.lookAt(a)
-    this.lens(.106,61)
+  /** Pick a shoulder with a clear view of both the fallen operator and
+   * the firing position. The contact is lost permanently if the shooter
+   * enters cover, boards a vehicle, dies or changes life. */
+  private frame(c:Campaign,anchor:T.Vector3){
+    const s=c.lastShot,cam=this.camera,foot=c.onFoot
+    const radius=foot?3.7:flying(c.p.ride)?25:c.p.ride==='car'?7.8:11
+    const h=c.p.aimHeading
+    const track=s.range>=3&&(!foot||!c.p.airborne)&&s.locate(c.war,this.threat)
+    const yaw=track?Math.atan2(this.threat.x-anchor.x,anchor.z-this.threat.z):h+.89
+    this.contact=false;this.lostAt=Infinity
+    let best=-Infinity
+    for(const delta of [.27,-.27,.68,-.68,0,1.3,-1.3,2.4,-2.4,Math.PI]){
+      const angle=yaw+delta
+      dest.set(anchor.x-Math.sin(angle)*radius,anchor.y+radius*(foot?.64:.47),anchor.z+Math.cos(angle)*radius)
+      const wall=c.war.trace(anchor,dest)
+      if(wall){
+        const d=dest.distanceTo(anchor)
+        dest.lerp(anchor,1-clamp((wall.distance-.38)/d,0,1))
+      }
+      dest.y=Math.max(dest.y,c.island.height(dest.x,dest.z)+.68,c.island.waterline(dest.x,dest.z)+.48)
+      const room=dest.distanceTo(anchor)
+      const obstacle=c.walls.at(dest.x,dest.z,1.3)
+      const blocked=obstacle&&obstacle.top>dest.y-.75
+      const visible=!blocked&&track&&Math.abs(delta)<.8&&room>radius*.55&&s.clearView(c.war,dest,this.threat)
+      const score=(visible?20:0)+room/radius-Math.abs(delta)*.17-(blocked?4:0)
+      if(score>best){
+        this.perch.copy(dest)
+        best=score
+        this.contact=visible
+        if(visible&&room>radius)break
+      }
+    }
+    if(!this.contact){this.perch.sub(anchor);return}
+    cam.position.copy(this.perch)
+    cam.lookAt(anchor)
+    this.departure.copy(cam.quaternion)
+    this.focus.copy(this.threat)
+  }
+  private end(c:Campaign,dt:number,motion:number,cut:boolean){
+    const cam=this.camera,s=c.lastShot
+    const t=clamp(c.time-c.died,0,4)
+    fallRoot(c,a)
+    a.y+=c.onFoot?mix(.84,.32,ease(t/.68)):2.2
+    cam.rotation.order='YXZ'
+    if(cut)this.frame(c,a)
+    if(this.contact){
+      cam.position.copy(this.perch)
+      const seen=t<this.lostAt&&s.locate(c.war,this.threat)&&s.clearView(c.war,this.perch,this.threat)
+      if(seen&&this.focus.distanceToSquared(this.threat)<Math.max(30,s.range*.52)**2){
+        if(motion)this.focus.lerp(this.threat,1-Math.exp(-dt*20))
+        this.threatVisible=true
+      }else this.lostAt=Math.min(t,this.lostAt)
+      // Stay with the fallen operator if the shooter has already moved
+      // out of sight. Ease back to the shoulder after losing a live track.
+      const blend=motion?ease((t-.31)/.93)*(1-ease((t-this.lostAt)/.76)):1
+      cam.lookAt(this.focus)
+      cam.rotateX(-.048)
+      cam.quaternion.slerp(this.departure,(1-blend)*.91)
+      this.threatVisible&&=blend>.72
+      const zoom=clamp((s.heavy?1250:580)/s.range,s.heavy?29:22,53)
+      this.lens(.09,mix(62,zoom,blend))
+      return
+    }
+    // Stay on the inspected segment. Orbiting past that shoulder can
+    // swing the camera through a house or a parked vehicle.
+    dest.copy(a).addScaledVector(this.perch,1-sat(t/3.1)*.075*motion)
+    this.clearance(c,a,dest,dt,true)
+    dest.y=Math.max(dest.y,a.y+1.23)
+    cam.position.copy(dest);cam.lookAt(a)
+    this.lens(.106,57)
   }
   update(c:Campaign,rig:VehicleVisual|undefined,dt:number,motion=1){
     const cut=this.last!==c.cut
@@ -168,7 +237,8 @@ export class BattleLens {
     }
     this.scope=this.aimAlpha=0
     this.mountHidden=this.cockpit=false
-    if(!c.alive)this.end(c,dt)
+    this.threatVisible=false
+    if(!c.alive)this.end(c,dt,motion,cut)
     else if(c.onFoot)this.walk(c,dt,motion,cut)
     else if(flying(c.p.ride))this.flight(c,dt,motion,cut)
     else if(c.p.ride==='car'&&rig)this.road(c,rig,dt,motion)
