@@ -130,6 +130,8 @@ export interface BattleEvent extends XYZ {
   id:number;time:number;kind:BattleEventKind;side:Side;weapon:string
   source:number;target:number;point:number;damage:number;size:number
   cut?:number;restored?:number
+  /** Seconds showing when this neutralisation broke a campaign hold. */
+  stopped?:number
   material?:BattleMaterial
   /** Intended end of a fire event, before collision with moving actors. */
   end?:XYZ

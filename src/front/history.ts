@@ -1,6 +1,7 @@
 import type {Battle} from './battle'
 import type {BattleEvent,BattlePoint,Side} from './battleTypes'
 import {distSq} from '../math'
+import {controlSeconds,lateBreak} from './victory'
 
 const changes=['start','checkpoint','capture','neutral','relay','secured','control','broken','victory','current'] as const
 const limit=768
@@ -17,6 +18,7 @@ export interface Moment {
   personal:boolean
   cut:number
   restored:number
+  stopped?:number
   x:number
   z:number
   road?:number
@@ -34,7 +36,7 @@ function moment(b:Battle,kind:Moment['kind'],event?:BattleEvent):Moment{
     human:Math.floor(b.score.human),alien:Math.floor(b.score.alien),
     side:event?.side??b.score.winner??'human',point:event?.point??-1,
     personal:event?.source===-1||kind==='secured',cut:event?.cut??0,restored:event?.restored??0,
-    x:Math.round(event?.x??0),z:Math.round(event?.z??0),road}
+    stopped:event?.stopped,x:Math.round(event?.x??0),z:Math.round(event?.z??0),road}
 }
 export function past(points:BattlePoint[],m:Moment):BattlePoint[]{
   return points.map(p=>({...p,owner:m.guard&1<<p.id?'human':m.choir&1<<p.id?'alien':'neutral',
@@ -45,6 +47,23 @@ export function income(m:Moment,side:Side){
   let count=0
   for(;bits;bits&=bits-1)count++
   return count
+}
+
+/** Select the last state in effect at a time on the strip. A short
+ * action can be less than a pixel wide in a long campaign, so give
+ * the visible gold tick a small hit target. */
+export function momentAt(list:readonly Moment[],fraction:number,width:number){
+  const first=list[0].time,duration=list.at(-1)!.time-first
+  if(duration<=0||width<=0)return list.length-1
+  const time=first+Math.max(0,Math.min(1,fraction))*duration
+  let nearest=3*duration/width,pin=-1,at=0
+  for(let i=0;i<list.length;i++){
+    const m=list[i],delta=Math.abs(m.time-time)
+    if(m.time<=time)at=i
+    if(m.personal&&delta<=nearest){nearest=delta;pin=i}
+    if(m.time-time>nearest)break
+  }
+  return pin<0?at:pin
 }
 
 /** Captures are remembered at the quarter-second ownership tick. Keep
@@ -63,6 +82,32 @@ export class BattleHistory{
     const last=this.events.at(-1)!
     return last.kind==='victory'||last.time===this.war.time?this.events:this.events.concat(moment(this.war,'current'))
   }
+  /** Pick a player's recorded contribution, never an AI capture.
+   * Prefer a last stand, then the largest change to supply or longest hold.
+   * Walk backwards so a temporary supply outage pauses credit and a
+   * neutralisation ends it, even when the same side later retook the post. */
+  highlight(side:Side){
+    const list=this.series(),held=new Float64Array(this.war.points.length)
+    let top:{index:number;moment:Moment;seconds:number}|undefined
+    for(let i=list.length-1;i>=0;i--){
+      const m=list[i],owner=side==='human'?m.guard:m.choir
+      const elapsed=i+1<list.length?list[i+1].time-m.time:0
+      for(let j=0;j<held.length;j++){
+        if(!(owner&1<<j))held[j]=0
+        else if(m.supplied&1<<j)held[j]+=elapsed
+      }
+      if(!m.personal||m.side!==side)continue
+      if(m.kind!=='capture'&&m.kind!=='neutral'&&m.kind!=='secured'&&m.kind!=='relay')continue
+      if(m.point<0&&m.kind!=='relay')continue
+      const seconds=m.kind==='capture'||m.kind==='secured'?Math.floor(held[m.point]):0
+      const links=m.cut+m.restored,prior=top?top.moment.cut+top.moment.restored:-1
+      const lastStand=lateBreak(m.stopped),previous=lateBreak(top?.moment.stopped)
+      if(!top||lastStand&&!previous||lastStand===previous&&(links>prior||links===prior&&seconds>top.seconds)){
+        top={index:i,moment:m,seconds}
+      }
+    }
+    return top
+  }
   snapshot(){return structuredClone(this.events)}
   restore(data:unknown){
     // A previous release had no timeline. The current battle stays
@@ -79,6 +124,7 @@ export class BattleHistory{
         !index(m.point,-1,n-1)||!index(m.cut,0,n)||!index(m.restored,0,n)||
         !index(m.x,-20000,20000)||!index(m.z,-20000,20000)||
         m.road!==undefined&&!index(m.road,0,(n-1)*101)||
+        m.stopped!==undefined&&(m.kind!=='neutral'||!index(m.stopped,1,controlSeconds))||
         !index(m.human,0,b.score.limit)||!index(m.alien,0,b.score.limit)||
         !index(m.guard,0,mask)||!index(m.choir,0,mask)||!index(m.supplied,0,mask)||
         m.guard&m.choir||m.supplied&~(m.guard|m.choir))return

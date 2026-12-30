@@ -9,6 +9,7 @@ export type RelaySave=Pick<Crossing,'key'|'id'|'born'|'owner'|'capture'|'contest
 const sides=['human','alien'] as const
 const relayRadius=35
 const key=(a:number,b:number)=>a*100+b
+const atMast=(q:Crossing,p:XYZ)=>distSq(p,q)<q.radius**2&&Math.abs(p.y-q.y)<19
 
 /** Survey a real road where it crosses the control boundary. Reject
  * indirect routes through a third district, blocked shoulders and sea.
@@ -115,8 +116,13 @@ export class Crossings {
   ready(q:Crossing,side:Side,units:BattleUnit[]){
     if(q.owner===enemy(side)||!linked(this.points[q.source[side]],side))return false
     let count=0
-    for(const u of units)if(u.side===side&&u.squad>=0&&alive(u)&&u.state!=='parked'&&
-      distSq(u,q.stage[side])<108**2&&distSq(u,q)<115**2&&district(this.points,u).id===q.source[side]){
+    for(const u of units){
+      if(u.side!==side||u.squad<0||!alive(u)||u.state==='parked')continue
+      // The capture circle straddles the district boundary. Defenders
+      // patrolling a secured mast still support their own staging area.
+      const defending=q.owner===side&&atMast(q,u)
+      if(!defending&&(distSq(u,q.stage[side])>=108**2||distSq(u,q)>=115**2||
+          district(this.points,u).id!==q.source[side]))continue
       count+=u.vehicle?2:1
       if(count>=2)return true
     }
@@ -126,14 +132,20 @@ export class Crossings {
    * the air. Cut the enemy transmitter at zero, secure at full control. */
   hold(q:Crossing,dt:number,now:number,units:BattleUnit[],p:BattlePlayer|undefined){
     q.human=q.alien=0
-    const near=(v:XYZ)=>distSq(v,q)<q.radius**2&&Math.abs(v.y-q.y)<19
-    for(const u of units)if(alive(u)&&u.state!=='parked'&&near(u))q[u.side]++
-    const present=p&&p.hp>0&&!p.airborne&&p.ride!=='jet'&&p.ride!=='fighter'&&near(p)
+    let scouts=0
+    for(const u of units)if(alive(u)&&u.state!=='parked'&&atMast(q,u)){
+      if(u.kind==='drone')scouts++
+      q[u.side]++
+    }
+    const present=p&&p.hp>0&&!p.airborne&&p.ride!=='jet'&&p.ride!=='fighter'&&atMast(q,p)
     if(present)q[p.side]++
     q.contested=!!q.human&&!!q.alien
     const old=q.owner
     const diff=q.human-q.alien+(present?(p.side==='human'?1.5:-1.5):0)
-    const rate=diff?Math.sign(diff)*(.09+Math.min(3,Math.abs(diff))*.036)*(q.contested?.61:1):0
+    // Scouts harass and contest, but need an operator at the mast
+    // to change its frequency. A player on the ground also qualifies.
+    const watching=diff<0&&scouts===q.alien
+    const rate=diff&&!watching?Math.sign(diff)*(.09+Math.min(3,Math.abs(diff))*.036)*(q.contested?.61:1):0
     q.captureRate=rate
     q.capture=clamp(q.capture+rate*dt,-1,1)
     if(q.capture>=1)q.owner='human'

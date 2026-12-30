@@ -42,21 +42,26 @@ The first wave of reinforcements can take a different road each battle.
 A supplied flag scores one point per second. Keep an unbroken road to HQ.
 Only deploy at filled markers. Capture a junction to isolate enemy units.
 Hatched sectors stop scoring and lose deployment and resupply. Gold roads
-show the next attack. A diamond marks a road relay. Securing one lets
-your side bring reserves closer. Drive or fly to cross enemy territory.
+show the next attack. A diamond marks a road relay. Crews dismount to
+secure it and bring reserves closer. Drive or fly to cross enemy territory.
 
 Move with WASD. Right click to aim, left click to fire. Switch weapons with
 1, 2 or 3. Use R to reload and G for a grenade. Hold objectives to earn
 points. M opens squad orders. Select the destination and press Enter.
+The map marks sectors you can isolate (−), reconnect (+) or protect (!).
+Choose Continue to keep the route, squad and relief flight. Aim at the
+next flag and press Q to check the push without changing your route.
 When a control timer appears in Campaign, press M then L to select the
 key junction. Q spots targets or calls for support.
 Press B on foot to order a vehicle drop and E to board or leave a vehicle.
 In an aircraft, G assists landing or hover. E ejects while airborne.
 
 F1 opens the field manual. P pauses and saves the battle. H on the pause
-or results screen opens the history of the front line. Redeploy to
-change equipment or press T at deployment to change teams. Choose Return
-to racing to leave. The war and racing career have separate local saves.
+or results screen opens the history of the front line. Point at the strip
+below the map to preview a moment and click to jump to it. Gold marks
+show your contributions. Redeploy to change equipment or press T at
+deployment to change teams. Choose Return to racing to leave. The war
+and racing career have separate local saves.
 
 STARTING OUT
 

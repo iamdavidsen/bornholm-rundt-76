@@ -233,8 +233,11 @@ export class Tactics extends Combat {
     u.readAt=this.time+(near?.13:.34)*(1+this.random()*.65)
   }
 
+  /** A temporary objective for this leg. Keep the final destination and
+   * route on the group so the column can resume as soon as the road opens. */
+  protected station(g:Group){return this.rallies.get(g.id)}
   private movement(u:Actor,group:Group,target:Target|undefined,running:boolean){
-    const camp=this.rallies.get(group.id)
+    const camp=this.station(group)
     const goal=camp??this.points[group.point],d=distSq(u,goal),now=this.time
     const vehicle=this.units[group.transport]
     if(group.boardAt>now&&vehicle?.hp>0&&vehicle.squad===group.id){
@@ -344,7 +347,7 @@ export class Tactics extends Combat {
     const driver=p&&p.ride&&p.ride!=='foot'&&p.ride!=='jet'&&p.ride!=='fighter'&&
       distSq(p,u)<16**2&&Math.hypot(p.vx??0,p.vz??0)<1.5?p:undefined
     if(!hulls.length&&!driver)return
-    const k=kit[u.kind],flag=this.rallies.get(g.id)??this.points[g.point],d=distSq(flag,u)
+    const k=kit[u.kind],flag=this.station(g)??this.points[g.point],d=distSq(flag,u)
     const to=!g.escort&&u.target===nobody&&d>flag.radius**2&&d<105**2?flag:{x:u.toX,z:u.toZ}
     const via=this.land.footDetour(u,to,k.radius,
       (x,z)=>occupied(hulls,driver,u,x,z,u.heading))
@@ -379,7 +382,7 @@ export class Tactics extends Combat {
         if(group&&group.from!==group.point){
           const line=this.land.path(group.from,group.point,group.previous)
           const ground=target&&!airborne(target)?target:undefined
-          const camp=this.rallies.get(group.id)
+          const camp=this.station(group)
           const remaining=camp?Math.sqrt(distSq(u,camp)):line.at(-1)!.s-u.routeS
           if(remaining<112||ground&&distSq(u,ground)<109**2)this.unload(u,bodies)
           // A 30 m gap leaves the lead soldier alone around a blind bend.

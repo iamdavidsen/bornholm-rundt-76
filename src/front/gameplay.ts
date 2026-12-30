@@ -6,6 +6,7 @@ import {Car,FIXED_DT} from '../drive/physics'
 import {Battle} from './battle'
 import {BattleHistory} from './history'
 import {district,linked,openTo} from './lines'
+import {lateBreak} from './victory'
 import {LastShot} from './lastShot'
 import {level,opposition} from './opposition'
 import {Airbridge,transportId,transportName} from './airbridge'
@@ -467,8 +468,13 @@ export class Campaign {
     let best=Infinity,at=sector
     for(const q of this.war.points){
       if(q.base||!openTo(q,p.side))continue
-      const d=distSq(p,q)*(q.contested?.55:1)*(sector.links.includes(q.id)?.52:1)
-      if(d<best&&(q.contested||q.owner!==p.side)){best=d;at=q}
+      if(!q.contested&&q.owner===p.side)continue
+      // Prefer a nearby junction over a dead end, especially one
+      // that lets the player open an isolated pocket in a single move.
+      const {cut,restore}=war.lines.stakes(q,q.owner===p.side?enemy(p.side):p.side)
+      const importance=1+Math.min(3,cut+restore*1.4)*.55
+      const d=distSq(p,q)*(q.contested?.55:1)*(sector.links.includes(q.id)?.52:1)/importance
+      if(d<best){best=d;at=q}
     }
     return at
   }
@@ -552,6 +558,15 @@ export class Campaign {
     this.cut++
   }
 
+  /** Orders shows the whole operation, even when the compass is pointing
+   * to the first open link. A deliberate local deployment stays local. */
+  get orderedDestination(){
+    const {war,p}=this,d=war.directive
+    if(this.followingCommand&&d&&war.priority(p.side))
+      return war.orderedRelay(p.side)??war.points[d.goal]
+  }
+  get orderFocus(){return (this.orderedDestination??this.waypoint)?.id??-1}
+
   /** A road order resolves to the next sector as the column takes the
    * transmitter. Keep the underlying strategic destination intact. */
   get waypoint(){
@@ -608,6 +623,21 @@ export class Campaign {
     return this.p.side!==attacker?point.name+' • Enemy assault cut off':
       link?'Supply lost • Retake '+link.label+' '+link.name:point.name+' • Supply lost'
   }
+  /** The next call is about the actual marked sector. A successful
+   * capture does not issue orders on the player's behalf. */
+  private followUp(point:BattlePoint){
+    const {p,war}=this
+    this.order=this.frontFor(p,point)
+    this.nextScan=0
+    const q=this.waypoint
+    if(!q||q.base||!linked(point,p.side))return point.name+' • Secured'
+    const outlook=war.lines.outlook(q,p.side)
+    if(q===point)return point.name+' secured • Hold the line'
+    const head=point.label+' secured • '
+    if(outlook?.action==='cut')return head+'Take '+q.label+' to cut off '+outlook.labels
+    if(outlook?.action==='restore')return head+'Take '+q.label+' to reconnect '+outlook.labels
+    return head+(q.owner===p.side?'Defend ':'Push ')+q.label+' '+q.name
+  }
   private readEvents(){
     const {p,war}=this
     if(!war.events.length||war.events.at(-1)!.id===this.eventId)return
@@ -638,7 +668,9 @@ export class Campaign {
       if(e.kind==='stalemate'||e.kind==='rally'){
         const point=war.points[e.point]
         if(distSq(p,point)<540**2||point===this.order)
-          this.say(e.weapon==='cutoff'?this.cutMessage(point,e.side):point.name+(e.kind==='stalemate'?' • Assault stalled':' • Reinforcements inbound'),
+          this.say(e.weapon==='cutoff'?this.cutMessage(point,e.side):e.weapon==='reserve'?
+            point.name+(e.side===p.side?' • Reserves inbound':' • Enemy reserves inbound'):
+            point.name+(e.kind==='stalemate'?' • Assault stalled':' • Reinforcements inbound'),
             e.weapon==='cutoff'?'order':'routine')
       }
       if(e.kind==='defence'||e.kind==='breakthrough'){
@@ -659,17 +691,24 @@ export class Campaign {
           else this.award('Sector neutralised',100)
           if(e.cut)this.award('Supply line cut',150*e.cut)
           if(e.restored)this.award('Supply restored',150*e.restored)
+          if(lateBreak(e.stopped))this.award('Last stand',250)
           this.nextSupply=0
         }
         const local=e.source===-1||point===this.order||point===this.objective
         const next=e.kind==='capture'&&e.side===p.side&&point===this.order&&this.followingCommand&&war.priority(p.side)
         const n=e.cut||e.restored
-        if(next&&next!==point){
+        if(e.stopped&&e.source===-1){
+          this.say(point.name+' • Hold broken with '+e.stopped+'s left','order')
+        }else if(next&&next!==point){
           const state=e.restored?' reconnected':' secured'
           this.say(point.name+state+' • Push '+next.label+' '+next.name,'order')
         }else if(n){
           const team=(e.side===p.side)===!!e.restored?'Allied':'Enemy'
           this.say(point.label+' • '+team+' supply '+(e.cut?'cut':'restored')+' · '+n+(n===1?' sector':' sectors'),local?'order':'routine')
+        }else if(e.kind==='capture'&&e.source===-1&&!this.followingCommand){
+          this.say(this.followUp(point),'order')
+        }else if(next===point&&war.directive?.assault){
+          this.say(point.name+' secured • Hold for 12s','order')
         }else if(local){
           const result=e.kind==='neutral'?e.source===-1?'neutralised':'neutral':e.side===p.side?'secured':'lost'
           this.say(point.name+' • '+result,'order')
@@ -762,20 +801,24 @@ export class Campaign {
     this.insertionRoad=undefined
     this.followingCommand=!!next
     this.order=next??this.frontFor(this.p,this.objective)
+    this.acknowledge(q,next,squad?.name)
+    return !!(squad||next)
+  }
+  private acknowledge(q:BattlePoint|undefined,next:BattlePoint|undefined,squad?:string){
+    const side=this.p.side
     let message=this.war.squadLift?'Reinforcements inbound':'Regroup'
     if(q&&next){
-      const target='source' in q&&this.waypoint===q?q:next
+      const target=this.waypoint??next
       const name='source' in target?target.name:target.label+' '+target.name
-      const onward=next!==q&&!('source' in q)?' → '+q.label:''
+      const onward=target!==q&&!('source' in q)?' → '+q.label:''
       message=(target.owner===side?'Defend ':'Push ')+name+onward
     }
-    if(squad)message=squad.name+' • '+message
+    if(squad)message=squad+' • '+message
     const help=this.war.reliefFlight
     if(help)message+=' • Relief in '+Math.ceil(help.eta-this.time)+'s'
     if(!squad&&!next)message=this.war.inRange(side,this.p)?'No squad in range':'No supply route'
     this.say(message,'order')
     this.nextOrder=this.time+(squad||next?2.45:.43)
-    return !!(squad||next)
   }
   /** Only the nearby, marked sector can be reinforced by a quick
    * order. A different destination needs a deliberate map selection. */
@@ -800,7 +843,13 @@ export class Campaign {
     }
     // Debounce repeated button taps. Explicit orders on the paused
     // map can still change immediately while the clock is stopped.
-    if(!this.nextCommand)this.command(this.quickPost?.id)
+    if(this.nextCommand)return
+    const post=this.quickPost,destination=post&&this.orderedDestination
+    // Pinging the marked approach confirms the existing order. Reissuing
+    // it here would shorten the route and reset the squad and relief flight.
+    if(destination){
+      this.acknowledge(destination,war.priority(p.side),war.command&&war.squads[war.command.squad].name)
+    }else this.command(post?.id)
   }
   private die(){
     this.died=this.time

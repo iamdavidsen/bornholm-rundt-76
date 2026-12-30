@@ -2,7 +2,8 @@ import {test} from 'node:test'
 import {strict as assert} from 'node:assert'
 import {Battle,type Side} from '../src/front/battle'
 import {enemy,sign} from '../src/front/armature'
-import {controlWin,countdown,campaignLimit,battleLimit} from '../src/front/victory'
+import {openTo,linked} from '../src/front/lines'
+import {control,controlWin,controlSectors,countdown,campaignLimit,battleLimit} from '../src/front/victory'
 import {Campaign} from '../src/front/gameplay'
 import {still} from '../src/front/sides'
 import {island,net,obstacles} from './defence-terrain'
@@ -23,6 +24,65 @@ function shape(b:Battle,s:Side){
   b.lines.refresh()
   assert.equal(b.lines.income(s),9)
 }
+
+test('at nine sectors the losing team can break the hold at any pressured flag',()=>{
+  for(const s of ['human','alien'] as const){
+    const b=make(),score=b.score
+    score.limit=campaignLimit
+    const layout=s==='human'?'HHHHHHHHHAAAA':'AHHHHAAAAAAAA'
+    for(const [id,m] of Array.from(layout).entries())set(b,id,m==='H'?'human':'alien')
+    b.lines.refresh()
+    const cut=b.points[5],near=b.points[6]
+    const foe=enemy(s)
+    assert.equal(b.lines.income(s),9)
+    assert.equal(b.lines.stakes(cut,foe).cut,1)
+    assert.equal(b.lines.stakes(near,foe).cut,0)
+    for(const q of b.points)q.human=q.alien=0
+    assert.equal(control(score,b.points,b.lines,12)?.point,cut.id)
+    near[foe]=3;near.capture=.21*sign(s)
+    assert.equal(control(score,b.points,b.lines,30)?.point,near.id)
+    assert.equal(score.control?.since,12)
+    // Ten supplied positions means a single isolated loss is no longer
+    // enough. Take the junction that also disconnects other positions.
+    set(b,s==='human'?12:1,s);b.lines.refresh()
+    assert.equal(b.lines.income(s),10)
+    const target=control(score,b.points,b.lines,48)!.point
+    assert.ok(b.lines.stakes(b.points[target],foe).cut>=1)
+    assert.equal(score.control?.since,12)
+  }
+})
+
+test('every Campaign alert points at a reachable road and chooses a decisive cut when one exists',()=>{
+  const b=make(),{lines,score}=b
+  score.limit=campaignLimit
+  const towns=b.points.filter(q=>!q.base)
+  const owners=['neutral','human','alien'] as const
+  // Enumerate all eleven flags. The two headquarters never change hands.
+  for(let mask=0;mask<3**towns.length;mask++){
+    let r=mask
+    for(const q of towns){set(b,q.id,owners[r%3]);r=Math.floor(r/3)}
+    lines.refresh()
+    delete score.control
+    const hold=control(score,b.points,lines,0)
+    if(!hold)continue
+    const target=b.points[hold.point],foe=enemy(hold.side)
+    assert.ok(target&&!target.base&&openTo(target,foe)&&openTo(target,hold.side),String(mask))
+
+    // Neutralise every accessible enemy flag in turn. Compare the
+    // recommendation to the resulting income, independently of stakes().
+    let possible=false,decisive=false
+    for(const q of towns){
+      if(!linked(q,hold.side)||!openTo(q,foe))continue
+      set(b,q.id,'neutral');lines.refresh()
+      if(lines.income(hold.side)<controlSectors){
+        possible=true
+        if(q===target)decisive=true
+      }
+      set(b,q.id,hold.side);lines.refresh()
+    }
+    assert.ok(!possible||decisive,String(mask))
+  }
+})
 
 test('standard battle stays at 4500 and never ends by holding nine flags',()=>{
   const b=make()

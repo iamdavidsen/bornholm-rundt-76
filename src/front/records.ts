@@ -17,7 +17,7 @@ export interface BattleSave {
   nextRally?:{human:number;alien:number}
   nextColumn?:{human:number;alien:number}
   heard?:Report
-  nextResponse?:number;rallies?:{squad:number,site:XYZ}[]
+  nextResponse?:number;rallies?:{squad:number,site:XYZ,contested?:boolean}[]
   points:Pick<BattlePoint,'owner'|'capture'|'contested'|'human'|'alien'|'changedAt'>[]
   squads:Group[];units:Actor[];drops:Transfer[];shots:{slot:number,round:Round}[]
 }
@@ -71,6 +71,7 @@ export function validRecord(data:unknown,points:BattlePoint[],squads:Group[],uni
     const seen=new Set<number>()
     for(const r of a.rallies){
       if(!r||!index(r.squad,squads.length)||seen.has(r.squad)||!xyz(r.site)||
+        r.contested!==undefined&&typeof r.contested!=='boolean'||
         r.squad<founders&&!(r.squad===a.command?.squad&&a.command.road!==undefined)||
         Math.max(Math.abs(r.site.x),Math.abs(r.site.z),Math.abs(r.site.y))>16000)return false
       seen.add(r.squad)

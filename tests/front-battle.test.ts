@@ -530,6 +530,9 @@ test('a grounded player can claim a contested site on either team, flyovers cann
   for(const side of factions){
     const {b,p}=arena(side)
     const centre=b.points[6]
+    // Keep this a player-only capture check. Live reserve patrols
+    // can now arrive before a lone player completes the capture.
+    for(const g of b.squads)g.readyAt=Number.MAX_SAFE_INTEGER
     p.x=centre.x;p.y=centre.y;p.z=centre.z
     p.ride=side==='human'?'jet':'fighter'
     b.update(2,p)

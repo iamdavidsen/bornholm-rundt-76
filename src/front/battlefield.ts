@@ -10,6 +10,7 @@ import type {Hotspot} from './crossfire'
 import type {Salvage} from './salvage'
 import {deckHeight} from '../world/flotilla'
 import {onDeck} from './deck'
+import {aftermath} from './aftermath'
 
 const {cos,sin,abs,min,max,sqrt,floor}=Math
 const n=192,capacity=1836
@@ -159,7 +160,7 @@ export class Battlefield{
       camera.coordinateSystem,camera.reversedDepth)
     const reach=125+41*tier
     for(const q of c.war.crossings??[])this.stamp(3,q.x,q.y,q.z,-q.heading,.836,.876,.756,reach)
-    const sites=fieldPosts(c.walls)
+    const sites=fieldPosts(c.walls),record=aftermath(c)
     if(sites)for(const p of sites){
       if(distSq(p,this.eye)>reach**2)continue
       const [w,d]=footprints[p.kind]
@@ -169,11 +170,24 @@ export class Battlefield{
       const battle=sector.contested||sector.changedAt&&t-sector.changedAt<130
       const road=p.road-1.11
       this.stamp(2,p.x+sin(p.yaw)*road,p.y,p.z+cos(p.yaw)*road,p.yaw+Math.PI*.504,
-        2.08,7.47,battle?.81:.59,reach)
+        2.08,7.47,battle?.81:record.losses[p.sector]?.72:.59,reach)
     }
-    for(const f of fronts)if(f.end>0&&t<f.end+160){
-      const alpha=ease((f.end+160-t)/41)*ease(t-f.start)
+    // Keep cold ash at the actual dry fire sites and faded prints where
+    // a road changed hands. Neither starts a fire or replays an impact.
+    for(const f of fronts){
+      const weight=record.losses[f.sector]??0
+      const cold=weight>(f.outer?1:0)?.36+.082*weight:0
+      const fresh=f.end>0?ease((f.end+160-t)/41)*ease(t-f.start):0
+      const alpha=max(cold,fresh)
+      if(!alpha)continue
       this.stamp(f.sector&1,f.x,f.y,f.z,f.seed,6.91,7.61,alpha,reach*1.35)
+    }
+    for(const road of record.roads){
+      const {x,z}=road
+      if(distSq(road,this.eye)>reach**2)continue
+      const y=c.island.height(x,z)
+      if(y<c.island.waterline(x,z)+.4)continue
+      this.stamp((road.road??x)&1,x,y,z,(x+z)*.24,2.1,2.47,.56,reach)
     }
     let i=0
     for(const stain of this.stains){

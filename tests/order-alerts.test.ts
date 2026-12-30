@@ -38,6 +38,22 @@ test('the next flag survives an immediate refill and the promotion plays afterwa
   assert.equal(c.announcement,'Counterattack')
 })
 
+test('a capture without orders calls the next reachable junction and names the actual exposed posts',()=>{
+  const c=setup(),{war,p}=c,g=war.points[6]
+  for(const u of war.units){u.hp=0;u.state='dead'}
+  for(const q of [war.points[5],war.points[7]]){q.capture=-1;q.owner='alien'}
+  war.lines.refresh()
+  Object.assign(p,war.land.stand(g,12,.53,.65,0))
+  g.capture=-.993
+  const input=still()
+  while(c.time<.6)c.tick(input)
+  assert.equal(g.owner,p.side)
+  assert.equal(c.waypoint?.id,2)
+  assert.match(c.announcement,/G secured .*Take C to cut off A · B · E/)
+  assert.equal(war.directive,undefined)
+  assert.equal(war.command,undefined)
+})
+
 test('a remote junction loss reroutes the player even with no isolated allies or timed assault',()=>{
   const c=setup(),{war,p}=c,g=war.points[6]
   Object.assign(p,war.land.stand(war.points[2],16,.53,.65,0))

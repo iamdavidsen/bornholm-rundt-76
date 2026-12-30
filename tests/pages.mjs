@@ -85,7 +85,7 @@ for(const [id,size] of JSON.parse(blocks.toString('utf8',8,cursor))){
 assert.equal(ids.size,0)
 assert.equal(cursor,blocks.length)
 for(const name of ['cars/rolling.webp','cars/soiling.webp','world/hedgerow.webp','world/swell.webp',
-    'front/overlook.webp','front/gear.webp','front/ash.webp','flight/liveries.webp','flight/plumes.webp','defence/felt.webp','flotilla/deck.webp','flotilla/grit.webp',
+    'front/overlook.webp','front/gear.webp','front/ash.webp','front/scorch.webp','flight/liveries.webp','flight/plumes.webp','defence/felt.webp','flotilla/deck.webp','flotilla/grit.webp',
     'season/island-war.webp','season/svaneke.webp','season/runway.webp','season/eclipse.webp','season/crossring.webp','season/split.webp',
     'season/coast.webp','season/wild.webp','season/stone.webp','season/gp.webp']){
   const bytes=readFileSync(resolve(root,name))

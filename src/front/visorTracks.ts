@@ -192,7 +192,8 @@ function objective(i:Ink,c:Campaign,q:BattlePoint,y:number,hints:boolean){
       i.text(lead,cx,y0+.4,13.3,push?.q===q?gold:col,800,'center',false,width-15)
     }
   }else{
-    const x=left,b=edge*.76
+    const x=left
+    let b=edge*.76
     const width=min(301,w*.222)
     const tone=crest[q.owner]
     const center=b+31
@@ -205,6 +206,16 @@ function objective(i:Ink,c:Campaign,q:BattlePoint,y:number,hints:boolean){
     const intent=action+'    /    '+(here?next?'TAKE '+next.label:clockHint||'IN SECTOR':d)
     i.text(intent,x+69,b+18,12.7,col,800,'left',false,align)
     i.text(q.name,x+68,b+40,19.6,white,800,'left',false,align)
+    const outlook=c.war.lines.outlook(q,c.p.side)
+    if(outlook){
+      const what=outlook.action==='defend'?'Protect supply to':outlook.action==='isolate'?'Keep isolated':
+        outlook.action==='cut'?'Cut supply to':'Reconnect'
+      i.box(x,b+62,width,25,pane)
+      i.box(x+1.5,b+62,3.2,25,tone)
+      i.text(what,x+15,b+72,12.7,paper,680,'left',false,width*.52)
+      i.text(outlook.labels,x+width-13,b+72,13.3,gold,800,'right',false,width*.40)
+      b+=25
+    }
     if(directive&&directive.heldSince!==undefined){
       i.box(x,b+64,width,28,shadow)
       i.text('Hold '+c.war.points[directive.goal].name,x+13,b+78,13.7,paper,700,'left',false,width-69)
@@ -224,7 +235,9 @@ function objective(i:Ink,c:Campaign,q:BattlePoint,y:number,hints:boolean){
       i.text(clock(Math.ceil((lift?.eta??squad.until)-c.time)),x+width-13,b+78,13.1,gold,800,'right')
     }else if(directive){
       i.box(x,b+64,width,28,shadow)
-      i.text('Reforming   ·   '+c.war.points[directive.goal].name,x+13,b+78,13.3,paper,700,'left',false,width-26)
+      const holding=c.war.guardedPost
+      const next=c.war.orderedRelay(directive.side)??c.war.priority(directive.side)??c.war.points[directive.goal]
+      i.text((holding?'Holding   ·   ':'Reforming   ·   ')+next.name,x+13,b+78,13.3,paper,700,'left',false,width-26)
     }else if(!push&&road){
       i.box(x,b+64,width,28,shadow)
       i.text('Secure for forward reinforcements',x+13,b+78,12.75,gold,750,'left',false,width-26)

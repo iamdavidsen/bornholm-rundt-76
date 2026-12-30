@@ -1,6 +1,23 @@
 import {distSq,type XZ} from '../math'
-import type {BattlePlayer,BattleView,Side} from './battleTypes'
-import {alive} from './armature'
+import type {BattlePlayer,BattlePoint,BattleView,Side} from './battleTypes'
+import {alive,enemy} from './armature'
+import {initiative} from './columns'
+import type {Campaign} from './gameplay'
+
+/** These are the same opening reinforcements as the physical columns.
+ * Once the clock starts, the live map replaces this estimate. */
+const approaches={
+  human:['Take Rø to open the road to Gudhjem.','Hold Almindingen to protect the road to Rønne.','Take Aakirkeby for the roads to Nexø and Dueodde.'],
+  alien:['Take Rø for the northern road to Hammershus.','Take Almindingen, then Rønne to cut northern supply.','Hold Aakirkeby to block the road from the airfield.']
+}
+export function opening(c:Pick<Campaign,'seed'|'started'>,side:Side,q?:BattlePoint){
+  if(c.started||!q||q.owner!=='neutral'||q.id<5||q.id>7)return
+  const tempo=initiative(c.seed,side,q.id)
+  const title=tempo>0?'Main push':tempo<0?'Intercept':'Flank'
+  const lead=tempo>0?'Your second wave is close.':tempo<0?'Stop their main push.':'Attack from the flank.'
+  const tone=tempo>0?side:tempo<0?enemy(side):'neutral'
+  return {title,tone,instruction:lead+' '+approaches[side][q.id-5]} as const
+}
 
 /** Intelligence is deliberately coarser than spotting. A report names
  * a fight or landing zone, never an aim point through cover. */

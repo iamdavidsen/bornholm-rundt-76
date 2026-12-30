@@ -22,6 +22,8 @@ import {Relays} from './relay'
 import {FieldPosts} from './standards'
 import {Recognition} from './recognition'
 import {Blackout} from './blackout'
+import {Aftermath} from './aftermath'
+import {masonry} from './scorch'
 import {Cradle} from './cradle'
 import {coverFestoons} from '../render/festoons'
 import {ForwardRelays} from './forward'
@@ -46,6 +48,7 @@ export class Theatre {
   readonly recognition:Recognition
   readonly cradle:Cradle
   private readonly blackout:Blackout
+  private readonly aftermath:Aftermath
   private uncover?:()=>void
   readonly forward:ForwardRelays
   private signals=new PlumeBatch(this.group,plumeSheet(),true)
@@ -72,6 +75,7 @@ export class Theatre {
     this.recognition=new Recognition(stage.roadside.survey,material)
     this.cradle=new Cradle(material)
     this.blackout=new Blackout(stage.architecture,stage.towns.placements)
+    this.aftermath=new Aftermath(stage.architecture,stage.towns.placements,masonry())
     this.group.add(this.recognition.group,this.cradle.mesh)
     this.forward=new ForwardRelays(material)
     this.group.add(this.posts.group,this.forward.group)
@@ -107,9 +111,31 @@ export class Theatre {
     this.lens.clear();this.fire.clear()
     this.group.visible=true
   }
+  /** After the hidden deployment draw the real film target has its
+   * final format, including motion and normals on cinematic WebGPU.
+   * As in PassNode.compileAsync, restore state before yielding. */
+  primeStreets(){
+    const {stage:{renderer,scene,camera,film}}=this.g
+    // A separate compile on WebGL still left an expensive first draw.
+    // Keep that fallback lazy and only warm the cinematic pipeline.
+    if(!film.cinematic)return
+    this.aftermath.prime(street=>{
+      const target=renderer.getRenderTarget(),mrt=renderer.getMRT()
+      const face=renderer.getActiveCubeFace(),mip=renderer.getActiveMipmapLevel()
+      try{
+        renderer.setRenderTarget(film.beauty.renderTarget)
+        renderer.setMRT(film.beauty.getMRT())
+        void renderer.compileAsync(street,camera,scene).catch(error=>console.warn('Street shader preparation failed',error))
+      }finally{
+        renderer.setRenderTarget(target,face,mip)
+        renderer.setMRT(mrt)
+      }
+    })
+  }
   leave(){
     const {fleet,effects,stage}=this.g
     this.blackout.clear()
+    this.aftermath.clear()
     this.cradle.clear()
     this.uncover?.()
     this.uncover=undefined
@@ -205,6 +231,7 @@ export class Theatre {
     this.squad.update(war,camera,tier,c.alive?undefined:c)
     this.relays.update(c,camera,sky.night)
     this.blackout.update(war.points,c.time)
+    this.aftermath.update(c)
     this.recognition.update(c,camera)
     this.signals.clear()
     this.cradle.update(c,camera,this.signals)

@@ -78,10 +78,30 @@ export class Frontline {
   /** Count the other flags disconnected if the enemy neutralises this
    * junction, or recovered if it is taken. Newly gained ground is separate. */
   stakes(q:BattlePoint,side:Side){
+    const {cut,restore}=this.affected(q,side)
+    return {cut:count(cut),restore:count(restore)}
+  }
+  private affected(q:BattlePoint,side:Side){
     const foe=enemy(side),bit=1<<q.id
-    const cut=!q.base&&linked(q,foe)?count(this.online[foe]&~bit&~this.flood(foe,this.held[foe]&~bit)):0
-    const restore=q.owner!==side&&openTo(q,side)?count(this.flood(side,this.held[side]|bit)&~bit&~this.online[side]):0
+    const cut=!q.base&&linked(q,foe)?this.online[foe]&~bit&~this.flood(foe,this.held[foe]&~bit):0
+    const restore=q.owner!==side&&openTo(q,side)?this.flood(side,this.held[side]|bit)&~bit&~this.online[side]:0
     return {cut,restore}
+  }
+
+  /** A junction can break enemy supply at neutral and reopen ours at
+   * full control. Report those in sequence and only while reachable. */
+  outlook(q:BattlePoint,side:Side){
+    if(q.base||q.id>=this.points.length||!openTo(q,side))return
+    const guard=linked(q,side)
+    if(guard&&!border(q))return
+    const {cut,restore}=this.affected(q,guard?enemy(side):side)
+    const bits=cut||restore
+    if(!bits)return
+    // A held junction may isolate an enemy pocket even when all of
+    // our own posts have a second supply road.
+    const action=guard?(cut?'defend':'isolate'):cut?'cut':'restore'
+    const sectors=this.points.filter(p=>bits&1<<p.id)
+    return {action,sectors,labels:sectors.map(p=>p.label).join(' · ')} as const
   }
 
   /** Search backwards. An operation stops at the cheapest supplied

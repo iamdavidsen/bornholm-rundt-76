@@ -181,6 +181,7 @@ export class FrontMode implements View {
     this.before=undefined
     this.screen.hidden=true
     this.sheets.replaceChildren()
+    this.review.close()
     this.visor.clear()
     this.calls.clear()
     this.g.audio.combat(null)
@@ -219,7 +220,7 @@ export class FrontMode implements View {
   private set(p:Phase){
     const was=this.phase
     this.phase=p
-    if(was==='history'&&p!=='history')this.review.close()
+    if((was==='history'||was==='pause'||was==='results')&&p!=='history')this.review.close()
     this.expanded=false
     this.accumulator=0
     this.newFrame=true
@@ -272,6 +273,7 @@ export class FrontMode implements View {
       ({q,top:this.sheets.querySelector(q)?.scrollTop??0}))
     this.sheets.innerHTML=p==='loading'?loading(this.warning):p in panel?panel[p as keyof typeof panel](this):''
     if(p==='map'||p==='deploy')this.map()
+    if(p==='pause'||p==='results')this.review.overview(this.sheets,this.c)
     // Wait until the player stops cycling kits or spawn locations.
     this.prepareAfter=p==='deploy'?performance.now()+147:Infinity
     for(const {q,top}of scroll){
@@ -306,6 +308,14 @@ export class FrontMode implements View {
     if(p==='supply'&&nav){
       this.action('cargo-'+cycle(inventory[this.c.p.side],this.cargo,delta))
       return
+    }
+    if((p==='pause'||p==='results')&&nav&&this.review.scrub){
+      if(!vertical){
+        this.review.scrub(delta)
+        this.highlight('timeline')
+        return
+      }
+      this.review.scrub(0)
     }
     if(p==='history'&&(nav&&!vertical||k==='next'||k==='previous')){
       this.action(delta<0?'earlier':'later');return
@@ -343,7 +353,7 @@ export class FrontMode implements View {
         this.action(this.focusItem,delta);return
       }
       const list=Array.from(this.sheets.querySelectorAll<HTMLElement>('[data-iw]'))
-        .filter(el=>el.offsetWidth&&el.offsetHeight&&!el.closest('.iw-head,.iw-dots'))
+        .filter(el=>el.offsetWidth&&el.offsetHeight&&!el.closest('.iw-head,.iw-dots,.iw-overview'))
         .map(el=>el.dataset.iw!)
       if(!list.length)return
       const origin=list.includes(this.focusItem)?this.focusItem:this.sheets.querySelector<HTMLElement>('.iw-main')?.dataset.iw
@@ -453,6 +463,7 @@ export class FrontMode implements View {
       preview.cut++
     }
     art.draw(preview,sky,0,motion)
+    art.primeStreets()
     art.gun.pack(preview,()=>{
       // Draw the first ejection behind the opaque map. Use the existing
       // view so the extra pass doesn't move the camera or stream terrain.
@@ -606,9 +617,9 @@ export class FrontMode implements View {
       else this.review.action(id)
       return
     }
-    if(id==='history'&&(p==='pause'||p==='results')){
+    if((id==='history'||id==='highlight'||id==='timeline')&&(p==='pause'||p==='results')){
       this.prior=p
-      this.review.open(c)
+      this.review.open(c,id)
       this.set('history')
       return
     }
@@ -624,7 +635,7 @@ export class FrontMode implements View {
       return
     }
     if(id==='map'&&(p==='play'||p==='pause')){
-      this.focus=c.waypoint?.id??-1
+      this.focus=c.orderFocus
       this.set('map')
       return
     }
@@ -754,6 +765,7 @@ export class FrontMode implements View {
         else if(this.desk)this.room!.draw(this.plan.side,0)
         else art.draw(c,skyAt(this.sky,this.weather,c.time),0,motion)
         if(this.phase==='map')this.map()
+        if(this.phase==='pause'||this.phase==='results')this.review.overview(this.sheets,c)
       }
       return
     }

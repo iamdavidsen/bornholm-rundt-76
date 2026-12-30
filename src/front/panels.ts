@@ -10,7 +10,7 @@ import type {Phase} from './controls'
 import type {Entry} from './flights'
 import {arms,kits,loadouts} from './arsenal'
 import {available,operation,status} from './chart'
-import {activity,mission} from './intelligence'
+import {activity,mission,opening} from './intelligence'
 import {situation} from './orders'
 import {longWar,countdown,controlWin} from './victory'
 import {approachSpeed} from './recovery'
@@ -141,7 +141,7 @@ function operationsReport(c:Campaign,side:Side){
   const current=war.command
   const name=current?war.squads[current.squad].name+' · '+(war.squadLift?'Inbound':
     {assist:'Regrouping',advance:'Advancing',guard:'Defending'}[current.mode]):
-    next?'Reforming at '+next.label:'Automatic orders'
+    war.guardedPost?'Holding '+war.guardedPost.name:next?'Reforming at '+next.label:'Automatic orders'
   const h=war.score.control,point=h&&war.points[h.point]
   const lead=h&&point&&!war.score.winner?act('pivot',`${h.side===side?'Defend':'Push'} ${point.label} · ${point.name} <strong>${clock(countdown(war.score,c.time))}</strong>`,'iw-pivot'):
     '<h4 class="iw-minihead">Current squad</h4>'
@@ -196,9 +196,18 @@ export function strategy(v:View){
       legal?q.owner===side?'Allied sector':'With allies':q.owner==='neutral'?'No assault squad':path||'No supply route'
   const chosen=target?'↑':q?.label??'›'
   const transfer=q?.owner===side?'Defend':'Attack'
-  const cta=order?(auto?backup==='call'?'Call squad':backup==='join'?'Join squad':'Regroup':relay?'Secure relay':
+  const continuing=order&&q&&q===c.orderedDestination
+  const cta=continuing?(relay?'Continue relay order':next&&next!==q?'Continue via '+next.label:
+    q.owner===side?'Continue defence':'Continue push'):
+    order?(auto?backup==='call'?'Call squad':backup==='join'?'Join squad':'Regroup':relay?'Secure relay':
     next&&next!==q?'Push via '+next.label:transfer+' '+q.label):air?'Launch':p.ride==='foot'&&p.airdrop?'Drop in':c.started?'Redeploy':'Deploy'
-  const stakes=q&&!relay?c.war.lines.stakes(q,side):undefined
+  const outlook=q&&!relay?c.war.lines.outlook(q,side):undefined
+  const affected=outlook?.sectors.map(p=>p.label).join(', ')
+  const first=!order&&!target&&legal?opening(c,side,q):undefined
+  const subtitle=order&&outlook?
+    (outlook.action==='defend'?'Protect ':outlook.action==='isolate'?'Keep isolated ':
+      outlook.action==='cut'?'Cut off ':'Reconnect ')+affected:
+    first?first.title:q?status(q,side):''
   const isolated=q?.owner===side&&q.supplied===false
   const blocked=order?locked:!legal&&!target
   const alternative=!order&&start?'post-'+start.id:'auto'
@@ -212,11 +221,14 @@ export function strategy(v:View){
     relay&&c.war.points[relay.source[enemy(side)]].base?'Hold the transmitter to pin the enemy near its headquarters.':
     relay?'Secure the transmitter for forward reinforcements and a chance to bring armour up the road.':
     isolated&&next?'Take '+next.label+' to reopen the route to '+q.label+'.':
-    stakes?.restore?'Capture '+q.label+' to reconnect '+stakes.restore+' more sector'+(stakes.restore===1?'':'s')+'.':
-    stakes?.cut?'Neutralise '+q.label+' to cut supply to '+stakes.cut+' other sector'+(stakes.cut===1?'':'s')+'.':
+    outlook?.action==='restore'?'Capture '+q.label+' to reopen supply to '+affected+'.':
+    outlook?.action==='cut'?'Neutralise '+q.label+' to cut supply to '+affected+'.':
+    outlook?.action==='isolate'?'Hold '+q.label+' to keep the enemy cut off at '+affected+'.':
+    outlook?.action==='defend'?'Hold '+q.label+' to keep '+affected+' linked to HQ.':
     !order&&blocked&&start?'Deploy at '+start.label+' and push along the highlighted road.':
     order&&next&&next!==q?'Take '+next.name+' first. Your column will advance as each road opens.':
     decisive?decisive:
+    first?first.instruction:
     push?push.action+' '+push.q.label+' · '+push.q.name+'   /   '+(push.inbound?'Inbound in ':'Time left ')+push.clock:
     order?'Choose a destination. Your squad will push one linked sector at a time.':'Deploy on a filled marker. Gold roads show your next advance.'
   return `<div class="iw-plate"></div>${top(v,order?'Resume':'Teams')}
@@ -242,13 +254,14 @@ export function strategy(v:View){
         <div class="iw-spawn">
           <div class="iw-row-title"><label>${order?'Objective':target&&air?'Launch site':'Insertion'}</label>${act('auto',order?'Regroup':'Front line','iw-link',auto&&!target)}</div>
           <div class="iw-picked"><span style="color:${!target&&q?crest[q.owner]:crest[side]}">${chosen}</span>
-            <div><b>${place}</b><small>${destination}${!target&&q&&!transferHint?' &nbsp;·&nbsp; '+status(q,side):''}</small></div>
+            <div><b>${place}</b><small>${destination}${!target&&q&&!transferHint?' &nbsp;·&nbsp; '+subtitle:''}</small></div>
             ${!target&&area?`<div class="iw-tally" title="Guard and Choir units within 220 m"><em>${area.human}</em><i></i><em>${area.alien}</em></div>`:''}
           </div>
           ${v.warning?`<p class="iw-notice">${v.warning}</p>`:''}
-          ${blocked?confirm(v,alternative,fallback):confirm(v,order?'command':'deploy',cta)}
+          ${blocked?confirm(v,alternative,fallback):confirm(v,continuing?'resume':order?'command':'deploy',cta)}
         </div>
-        ${order?act('resume','Resume without orders '+keycap(v,'M','View'),'iw-link iw-skip'):deploymentKeys(v)}
+        ${!order?deploymentKeys(v):continuing?'<div class="iw-under">Select another marker to change orders</div>':
+          act('resume',(c.war.command||c.war.directive?'Keep current orders ':'Resume without orders ')+keycap(v,'M','View'),'iw-link iw-skip')}
       </section>
     </div>`
 }
@@ -281,16 +294,33 @@ function achievements(c:Campaign){
   const s=c.stats
   return `<div class="iw-recap">${[[s.kills,'Eliminations'],[s.assists,'Assists'],[s.captures,'Captures'],[s.deaths,'Deaths']].map(([v,k])=>`<div><b>${v}</b><span>${k}</span></div>`).join('')}</div>`
 }
+function contribution(c:Campaign){
+  const best=c.history.highlight(c.p.side)
+  if(!best)return ''
+  const {moment:m,seconds}=best
+  const post=c.war.points[m.point]
+  const n=m.cut||m.restored
+  const action=m.kind==='secured'?'Your order at ':m.kind==='capture'?'You captured ':'You neutralised '
+  const result=m.stopped?'Hold broken with '+m.stopped+'s left':n?(m.cut?'Cut off ':'Reconnected ')+n+(n===1?' sector':' sectors'):
+    seconds?'Linked for '+clock(seconds):m.kind==='secured'?'Objective held':''
+  const text=m.kind==='relay'?'You secured a road relay':action+post.name
+  return act('highlight',`<span>★ ${clock(m.time)}</span><b>${text}${result?' <small>'+result+'</small>':''}</b>${arrow}`,
+    'iw-highlight',undefined,'Review '+clock(m.time)+' · '+text+(result?' · '+result:''))
+}
 export function breakroom(v:View){
   const {c}=v
   const victory=v.phase==='results',won=c.war.score.winner===c.p.side
   return `<div class="iw-shadow iw-deep"></div>
     <section class="iw-respite">
+      <div class="iw-standing">
       <div class="iw-over">${ticks} ${faction[c.p.side]} <i></i> ${clock(c.time)} ${longWar(c.war.score)?'<i></i> Campaign':''}</div>
       <h2>${victory?won?'Victory':'Defeat':'Paused'}</h2>
       ${victory&&v.subtitle?`<q class="iw-comm">${v.subtitle}</q>`:''}
       ${numbers(c)}${achievements(c)}
       <div class="iw-earned"><strong>${c.level}</strong> ${Math.floor(c.stats.points).toLocaleString('en-GB')} XP <i></i> Best streak ${c.stats.longest}</div>
+      ${contribution(c)}
+      </div>
+      <div class="iw-decisions">
       ${victory?`<p>${faction[c.war.score.winner!]} ${controlWin(c.war.score)?'held nine linked sectors for 90 seconds.':'took Bornholm.'} Keep playing with scoring complete, or start a new battle.</p>
         ${confirm(v,'continue','Keep playing')}
         ${act('new','New battle','iw-wide')}`:
@@ -300,7 +330,15 @@ export function breakroom(v:View){
       ${act('history','Battle history '+keycap(v,'H'),'iw-wide')}
       ${act('exit','Return to racing '+arrow,'iw-link iw-home')}
       <p class="iw-notice">${v.saved?'Checkpoint saved. Return at deployment.':'Checkpoint unavailable on this device.'}</p>
-    </section>`
+      </div>
+    </section>
+    <aside class="iw-overview" aria-label="Island control">
+      <div class="iw-over">${ticks}<span></span><b></b></div>
+      <div class="iw-record-map"><canvas aria-label="Supplied territory on Bornholm"></canvas></div>
+      <div class="iw-control-key"></div>
+      <button type="button" class="iw-tape" data-iw="timeline" aria-label="Review linked sectors over time"><canvas class="iw-balance"></canvas><i></i></button>
+      <div class="iw-scale"></div>
+    </aside>`
 }
 export function help(v:View){
   const tab=v.help
@@ -319,11 +357,11 @@ export function help(v:View){
       <h4 class="iw-minihead">Join a fight</h4>
       <p>Choose <strong>Front line</strong> or deploy at a filled marker. Neutral flags and road relays need friendly troops in position. On foot, face open ground within supply range and ${drop} for a vehicle drop.</p>
       <h4 class="iw-minihead">Give orders</h4>
-      <p>${orders}, choose a sector and ${send}. If it’s locked, your squad follows the <strong>gold arrows</strong> to the first reachable flag and advances as each road opens.</p>
+      <p>${orders}, choose a sector and ${send}. If it’s behind enemy lines, your squad follows the <strong>gold arrows</strong> to the first reachable flag and advances as each road opens. Pins marked <strong>−</strong>, <strong>+</strong> or <strong>!</strong> show which sectors you can isolate, reconnect or protect.</p>
       <h4 class="iw-minihead">Cut the supply line</h4>
       <p>Capture flags next to a supplied sector by holding the circle on foot or in a ground vehicle. When you neutralise a junction, sectors with no other route to HQ lose income, deployment and resupply until reconnected.</p>
       <h4 class="iw-minihead">Secure road relays</h4>
-      <p>Hold the <strong>diamond</strong> to shorten reinforcement flights and bring up available armour. Relays move with the front. Only sectors earn team points.</p>
+      <p>Crews dismount to take a <strong>diamond</strong>, then push on. Holding one shortens reinforcement flights and can bring up armour. Drones need a ground crew to secure it. Only sectors score.</p>
       ${end}`
   }
   const bindings=tab==='foot'?[

@@ -1,7 +1,7 @@
 import type {Survey} from './chart'
 import {controlWin} from './victory'
 import type {Campaign} from './gameplay'
-import {income,past,type Moment} from './history'
+import {income,past,momentAt,type Moment} from './history'
 import {faction,crest} from './sides'
 import {act,badge,arrow,ticks,clock} from './insignia'
 import {clamp} from '../math'
@@ -16,6 +16,7 @@ function describe(c:Campaign,m:Moment,previous?:Moment){
   const count=affected.length===number&&number<3?affected.map(p=>p.name).join(' and '):
     number+(number===1?' sector':' sectors')
   const hint=m.cut?count+' lost supply.':m.restored?count+' regained supply.':''
+  if(m.stopped)return [q?.name??'Hold broken',(m.personal?'You':team)+' broke the hold with '+m.stopped+'s left. '+hint]
   const move=m.kind==='capture'?'captured':'neutralised'
   switch(m.kind){
     case 'start':return ['First contact','Both sides are advancing on Rø, Almindingen and Aakirkeby.']
@@ -44,14 +45,88 @@ export class BattleReview {
   private playing=false
   private root?:HTMLElement
   private c?:Campaign
+  private cursor?:number
+  scrub?:(step:number)=>void
   constructor(private survey:Survey){}
-  open(c:Campaign){
+  /** A time-scaled strip makes a long hold distinguishable from a
+   * rapid exchange of flags. The full history steps through each event. */
+  overview(root:HTMLElement,c:Campaign){
+    this.scrub=undefined
+    const sheet=root.querySelector<HTMLElement>('.iw-overview')
+    if(!sheet?.clientWidth)return
+    const slot=(s:string)=>sheet.querySelector<HTMLElement>(s)!
+    const series=c.history.series(),last=series.at(-1)!,start=series[0].time
+    const total=last.time-start
+    const bar=slot('.iw-tape'),mark=slot('.iw-tape i')
+    const personal=series.some(m=>m.personal)
+    slot('.iw-scale').innerHTML=`<span>${clock(start)}</span><b>${personal?'★ Your actions   ·   ':''}← → Select a moment</b><span>${clock(last.time)}</span>`
+    const draw=(at?:number)=>{
+      this.cursor=at
+      const m=at===undefined?last:series[at]
+      const focus=at===undefined?(c.war.score.winner?c.war.score.control?.point??-1:c.waypoint?.id??-1):m.point
+      const post=c.war.post(focus)
+      slot('.iw-over span').textContent=at===undefined?c.war.score.winner?'Final front':'Front line':clock(m.time)
+      slot('.iw-over b').textContent=at!==undefined?describe(c,m,series[at-1])[0]:
+        post?(post.id>=c.war.points.length?'◆':post.label)+'  ·  '+post.name:''
+      slot('.iw-control-key').innerHTML=`<b>${income(m,'human')} Guard</b><span>Linked sectors</span><b>${income(m,'alien')} Choir</b>`
+      const relay=m.kind==='relay'&&at!==undefined?m:post&&'source' in post?post:undefined
+      this.survey.history(slot('.iw-record-map'),c,past(c.war.points,m),focus,relay)
+    }
+    draw()
+    this.scrub=step=>{
+      if(!step){
+        if(this.cursor!==undefined)draw()
+        return
+      }
+      const at=clamp((this.cursor??(step<0?series.length-1:-1))+step,0,series.length-1)
+      const f=total?(series[at].time-start)/total:0
+      mark.style.left=Math.min(bar.clientWidth-2,bar.clientWidth*f)+'px'
+      draw(at)
+    }
+    const point=(e:MouseEvent)=>{
+      const box=bar.getBoundingClientRect()
+      const f=clamp((e.clientX-box.x)/box.width,0,1)
+      const at=momentAt(series,f,box.width)
+      mark.style.left=Math.min(box.width-2,f*box.width)+'px'
+      if(at!==this.cursor)draw(at)
+    }
+    bar.onpointermove=bar.onpointerdown=point
+    // A touch release can dispatch pointerleave before click.
+    bar.onclick=e=>{if(e.detail)point(e)}
+    bar.onpointerleave=()=>{if(sheet.isConnected&&this.cursor!==undefined)draw()}
+    const canvas=sheet.querySelector<HTMLCanvasElement>('.iw-balance')!
+    const dpr=clamp(devicePixelRatio,1,2),ctx=canvas.getContext('2d')!
+    const w=canvas.width=Math.max(1,Math.round(canvas.clientWidth*dpr))
+    const h=canvas.height=Math.max(1,Math.round(canvas.clientHeight*dpr))
+    const x=(m:Moment)=>total?Math.round(w*(m.time-start)/total):0
+    const step=h/c.war.points.length
+    for(let i=0;i<series.length;i++){
+      const m=series[i],left=x(m),width=(i+1<series.length?x(series[i+1]):w)-left
+      ctx.fillStyle=crest.human
+      ctx.fillRect(left,0,width,step*income(m,'human'))
+      ctx.fillStyle=crest.alien
+      ctx.fillRect(left,h,width,-step*income(m,'alien'))
+    }
+    ctx.fillStyle='#06142130'
+    for(let row=1;row<c.war.points.length;row++)ctx.fillRect(0,Math.round(row*step),w,1)
+    for(const m of series)if(m.personal){
+      const offset=clamp(x(m),2*dpr,w-2*dpr)
+      ctx.fillStyle='#071d28ba'
+      ctx.fillRect(offset-2*dpr,0,4*dpr,h)
+      ctx.fillStyle='#ffda8d'
+      ctx.fillRect(offset-dpr,0,2*dpr,h)
+    }
+  }
+  open(c:Campaign,mode:'history'|'highlight'|'timeline'='history'){
     this.c=c
     this.series=c.history.series()
-    this.index=this.series.length-1
+    const index=mode==='timeline'?this.cursor:mode==='highlight'?c.history.highlight(c.p.side)?.index:undefined
+    this.index=index??this.series.length-1
+    this.scrub=this.cursor=undefined
     this.playing=false
   }
   close(){
+    this.scrub=this.cursor=undefined
     this.c=this.root=undefined
     this.series=[]
     this.playing=false

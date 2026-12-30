@@ -1,10 +1,12 @@
 import {test} from 'node:test'
 import {strict as assert} from 'node:assert'
 import {distSq} from '../src/math'
+import {project} from '../src/race/line'
 import {Battle,type BattlePlayer,type Side} from '../src/front/battle'
 import {Campaign} from '../src/front/gameplay'
 import {still} from '../src/front/sides'
-import {mission} from '../src/front/intelligence'
+import {mission,opening} from '../src/front/intelligence'
+import {columns} from '../src/front/columns'
 import {Approach,driveLine} from '../src/front/navigator'
 import {alive,enemy,sign} from '../src/front/armature'
 import {district,border,headquarters,linked,openTo} from '../src/front/lines'
@@ -25,6 +27,166 @@ function solo(b:Battle){
 }
 const boots=(at:{x:number;y:number;z:number},side:Side):BattlePlayer=>({
   x:at.x,y:at.y,z:at.z,heading:0,ride:'foot',side,hp:100,invulnerable:true
+})
+
+test('displaced garrisons reopen the roads and only the home guard stays at HQ',()=>{
+  for(const side of sides){
+    const b=make(),base=b.points[headquarters(side)]
+    const guards=b.squads.filter(g=>g.side===side&&!g.mobile)
+    const home=guards.filter(g=>g.point===base.id),field=guards.filter(g=>g.point!==base.id)
+    assert.equal(home.reduce((n,g)=>n+g.alive,0),8)
+    for(const q of b.points)if(!q.base)occupy(b,q.id,enemy(side))
+    // No linked towns remain. Field crews must make a real sortie
+    // instead of silently turning into additional permanent HQ units.
+    for(const g of guards){
+      g.alive=0
+      for(const i of g.members){b.units[i].hp=0;b.units[i].state='dead'}
+      b['send'](g)
+      assert.equal(g.from,base.id)
+      assert.equal(g.point===base.id,home.includes(g))
+      if(field.includes(g))assert.ok(base.links.includes(g.point))
+      assert.equal(b.drops.at(-1)?.squad,g.id)
+    }
+    const town=base.links[0]
+    occupy(b,town,side)
+    b.drops.length=0
+    // A heavily occupied post can have a lower defence priority
+    // than HQ. A reserve guard must still go to the post.
+    b.points[town][side]=50
+    for(const g of field){
+      b['send'](g)
+      assert.equal(g.point,town)
+    }
+  }
+})
+
+test('old saves release surplus HQ guards on the roads without moving their feet or changing their role',()=>{
+  for(const side of sides){
+    const b=make(),base=b.points[headquarters(side)]
+    const home=b.squads.filter(g=>g.side===side&&!g.mobile&&g.point===base.id)
+    const squad=b.squads.find(g=>g.side===side&&!g.mobile&&g.point!==base.id)!
+    squad.from=squad.point=base.id
+    b['deploy'](squad,0)
+    b['assign']()
+    const c=make()
+    assert.ok(c.restore(json(b.snapshot())))
+    const g=c.squads[squad.id]
+    const positions=()=>g.members.map(i=>[c.units[i].x,c.units[i].z])
+    const before=positions()
+    c.time=40;g.arrived=1;g.reconsider=0
+    c['assign']()
+    assert.equal(g.mobile,false)
+    assert.equal(g.order,'advance')
+    assert.equal(g.from,base.id)
+    assert.ok(base.links.includes(g.point))
+    assert.deepEqual(positions(),before)
+    for(const crew of home)assert.equal(c.squads[crew.id].point,base.id)
+  }
+})
+
+test('both sides land on their own shoulder of D–H without opening the airfield to enemy patrols',()=>{
+  const b=make()
+  for(const i of [5,6])occupy(b,i,'human')
+  occupy(b,7,'alien')
+  b.bridges.refresh(0)
+  const q=b.bridges.between(3,7)!
+  assert.ok(q)
+  assert.equal(district(b.points,q).base,'human')
+  assert.equal(b.inRange('alien',q),false)
+  assert.equal(b['airPatrol']({side:'alien',destination:q.stage.alien,approach:0,seconds:10,sweep:q}),undefined)
+  for(const side of sides){
+    b['contest'](q,side)
+    const flight=b.drops.find(f=>f.side===side)
+    assert.ok(flight?.sweep)
+    assert.equal(flight.launch,q.source[side])
+    assert.equal(district(b.points,flight.destination).id,q.source[side])
+    assert.equal(distSq(flight.sweep,q),0)
+    assert.ok(distSq(flight.destination,q)>50**2)
+  }
+  assert.equal(b.canSpawn('alien',3),false)
+  assert.ok(!openTo(b.points[3],'alien'))
+  // The town is still a valid attack, but the patrol lost its depot.
+  occupy(b,7,'neutral')
+  assert.ok(openTo(b.points[7],'alien'))
+  b['transit']()
+  assert.deepEqual(b.drops.map(d=>d.side),['human'])
+})
+
+test('an order at a border mast brings the finite relief flight from the right post on either side',()=>{
+  for(const side of sides){
+    const b=make()
+    for(const i of [5,6])occupy(b,i,'human')
+    occupy(b,7,'alien')
+    b.bridges.refresh(0)
+    const q=b.bridges.between(3,7)!
+    const p=boots(b.points[headquarters(side)],side)
+    b.update(0,p)
+    assert.ok(b.order(q.id))
+    const f=b.reliefFlight
+    assert.ok(f?.sweep)
+    assert.equal(f.launch,q.source[side])
+    assert.equal(distSq(f.sweep,q),0)
+    assert.equal(distSq(f.destination,q.stage[side]),0)
+    assert.equal(distSq(f.origin,b.points[q.source[side]]),0)
+    const c=make()
+    assert.ok(c.restore(json(b.snapshot())))
+    assert.equal(c.reliefFlight?.launch,q.source[side])
+  }
+})
+
+test('armoured crews dismount and capture a relay on the way, then resume the same route',()=>{
+  for(const side of sides){
+    const b=make()
+    occupy(b,5,'human')
+    b.bridges.refresh(0)
+    const q=b.crossings.find(v=>!v.links.some(k=>b.points[k].base))!
+    const g=b.squads.find(v=>v.side===side&&v.mobile&&v.transport>=0&&v.alive)!
+    solo(b)
+    g.from=q.source[side];g.point=q.source[enemy(side)]
+    const path=b.land.path(g.from,g.point)
+    const mark=project(path,q.x,q.z,0,Infinity).s
+    b['deploy'](g,path.at(-1)!.s-mark+92)
+    b['assign']()
+    const route=[g.from,g.point]
+    assert.equal(b['station'](g),q)
+    g.escort=true
+    assert.equal(b['station'](g),undefined)
+    g.escort=false
+    b.command={squad:g.id,point:g.point,side,mode:'advance',until:80}
+    assert.equal(b['station'](g),undefined)
+    b.command=undefined
+    const p={...boots(b.points[headquarters(side)],side),airborne:true}
+    b.update(2,p)
+    assert.ok(g.members.some(i=>!b.units[i].vehicle&&alive(b.units[i])),'crew dismounted')
+    b.update(32,p)
+    assert.equal(q.owner,side)
+    assert.equal(b['station'](g),undefined)
+    assert.deepEqual([g.from,g.point],route)
+    assert.ok(b.units[g.transport].routeS>mark+28,'column pushed beyond the mast')
+  }
+})
+
+test('drones contest a transmitter but need ground support to secure it',()=>{
+  const b=make()
+  occupy(b,5,'human')
+  b.bridges.refresh(0)
+  const q=b.crossings[0]
+  const at={x:q.x,y:q.y,z:q.z}
+  const actors=(kind:'drone'|'hunter'|'rifle')=>b.units.filter(u=>u.kind===kind&&alive(u)).slice(0,2).map(u=>({...u,...at}))
+  const drones=actors('drone')
+  assert.equal(drones.length,2)
+  const guard=actors('rifle')[0],hunter=actors('hunter')[0]
+  b.bridges.hold(q,12,12,drones,undefined)
+  assert.equal(q.capture,0)
+  assert.equal(q.alien,2)
+  b.bridges.hold(q,12,24,[...drones,guard],undefined)
+  assert.ok(q.contested)
+  assert.equal(q.capture,0)
+  b.bridges.hold(q,12,36,[...drones,hunter],undefined)
+  assert.equal(q.owner,'alien')
+  q.capture=0;q.owner='neutral'
+  b.bridges.hold(q,12,48,drones,boots(at,'alien'))
+  assert.equal(q.owner,'alien')
 })
 
 test('the first line has three shared sectors and every opening column has a real supply source',()=>{
@@ -54,6 +216,46 @@ test('the first line has three shared sectors and every opening column has a rea
   }
 })
 
+test('both sides commit available reserves when a supply junction comes under attack',()=>{
+  for(const side of sides){
+    const b=make()
+    solo(b)
+    // Rønne links the north-west to Guard HQ. Choir-held Rø links
+    // Hammershus and Hasle to the east. Both have a route for relief.
+    const layout=side==='human'?'HHHHHAAAAAAAA':'AAHHHAAAAAAAA'
+    for(const [id,m] of Array.from(layout).entries())occupy(b,id,m==='H'?'human':'alien')
+    const q=b.points[side==='human'?2:5]
+    assert.ok(b.lines.stakes(q,enemy(side)).cut>=2)
+    b.bridges.refresh(0)
+    for(const mast of b.crossings)mast.next.human=mast.next.alien=60
+    const pilots=b['reserves'].filter(g=>g.side===side).slice(0,4)
+    for(const g of pilots.slice(0,2))g.readyAt=0
+    const p=boots(q,enemy(side))
+    q.capture=sign(side)*.966
+    b.update(.25,p)
+    assert.ok(!b.drops.length,'keep two patrols in reserve')
+    for(const g of pilots)g.readyAt=0
+    q.capture=sign(side)*.966
+    b.update(.25,p)
+    assert.equal(b.drops.length,1)
+    const flight=b.drops[0]
+    assert.equal(flight.side,side)
+    assert.equal(flight.point,q.id)
+    assert.equal(flight.launch,b.lines.convoy(side,q.id,headquarters(side))![1])
+    assert.equal(distSq(q,flight.sweep!),0)
+    assert.ok(distSq(q,flight.destination)>(q.radius+15)**2)
+    assert.ok(b.events.some(e=>e.kind==='rally'&&e.point===q.id&&e.weapon==='reserve'))
+    q.capture=sign(side)*.966
+    b.update(.25,p)
+    assert.equal(b.drops.length,1,'avoid duplicates while a shuttle is inbound')
+    assert.ok(b.squads[flight.squad].members.every(i=>b.units[i].hp<=0))
+    p.hp=0
+    b.update(7,p)
+    assert.ok(b.squads[flight.squad].members.every(i=>alive(b.units[i])))
+    assert.ok(b.events.some(e=>e.kind==='reinforce'&&e.point===q.id))
+  }
+})
+
 test('a lone player behind the line cannot seize a capital or back-cap a disconnected sector',()=>{
   for(const side of sides){
     const b=make()
@@ -79,6 +281,10 @@ test('neutralising Rønne cuts three more Guard sectors and retaking it restores
   occupy(b,6,'alien')
   const road=b.points[2]
   assert.deepEqual(b.lines.stakes(road,'alien'),{cut:3,restore:0})
+  assert.equal(b.lines.outlook(road,'alien')?.action,'cut')
+  assert.equal(b.lines.outlook(road,'human')?.action,'defend')
+  assert.equal(b.lines.outlook(road,'alien')?.labels,'A · B · E')
+  assert.deepEqual(b.lines.outlook(road,'human')?.sectors.map(q=>q.id),[0,1,4])
   road.capture=.01
   b.update(.25,boots(road,'alien'))
   assert.equal(road.owner,'neutral')
@@ -94,12 +300,33 @@ test('neutralising Rønne cuts three more Guard sectors and retaking it restores
   }
   assert.deepEqual(b.lines.route('human',0),[3,2,1,0])
   assert.deepEqual(b.lines.stakes(road,'human'),{cut:0,restore:3})
+  assert.equal(b.lines.outlook(road,'human')?.action,'restore')
+  assert.equal(b.lines.outlook(road,'human')?.labels,'A · B · E')
+  assert.equal(b.lines.outlook(road,'alien'),undefined)
   road.capture=.99
   b.update(.25,boots(road,'human'))
   assert.equal(b.lines.income('human'),5)
   assert.equal(b.score.human,1.5)
   assert.equal(b.events.find(e=>e.kind==='capture')?.restored,3)
   assert.ok([0,1,4].every(id=>b.canSpawn('human',id)))
+  occupy(b,6,'human')
+  assert.equal(b.lines.outlook(road,'human'),undefined)
+  assert.equal(b.lines.outlook(road,'alien'),undefined)
+})
+
+test('holding Aakirkeby keeps enemy Dueodde cut off even if every ally has another supply road',()=>{
+  const b=make()
+  occupy(b,5,'human')
+  occupy(b,6,'alien')
+  occupy(b,7,'human')
+  occupy(b,11,'neutral')
+  const h=b.points[7],m=b.points[12]
+  assert.deepEqual(b.lines.stakes(h,'alien'),{cut:0,restore:1})
+  assert.equal(b.lines.outlook(h,'human')?.action,'isolate')
+  assert.equal(b.lines.outlook(h,'alien')?.action,'restore')
+  assert.deepEqual(b.lines.outlook(h,'human')?.sectors,[m])
+  occupy(b,11,'alien')
+  assert.equal(b.lines.outlook(h,'human'),undefined)
 })
 
 test('a second route keeps the defence connected and route planning never crosses the opposing HQ',()=>{
@@ -203,7 +430,9 @@ test('both ground teams deploy on the supplied side of a live road battle and th
     const c=new Campaign(island,net,obstacles),b=c.war
     occupy(b,5,'human')
     const p=boots(b.points[10],'human');p.hp=0
-    b.update(12,p)
+    // A passing road column may take F–I before its opposing patrol
+    // lands. Wait for a genuine opening on the player's own shoulder.
+    for(let i=0;i<60&&!b.crossings.some(v=>b.canSpawn(side,v.id));i++)b.update(1,p)
     const relay=b.crossings.find(v=>b.canSpawn(side,v.id))
     assert.ok(relay)
     c.deploy({side,point:relay.id,ride:'foot',kit:'line'})
@@ -277,6 +506,27 @@ test('automatic return follows the open campaign link and explicit rear deployme
     assert.notEqual(c.waypoint?.id,target.id)
     assert.equal(w.priority(side),target)
   }
+})
+
+test('deployment roles match the physical vanguard on all six approaches, then give way to the live front',()=>{
+  const b=make()
+  const pairings=new Set<string>()
+  for(let seed=76;seed<112;seed++){
+    const vanguard=columns(b.land,seed).filter(g=>g.wing==='vanguard')
+    const pair=sides.map(side=>{
+      const sorted=vanguard.filter(g=>g.side===side).sort((a,b)=>a.distance-b.distance)
+      const titles=sorted.map(g=>opening({seed,started:false},side,b.points[g.point])?.title)
+      assert.deepEqual(titles,['Main push','Flank','Intercept'])
+      for(const post of b.points){
+        assert.equal(opening({seed,started:true},side,post),undefined)
+        if(post.owner!=='neutral')assert.equal(opening({seed,started:false},side,post),undefined)
+      }
+      return sorted.map(g=>g.point)
+    })
+    assert.deepEqual(pair[0],pair[1].slice().reverse())
+    pairings.add(pair[0].join(''))
+  }
+  assert.equal(pairings.size,6)
 })
 
 test('new battles rotate through all three active opening engagements',()=>{

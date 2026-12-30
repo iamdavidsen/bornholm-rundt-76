@@ -71,6 +71,9 @@ export interface Architecture {
   group: THREE.Group
   /** Draw the curtains at a single mapped address, including its far façade. */
   shutter?(address: number, closed: boolean): void
+  /** Apply or remove a temporary surface treatment to houses and shops. */
+  streetLayer?(coat?: (base: THREE.MeshStandardNodeMaterial) => THREE.MeshStandardNodeMaterial): void
+  wear?(address: number, level: number): void
   /** Fog fully obscures objects at the horizon, measured in metres. */
   update(camera: THREE.Camera, elapsedSeconds: number, distanceScale?: number, horizon?: number): void
   dispose(): void
@@ -110,6 +113,7 @@ interface Instance {
   factor: number
   rooms: number
   closed?: boolean
+  wear?: number
   phase: number
   near: boolean
   concealed?: number
@@ -169,7 +173,9 @@ async function atlas(): Promise<THREE.MeshStandardNodeMaterial> {
   material.emissiveNode = materialEmissive.add(vec3(1.45,.64,.20).mul(lit))
   // Enamel.r holds the inverse wall mask on both detail levels. Preserve
   // the glass, hand-painted signs, gutters and shutters across a colour change.
-  material.colorNode = materialColor.rgb.mul(mix(wash.rgb,vec3(1),texture(orm).r))
+  // The signs of two non-negative pigments carry a temporary surface
+  // state. Leave the eight vertex buffers and the room channel intact.
+  material.colorNode = materialColor.rgb.mul(mix(wash.rgb.abs(),vec3(1),texture(orm).r))
   material.addEventListener('dispose',()=>rooms.dispose())
   // A row can represent a different house after a frustum or detail change.
   // Project static masonry through the prior camera from its real position.
@@ -182,12 +188,17 @@ function push(batch: Batch, item: Instance, matrix: THREE.Matrix4, moving: boole
   const slot = batch.count++
   // -1 is the unused slot. A shutter change invalidates both detail
   // caches, even if the same building returns to its former row.
-  const key = item.closed ? -2 - item.id : item.id
+  const wear = item.wear ?? 0
+  const row = item.id * 4 + wear
+  const key = item.closed ? -2 - row : row
   const changed = batch.slots[slot] !== key
   if (changed) {
     batch.slots[slot] = key
     batch.mesh.setColorAt(slot, item.tint)
-    batch.limewash.setXYZW(slot,item.wash.r,item.wash.g,item.wash.b,item.closed ? 0 : item.rooms)
+    const soot = 1 - wear * .113
+    const { r, g, b } = item.wash
+    batch.limewash.setXYZW(slot,wear & 1 ? -Math.max(.00001,r)*soot : r*soot,
+      wear & 2 ? -Math.max(.00001,g)*soot : g*soot,b*soot,item.closed || wear >= 2 ? 0 : item.rooms)
     batch.colours = true
   }
   if (changed || moving) {
@@ -236,6 +247,7 @@ export async function loadArchitecture(
   loader.register(() => ({ name: 'BornholmSurfaces', loadMaterial: () => shared }))
   const batches: Batch[] = []
   const shells: Batch[] = []
+  const streets: THREE.InstancedMesh[] = []
   const models = new Map<ArchitectureName, Model>()
   const pack = compressedSite ? binary(base+'blocks.bin.gz').then(buildings) : undefined
   const [material, loaded] = await Promise.all([
@@ -261,6 +273,7 @@ export async function loadArchitecture(
       const src = data.scenes[near ? 0 : 1].getObjectByName(key)
       if (!(src instanceof THREE.Mesh)) throw new Error('Missing ' + name + '/' + key)
       const mesh = new THREE.InstancedMesh(src.geometry, near && shop ? street : material, count)
+      if (near && shop) streets.push(mesh)
       mesh.name = name + ' • ' + key
       mesh.count = 0
       mesh.visible = false
@@ -454,6 +467,13 @@ export async function loadArchitecture(
   function shutter(address: number, closed: boolean) {
     addresses[address].closed = closed
   }
-  return { group, shutter, update, dispose }
+  function wear(address: number, level: number) {
+    addresses[address].wear = level
+  }
+  function streetLayer(coat?: (base: THREE.MeshStandardNodeMaterial) => THREE.MeshStandardNodeMaterial) {
+    const surface = coat ? coat(street) : street
+    for (const mesh of streets) mesh.material = surface
+  }
+  return { group, shutter, wear, streetLayer, update, dispose }
 }
 

@@ -11,7 +11,7 @@ import {stations} from '../race/airspace'
 import {carrier,frigate,destroyer,shipMark} from '../world/flotilla'
 import {sections} from './deck'
 import {act,shape} from './insignia'
-import {activity} from './intelligence'
+import {activity,opening} from './intelligence'
 
 type Pen=CanvasRenderingContext2D
 const {min,max,cos,sin,abs}=Math
@@ -359,6 +359,7 @@ export class Survey {
     const {g,k,w,h}=map
     // Indicate the intensity on both approaches, not just boots already
     // inside the capture radius. Keep the centre clear for the map pins.
+    const impact=active&&c.war.lines.outlook(active,side)
     const areas=points.map(a=>activity(c.war,a))
     for(const a of points){
       const key=!c.war.score.winner&&c.war.score.control?.point===a.id
@@ -416,15 +417,24 @@ export class Survey {
     el.innerHTML=points.map(q=>{
       const pos=this.loc(q),held=available(c,side,q)
       const owner=faction[q.owner],pick=q.id===focus
-      const pe=!tiny,align=pos.x>w*.71||q.id===4||q.id===1||q.id===3&&pos.x>158||q.id===5||q.id===12
+      const pe=!tiny,align=tiny&&q.id===6||pos.x>w*.71||q.id===4||q.id===1||q.id===3&&pos.x>158||q.id===5||q.id===12
       const base=pe&&q.id===(side==='human'?3:10)&&(!orders||c.apron.stands[side==='human'?0:2].available)
       const plane=base?shape(side==='human'?'jet':'fighter'):''
       const sector=areas[q.id],hot=!!(sector.human&&sector.alien)
       const name=q.id===3&&pos.x<=158?'Airfield':q.name
-      const label=pe?`<span class="iw-pin-name${align?' west':''}">${q.base?'HQ · ':q.owner!=='neutral'&&!q.supplied?'× ':''}${name}${plane}${hot?' <i class="iw-force">'+(sector.human+sector.alien)+'</i>':''}</span>`:''
-      const pin=act('post-'+q.id,`<b>${q.label}</b>${label}`,
+      const first=opening(c,side,q)
+      const compact=tiny&&first&&w>=322&&h>=187
+      const task=first?`<small class="iw-front-task" style="--column:${crest[first.tone]}">${first.title}</small>`:''
+      const label=pe?`<span class="iw-pin-name${align?' west':''}">${q.base?'HQ · ':q.owner!=='neutral'&&!q.supplied?'× ':''}${name}${plane}${hot?' <i class="iw-force">'+(sector.human+sector.alien)+'</i>':''}${task}</span>`:
+        compact?`<span class="iw-pin-name iw-post-task${align?' west':''}">${task}</span>`:''
+      const change=impact?.sectors.includes(q)?impact.action:undefined
+      const symbol=change==='defend'?'!':change==='restore'?'+':'−'
+      const effect=change==='defend'?'Supply at risk':change==='isolate'?'Enemy would stay cut off':
+        change==='cut'?'Would lose supply':'Would reconnect'
+      const tag=change?`<span class="iw-link-effect ${change}" aria-hidden="true">${symbol}</span>`:''
+      const pin=act('post-'+q.id,`<b>${q.label}</b>${label}${tag}`,
         'iw-pin'+(held||orders&&openTo(q,side)?' available':'')+(q.contested?' hot':'')+(q.base?' iw-hq':''),pick,
-        q.name+' · '+owner+' · '+status(q,side)+(held?' · Deployable':'')+' · '+sector.human+' Guard, '+sector.alien+' Choir within 220 m')
+        q.name+' · '+owner+' · '+status(q,side)+(first?' · '+first.title:'')+(change?' · '+effect:'')+(held?' · Deployable':'')+' · '+sector.human+' Guard, '+sector.alien+' Choir within 220 m')
       return `<span class="iw-post" style="--post:${crest[q.owner]};left:${pos.x.toFixed(2)}px;top:${pos.y.toFixed(2)}px">${pin}</span>`
     }).join('')
     for(const q of c.war.crossings){

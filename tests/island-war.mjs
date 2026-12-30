@@ -326,6 +326,14 @@ try{
   await pad(1);assert.equal((await read()).phase,'map')
   await pad(1);await phase('play')
   await pad(9);await phase('pause')
+  if(await page.locator('.iw-tape').isVisible()){
+    await pad(14)
+    await until(()=>window.game.front.focusItem==='timeline')
+    const at=await page.evaluate(()=>window.game.front.review.cursor)
+    await pad(0);await phase('history')
+    assert.equal(await page.evaluate(()=>window.game.front.review.index),at)
+    await pad(1);await phase('pause')
+  }
   await pad(12)
   await until(()=>window.game.front.focusItem==='exit')
   await pad(0,320)

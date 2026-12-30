@@ -4,7 +4,7 @@ import type {Battle} from './battle'
 import type {BattlePlayer,BattlePoint,Crossing,Side} from './battleTypes'
 import type {Actor} from './combat'
 import {alive,enemy} from './armature'
-import {linked,openTo} from './lines'
+import {headquarters,linked,openTo} from './lines'
 import {bearing} from './movement'
 
 /** Rejoin the current link after a death. A different road to the same
@@ -64,10 +64,10 @@ export function detachment(w:Battle,side:Side,at:XYZ,post?:BattlePoint){
 /** An order can draw one finite reserve fireteam per link. The flight
  * takes off at a supplied junction and lands on the approach, never
  * inside a capture zone. The player can see and intercept it in transit. */
-export function approach(w:Battle,side:Side,q:BattlePoint,relay:Crossing|undefined,v:BattlePlayer|undefined){
+export function approach(w:Battle,side:Side,q:BattlePoint,relay:Crossing|undefined,v:BattlePlayer|undefined,watch=false){
   if(q.base&&!relay||!openTo(q,side)||!relay&&linked(q,side)&&!q[enemy(side)])return
   const source=relay?.source[side]??(q.owner===side?
-    q.links.find(i=>linked(w.points[i],side)):w.lines.route(side,q.id)[0])
+    w.lines.convoy(side,q.id,headquarters(side))?.[1]:w.lines.route(side,q.id)[0])
   if(source===undefined||!linked(w.points[source],side))return
   const road=relay??w.bridges.between(source,q.id)
   const target=road&&road.owner!==side?road:q
@@ -77,7 +77,7 @@ export function approach(w:Battle,side:Side,q:BattlePoint,relay:Crossing|undefin
   const angle=bearing(target,at)
   for(const delta of [0,.38,-.38,.69,-.69,1.04,-1.04]){
     const h=angle+delta
-    const site=target===road?road.stage[side]:w.land.stand(target,q.radius+31,h,1.2,h+Math.PI)
+    const site=target===road?road.stage[side]:w.land.stand(target,q.radius+(watch?17:31),h,1.2,h+Math.PI)
     const span=distSq(site,target)
     if(span<(target.radius+15)**2||span>114**2||!w.land.open(site.x,site.z,1.12)||
         v&&v.hp>0&&distSq(site,v)<29**2||
@@ -86,7 +86,7 @@ export function approach(w:Battle,side:Side,q:BattlePoint,relay:Crossing|undefin
     const destination={x:site.x,y:site.y,z:site.z},sweep={x:target.x,y:target.y,z:target.z}
     const origin={x:at.x,y:at.y+147,z:at.z}
     const seconds=4.5+Math.sqrt(distSq(origin,site))/(road?.owner===side?248:211)
-    return {side,source,origin,seconds,destination,approach:bearing(site,target),sweep}
+    return {side,source,origin,seconds,destination,approach:bearing(site,target),sweep,relay:target===road?road:undefined}
   }
 }
 
