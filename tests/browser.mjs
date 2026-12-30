@@ -1,6 +1,6 @@
 /** Local integration harness. Extra Chromium flags are test-only, never required in the game. */
 import {chromium} from 'playwright'
-export async function openBrowser({width=1440,height=900,backend='vulkan',deviceScaleFactor=1,headless=true}={}) {
+export async function openBrowser({width=1440,height=900,backend='vulkan',deviceScaleFactor=1,headless=true,hasTouch=false}={}) {
   const args=['--no-first-run','--disable-background-networking','--disable-default-apps','--disable-sync',
               '--disable-component-update','--disable-dev-shm-usage','--disable-renderer-backgrounding',
               '--disable-background-timer-throttling','--disable-backgrounding-occluded-windows']
@@ -12,7 +12,7 @@ export async function openBrowser({width=1440,height=900,backend='vulkan',device
   if(backend==='mesa') args.push('--enable-unsafe-webgpu','--ignore-gpu-blocklist','--use-gl=angle','--use-angle=gl')
   if(backend==='cpu') args.push('--enable-unsafe-webgpu','--enable-unsafe-swiftshader','--use-angle=swiftshader')
   const browser=await chromium.launch({channel:'chromium',headless,args})
-  const page=await browser.newPage({viewport:{width,height},deviceScaleFactor})
+  const page=await browser.newPage({viewport:{width,height},deviceScaleFactor,hasTouch})
   const errors=[]
   page.on('console',m=>{
     if(m.type()==='error')errors.push(m.text())

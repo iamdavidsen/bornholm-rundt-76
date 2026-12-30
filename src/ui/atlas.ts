@@ -266,6 +266,11 @@ export class Atlas {
     this.model=new Model(drive)
     this.miniBase.width=this.miniBase.height=800
   }
+  /** Share the base geography with sectors, leaving all racing markers,
+   * pins, map focus and zoom in their own state. Coordinates are metres. */
+  base(c:Pen,x:number,z:number,width:number,height:number,k:number,near=false){
+    this.model.draw(c,x,z,width,height,k,near)
+  }
   /** Fit the duel between two printed markers. Rotate the map to keep
    * the start at the left of the card. The compass stays true to north.
    * This view has no effect on the player's map, zoom or route. */

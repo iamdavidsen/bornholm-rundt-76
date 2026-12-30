@@ -1,3 +1,4 @@
+import type {FrontMode} from './front/director'
 import {PaintShop} from './ui/paintShop'
 import {paintFor,type Paint} from './paint'
 import {setups,type Setup} from './drive/setups'
@@ -69,9 +70,10 @@ import {IslandClock} from './race/sky'
 import {conditionsSheet,clockFace} from './ui/forecast'
 import {modes, timeText, type Weather} from './world/conditions'
 
-type Menu=Screen|'controls'|'saves'
+type Menu=Screen|'controls'|'saves'|'front'
 const noInput:DriveInput={steer:0,throttle:0,brake:0,handbrake:0}
 export class Game {
+  front?:FrontMode
   readonly drive:Drive
   readonly clock:IslandClock
   readonly cruise:Cruise
@@ -185,6 +187,7 @@ export class Game {
     }
     this.controls.onBlur=()=>{
       this.rumble.stop()
+      if(this.front?.active)return
       if(this.screen==='play')this.action('pause',false)
       if(this.screen==='replay'){this.playback?.blur();this.syncAudio()}
       this.drive.save()
@@ -223,7 +226,7 @@ export class Game {
       if(this.screen==='garage')this.centreCar()
       if(this.screen==='results'&&this.inspecting)this.drawDuel()
     })
-    window.addEventListener('pagehide',()=>{this.rumble.stop();this.drive.save()})
+    window.addEventListener('pagehide',()=>{this.rumble.stop();if(!this.front?.active)this.drive.save()})
     window.addEventListener('pointermove',()=>{
       if(this.screen==='home')this.attract.wake()
       if(this.focused>=0){this.root.querySelector('.focus-ring')?.classList.remove('focus-ring');this.focused=-1}
@@ -239,6 +242,7 @@ export class Game {
     this.audio.radio.configure(o.radio,o.music,active,s==='play'||s==='replay')
   }
   private syncAudio(){
+    if(this.front?.active){this.front.sound();return}
     this.syncRadio()
     const o=this.career.options
     this.audio.setVolume(o.volume)
@@ -294,8 +298,33 @@ export class Game {
     this.drawMap()
     this.focused=-1
   }
+  /** Load the battle bundle only on request. The unmodified road game
+   * stays in memory so returning to the garage needs no page reload. */
+  private async openBattle(pad=false){
+    if(this.front?.active||this.screen!=='home'||this.root.hasAttribute('aria-busy'))return
+    this.root.setAttribute('aria-busy','true')
+    this.audio.cue('confirm')
+    try{
+      const {FrontMode}=await import('./front/director')
+      if(this.screen!=='home')return
+      this.front??=new FrontMode(this,()=>{
+        if(location.hash==='#invasion')history.replaceState(null,'',location.pathname+location.search)
+        this.controls.fromBattle()
+        this.island.setConditions(this.clock.sample())
+        this.screenTo('home',true)
+      })
+      this.screenTo('front',true)
+      this.controls.clear()
+      await this.front.enter(pad)
+    }catch(error){
+      if(this.front?.active){this.onError(error);return}
+      console.warn('Island War unavailable',error)
+      linkNotice('Could not load Island War. Check your connection and try again.')
+    }finally{this.root.removeAttribute('aria-busy')}
+  }
   private openLink(){
     if(!['home','map'].includes(this.screen)||this.drive.session||this.drive.trial)return
+    if(this.screen==='home'&&location.hash==='#invasion')return this.openBattle()
     const event=readExhibition(location.hash)
     if(event){
       this.event=this.drive[event]
@@ -446,6 +475,11 @@ export class Game {
     }
     if(screen!=='play')this.rumble.stop()
     if(this.screen!==screen)this.capturing=false
+    if(this.screen!==screen&&(screen==='front'||this.screen==='front')){
+      document.title=screen==='front'?'Island War · Bornholm Rundt ’76':'Bornholm Rundt ’76'
+      this.stage.renderer.domElement.setAttribute('aria-label',screen==='front'?
+        'Island War · Solo battle for Bornholm':'Bornholm Rundt ’76 driving game')
+    }
     this.screen=screen
     this.controls.setPointer(['garage','photo','play'].includes(screen))
     this.controls.lookX=this.controls.lookY=0
@@ -809,7 +843,7 @@ export class Game {
     b.scrollIntoView({block:'nearest'})
   }
   action(key:string,pad=false,clicked=false){
-    if(this.screen==='wait'||this.inProgress)return
+    if(this.screen==='wait'||this.inProgress||this.front?.active)return
     const modal=document.querySelector<HTMLDialogElement>('.race-link-box[open]')
     if(modal){
       if(key==='cancel'||key==='confirm'||key==='pause')modal.close()
@@ -820,6 +854,10 @@ export class Game {
       else if(key==='reset'&&!pad||key==='rightBumper')key='pinLoop'
       else if(key==='rewind'||pad&&key==='garage')key='pinUndo'
       else if(key==='camera')key='shareRace'
+    }
+    if(this.screen==='home'&&(key==='invasion'||key==='sun'||pad&&key==='rightBumper')){
+      void this.openBattle(pad)
+      return
     }
     if(key==='rightBumper'){
       if(this.screen==='garage')key='paint'
@@ -1509,12 +1547,27 @@ export class Game {
     this.render(0)
     this.screenTo('home',true)
     this.render(0)
-    this.openLink()
+    const battle=this.openLink()
     window.addEventListener('hashchange',()=>this.openLink())
     requestAnimationFrame(this.frame)
+    // Keep the campaign cover up through the first briefing. On a
+    // slow connection reveal the cancellable equipment screen instead.
+    if(battle)await Promise.race([battle,new Promise(resolve=>setTimeout(resolve,1500))])
   }
   private frame=(now:number)=>{
     try{
+      if(this.front?.active){
+        if(document.hidden){this.lastTime=0;this.pacer.reset()}
+        else if(this.pacer.draw(now,this.front.moving)){
+          const real=this.lastTime?(now-this.lastTime)*.001:1/60
+          this.lastTime=now
+          this.front.frame(clamp(real,0,.17))
+          this.quality.check(real,this.front.playing)
+          this.frameCounter++
+        }
+        requestAnimationFrame(this.frame)
+        return
+      }
       const input=this.controls.sample()
       const pad=this.controls.drivingPad,gain=padFeedback[this.career.options.rumble].gain
       if(!pad||!gain||this.inputOverride||document.hidden)this.rumble.stop()

@@ -55,7 +55,8 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
   scene.backgroundNode=skyDome.composite(vapor.add(halo).add(band.mul(edge)),dome.g)
   hdr.mapping=T.EquirectangularReflectionMapping
   scene.environment=hdr
-  const fogEnd=uniform(1350),mist=uniform(0)
+  const fogEnd=uniform(1350),mist=uniform(0),pathScale=uniform(1)
+  let flightHeight=0,localRange=1350
   const eye=positionWorld.sub(cameraPosition)
   const sunward=dot(eye.normalize(),dir).clamp(0,1).pow(6)
   const metres=eye.length()
@@ -63,9 +64,10 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
   // Sea fog collects around the road. Taller crowns and ridges emerge
   // above the denser layer, without per-object volumetric ray marching.
   const bank=eye.y.mul(-.017).clamp(-.51,.162).add(.013).mul(mist).add(1)
-  const scatter=metres.sub(6).max(0).mul(sunward.mul(mie).add(air.mul(bank))).negate().exp().oneMinus()
+  const scatter=metres.sub(6).max(0).mul(pathScale).mul(sunward.mul(mie).add(air.mul(bank))).negate().exp().oneMinus()
   const airTint=haze.mul(mix(vec3(1),vec3(.864,.966,1.08),clear))
-  const fogHue=mix(airTint,horizon,smoothstep(50,1190,metres)).add(sunHaze.mul(sunward))
+  const aerialRim=mix(horizon,rim,pathScale.oneMinus().mul(1.34).min(1))
+  const fogHue=mix(airTint,aerialRim,smoothstep(50,1190,metres.mul(pathScale))).add(sunHaze.mul(sunward))
   scene.fogNode=fog(fogHue,mix(scatter,float(1),end))
   const hemi=new T.HemisphereLight(p.sky,p.ground,p.fill)
   const sun=new T.DirectionalLight(p.key,p.power)
@@ -102,7 +104,7 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
   }
   scene.add(sun,sun.target,hemi)
   const {ocean,clock,cull}=makeSea(island,high,sky,noise,spectrum,{
-    grey:skyDome.grey,coverage:skyDome.coverage,extinction:skyDome.extinction,
+    grey:skyDome.grey,coverage:skyDome.coverage,extinction:skyDome.extinction,pathScale,
     solar:skyDome.sun,veil:veilHue,band,source,glitter,
     light:waterLight,sparkle,horizon:mix(rim,skyDome.grey,skyDome.coverage),wind:windStrength,illumination
   })
@@ -180,7 +182,10 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
   setLight(0)
   return {
     sun,hemi,stock,setLight,setConditions,cull,
-    get visibility(){return fogEnd.value},
+    // Ground detail keeps its original budget. At altitude the flight
+    // mesh and sea share a much longer, weather-dependent optical path.
+    get visibility(){return localRange},
+    setFlightHeight(amount:number){flightHeight=amount},
     update(position:T.Vector3,forward:T.Vector3,t:number,scale:number){
       clock.value=live?waterTime:t
       const pixels=scale<.62?1536:scale<.93?2048:res
@@ -202,7 +207,10 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
       }
       sun.target.position.copy(target)
       sun.position.copy(target).addScaledVector(SUN,153)
-      fogEnd.value=1230*scale/(1+scale*(1/range-1))
+      localRange=1230*scale/(1+scale*(1/range-1))
+      const clearFlight=flightHeight*range
+      fogEnd.value=localRange+clearFlight*(4420+1720*scale)
+      pathScale.value=1/(1+2.35*clearFlight)
     }
   }
 }

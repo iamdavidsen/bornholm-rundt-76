@@ -60,7 +60,7 @@ for(const track of ['sprint','signal','vortex','still']){
   assert.ok(head>0&&head<80&&data[head+9]===2,name+' stereo Opus')
   assert.equal(data.readUInt32LE(head+12),48000,name)
 }
-for(const bank of ['island','paddock','navigator']){
+for(const bank of ['island','paddock','navigator','front','dispatch']){
   const path='sound/'+bank+'.flac'
   const stream=readFileSync(resolve(root,path))
   assert.equal(stream.toString('ascii',0,4),'fLaC',path)
@@ -85,13 +85,20 @@ for(const [id,size] of JSON.parse(blocks.toString('utf8',8,cursor))){
 assert.equal(ids.size,0)
 assert.equal(cursor,blocks.length)
 for(const name of ['cars/rolling.webp','cars/soiling.webp','world/hedgerow.webp','world/swell.webp',
-    'flight/liveries.webp','flight/plumes.webp','defence/felt.webp','flotilla/deck.webp',
-    'season/svaneke.webp','season/runway.webp','season/eclipse.webp','season/crossring.webp','season/split.webp',
+    'front/overlook.webp','front/gear.webp','flight/liveries.webp','flight/plumes.webp','defence/felt.webp','flotilla/deck.webp','flotilla/grit.webp',
+    'season/island-war.webp','season/svaneke.webp','season/runway.webp','season/eclipse.webp','season/crossring.webp','season/split.webp',
     'season/coast.webp','season/wild.webp','season/stone.webp','season/gp.webp']){
   const bytes=readFileSync(resolve(root,name))
   assert.equal(bytes.toString('ascii',8,12),'WEBP',name)
 }
 assert.equal([...assets].filter(x=>/^sights\/.*\.webp$/.test(x)).length,23)
+const watch=gunzipSync(readFileSync(resolve(root,'flotilla/watch.bin.gz')))
+assert.equal(watch.toString('ascii',0,4),'B76F')
+const infantry=gunzipSync(readFileSync(resolve(root,'front/infantry.bin.gz')))
+assert.equal(infantry.toString('ascii',0,4),'B76F')
+const units=JSON.parse(infantry.toString('utf8',8,8+infantry.readUInt32LE(4)))
+assert.deepEqual(units.map(([body])=>body.name).sort(),['brute','drone','heavy','hunter','rifle'])
+assert.ok(!html('index.html').includes('front/'),'The battle must load on demand')
 const squad=gunzipSync(readFileSync(resolve(root,'flight/squadron.bin.gz')))
 assert.equal(squad.toString('ascii',0,4),'BSA1')
 const names=JSON.parse(squad.toString('utf8',8,8+squad.readUInt32LE(4))).map(row=>row[0])

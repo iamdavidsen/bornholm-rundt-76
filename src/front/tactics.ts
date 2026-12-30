@@ -1,0 +1,329 @@
+import {angle,distSq,type XYZ,type XZ} from '../math'
+import type {Network} from '../world/network'
+import type {Island} from '../world/terrain'
+import type {Obstacles} from '../world/obstacles'
+import type {BattleExtra,BattlePlayer,BattlePose,BattleUnit} from './battleTypes'
+import {alive,kit,mid} from './armature'
+import {member,Combat,nobody,type Actor} from './combat'
+import {Sectors} from './sectors'
+import {Sight} from './sight'
+import {intercept} from './ballistics'
+import {approach,bearing,occupied,roll,turn,walk,type Group,type ParkedCar} from './movement'
+
+type Target=BattleExtra|BattlePlayer|BattleUnit
+const altitude=(a:Target)=>'hit' in a?a.y:mid(a)
+const airborne=(a:Target)=>'hit' in a?a.airborne:'ride' in a&&(a.ride==='jet'||a.ride==='fighter')&&a.airborne
+const live=(u:Target)=>'hit' in u?u.radius>0:'kind' in u?alive(u)&&u.state!=='parked':u.hp>0
+
+// Dense interior of each tree and shrub in world/grove.json order.
+// Bottom, top and radius in local metres, sampled from the leaf meshes.
+// Leave space under high pine boughs and around sparse outer twigs.
+const crowns=[
+  [5.5,11.4,2.4],[5.5,12.5,2.3],[6.5,15,1.9],[4.3,10.5,2.4],
+  [3.15,10.8,1.8],[.68,8.5,2.65],[6.5,11,2.2],
+  [.22,1.57,.82],[.19,1.15,.58],[.21,1.4,.74]
+]
+
+/** Local decisions, with the same terrain, physical shot and health model
+ * away from the player. Only perception and movement cadence change. */
+export class Tactics extends Combat {
+  readonly land:Sectors
+  readonly squads:Group[]=[]
+  private focus={x:0,y:0,z:0}
+  private readonly traffic:(Actor|ParkedCar)[]=[]
+  private readonly car:ParkedCar={kind:'car',state:'parked',vehicle:true,side:'human',
+    heading:0,radius:0,length:0,pace:0,x:0,z:0}
+  constructor(island:Island,net:Network,obstacles:Obstacles,seed:number){
+    super(new Sight(island,obstacles),seed)
+    this.land=new Sectors(island,net,obstacles)
+  }
+  get points(){return this.land.points}
+
+  /** Refresh the coasting car's footprint without making it a combatant,
+   * changing unit ids or saving a second copy of the player's vehicle. */
+  private bodies(){
+    const {units,traffic,car}=this
+    const a=this.extra.find(v=>v.box&&!v.airborne&&v.radius>0)
+    if(!a?.box)return units
+    car.x=a.x;car.z=a.z;car.heading=a.box.heading;car.side=a.side
+    car.radius=a.box.width*.5;car.length=a.box.length
+    traffic.length=units.length+1
+    for(let i=0;i<units.length;i++)traffic[i]=units[i]
+    traffic[units.length]=car
+    return traffic
+  }
+
+  protected bring(u:Actor,p:BattlePose){
+    const epoch=u.epoch+1
+    Object.assign(u,member(u.id,u.kind,u.side,u.squad))
+    u.epoch=epoch;u.x=p.x;u.y=p.y;u.z=p.z;u.heading=u.aimHeading=p.heading
+    u.toX=u.x;u.toZ=u.z;u.hp=u.maxHp;u.state='idle';u.born=this.time
+    u.readAt=this.time+this.random()*.24;u.nextShot=this.time+.67+this.random()*.81
+    u.moveAt=this.time-this.random()*.08
+    this.land.conform(u,u.kind)
+  }
+  protected ride(u:Actor,carrier:Actor){
+    u.post=0
+    u.carrier=carrier.id;u.state='aboard';u.target=nobody
+    u.x=carrier.x;u.y=carrier.y;u.z=carrier.z;u.heading=carrier.heading
+    u.vx=carrier.vx;u.vy=carrier.vy;u.vz=carrier.vz;u.moveAt=this.time
+  }
+  protected unload(lead:Actor,bodies?:(Actor|ParkedCar)[]){
+    const group=this.squads[lead.squad]
+    if(!group)return
+    for(const id of group.members){
+      const u=this.units[id]
+      if(u.carrier!==lead.id||u.hp<=0)continue
+      bodies??=this.bodies()
+      const side=id%2?1:-1
+      const wanted=lead.heading+side*(1.73+.33*(id%3))
+      for(let j=0;j<12;j++){
+        const s=this.land.stand(lead,4.6+j*.61,wanted+j*.54,kit[u.kind].radius+.09,lead.heading)
+        if(!this.land.fits(s,u.kind,lead.heading)||occupied(bodies,this.player,u,s.x,s.z,lead.heading))continue
+        u.x=s.x;u.z=s.z;u.y=s.y;break
+      }
+      u.state='moving';u.carrier=nobody;u.target=nobody;u.routeS=lead.routeS
+      u.toX=u.x;u.toZ=u.z;u.pace=u.vx=u.vy=u.vz=0
+      u.nextShot=this.time+.59+this.random()*.46;u.stopAt=0;u.readAt=this.time;u.moveAt=this.time
+    }
+  }
+
+  private target(u:Actor,t:Target){
+    const d=distSq(u,t),k=kit[u.kind]
+    const range=Math.sqrt(d),y=altitude(t),flier=airborne(t)
+    if(flier&&u.kind==='skimmer'){
+      const {x,z,vx=0,vy=0,vz=0}=t
+      return intercept({x:u.x,y:u.y+k.up,z:u.z},{x,y,z,vx,vy,vz},k.speed,1.58)
+    }
+    const delay=Math.min(1.64,range/k.speed)*(flier?.95:.63)
+    const focus=this.focus
+    focus.x=t.x+(t.vx??0)*delay
+    focus.y=y+(t.vy??0)*delay
+    focus.z=t.z+(t.vz??0)*delay
+    return focus
+  }
+
+  /** Only distant perception uses the foliage. No leaf can stop a shot
+   * or a blast. Scan shared cells without building a list per observer. */
+  private screened(u:Actor,p:BattlePlayer){
+    const flora=this.land.obstacles.flora
+    if(!flora||p.ride!=='foot')return false
+    const dx=u.x-p.x,dz=u.z-p.z,len=Math.sqrt(dx*dx+dz*dz)
+    if(len<22)return false
+    const x=dx/len,z=dz/len
+    const y=p.y+(p.eyeHeight??1.6-.6*(p.crouch??0))
+    const slope=(mid(u)-y)/len
+    const left=(Math.min(u.x,p.x)-5)>>6,right=(Math.max(u.x,p.x)+5)>>6
+    const first=(Math.min(u.z,p.z)-5)>>6,last=(Math.max(u.z,p.z)+5)>>6
+    for(let j=first;j<=last;j++)for(let i=left;i<=right;i++){
+      const cell=flora.get(i+j*128)
+      if(!cell)continue
+      for(const tree of cell.items){
+        if(tree.motion)continue
+        const a=tree.x-p.x,b=tree.z-p.z,off=Math.abs(a*z-b*x)
+        const shape=crowns[tree.index]
+        if(off>shape[2]*tree.scale*(.92+.19*tree.warmth))continue
+        const along=a*x+b*z
+        // The first-person lens already parts the closest leaves.
+        if(along<2.6||along>len-.2)continue
+        const h=y+slope*along-tree.y,scale=tree.scale*(1.09-.15*tree.warmth)
+        if(h>=shape[0]*scale&&h<=shape[1]*scale)return true
+      }
+    }
+    return false
+  }
+
+  private observe(u:Actor,near:boolean){
+    const k=kit[u.kind],eye={x:u.x,y:u.y+k.up-u.crouch*k.duck,z:u.z}
+    const aa=u.kind==='aa',manta=u.kind==='skimmer',vision=k.range*(1-.35*(this.land.island.ground.conditions?.mist??0))
+    const player=this.player?.invulnerable?undefined:this.player
+    let enemy=nobody,best=Infinity,epoch=0
+    const inspect=(a:Target,id:number)=>{
+      if(u.side===a.side||!live(a))return
+      const flying=airborne(a)
+      const rise=altitude(a)-eye.y,d=distSq(u,a)+rise**2
+      if(d>(flying&&aa?520**2:vision**2))return
+      // The Manta can contest a low pass but its slow bolts cannot
+      // follow a jet overhead or chase one pulling away at speed.
+      if(flying&&manta){
+        const receding=(a.x-u.x)*(a.vx??0)+rise*(a.vy??0)+(a.z-u.z)*(a.vz??0)
+        if(rise*rise>d*.8||receding>Math.sqrt(d)*40)return
+      }
+      const rescuing=this.player?.side===u.side&&'target' in a&&a.target===-1
+      const recent=id===u.attacker&&this.time-u.hitAt<4
+      const favour=id===u.target?.62:recent?.70:1
+      // Return fire against nearby armour that has us in its sights or
+      // just hit us. A passing vehicle must not distract the gun crew.
+      const kind='kind' in a?a.kind:'ride' in a?a.ride:undefined
+      const duel=(u.kind==='tank'||manta)&&d<76**2&&(kind==='tank'||kind==='skimmer')
+      const returning=duel&&(recent||'target' in a&&a.target===u.id)
+      const rank=d*favour*(returning?.28:1)*(flying?.061:rescuing?.45:1)
+      if(rank>=best)return
+      const point=this.focus;point.x=a.x;point.z=a.z;point.y=altitude(a)
+      if(!this.clearLine(eye,point,u.id,id))return
+      if(id===-1&&player&&this.screened(u,player))return
+      best=rank;enemy=id;epoch='epoch' in a?a.epoch??0:0
+    }
+    for(const a of this.units){
+      if(a.side===u.side||Math.abs(a.x-u.x)>vision||Math.abs(a.z-u.z)>vision)continue
+      inspect(a,a.id)
+    }
+    const pilot=player&&airborne(player)
+    if(player&&!pilot)inspect(player,-1)
+    // AA can break off to engage a plane. Mantas screen their troops first.
+    if(aa||manta&&enemy===nobody){
+      if(player&&pilot)inspect(player,-1)
+      for(const e of this.extra)if(e.airborne)inspect(e,e.id)
+    }
+    if(enemy!==nobody){
+      if(enemy!==u.target||u.seenEpoch!==epoch){
+        // A crew rounding a blind corner needs a moment to pick out a
+        // soldier. Renewed peeks and crews already under fire stay fast.
+        const surprise=u.vehicle&&enemy===-1&&player?.ride==='foot'&&distSq(u,player)<52**2&&
+          this.time-u.lastSeen>1&&this.time-u.hitAt>.8
+        u.nextShot=Math.max(u.nextShot,this.time+(surprise?.98:u.vehicle?.42:.25)+this.random()*.45)
+        u.exposed=this.time
+      }
+      u.seenEpoch=epoch;u.lastSeen=this.time
+    }
+    u.target=enemy
+    u.readAt=this.time+(near?.13:.34)*(1+this.random()*.65)
+  }
+
+  /** A brief duck behind a nearby obstruction, then a different firing
+   * position. Only substantial terrain and live colliders count as shelter. */
+  private cover(u:Actor,enemy:Target){
+    if(u.kind==='drone'||this.time-u.hitAt>2.6||u.coverUntil>this.time-3)return false
+    const from={x:enemy.x,y:altitude(enemy),z:enemy.z}
+    const spec=kit[u.kind],away=bearing(enemy,u)
+    for(let i=0;i<8;i++){
+      const side=i%2?1:-1,az=away+side*(.83+this.random()*1.34),r=2.6+this.random()*4.7
+      const x=u.x+r*Math.sin(az),z=u.z-r*Math.cos(az)
+      if(!this.land.open(x,z,spec.radius+.16))continue
+      const chest={x,z,y:this.land.island.height(x,z)+spec.up-spec.duck}
+      if(this.sight.clear(from,chest))continue
+      u.coverX=x;u.coverZ=z;u.coverUntil=this.time+1.4+this.random()
+      return true
+    }
+    u.coverUntil=this.time-1.6
+    return false
+  }
+
+  private movement(u:Actor,group:Group,target:Target|undefined,running:boolean){
+    const goal=this.points[group.point],d=distSq(u,goal),now=this.time
+    const vehicle=this.units[group.transport]
+    if(group.boardAt>now&&vehicle?.hp>0&&vehicle.squad===group.id){
+      if(distSq(u,vehicle)<5.9**2){this.ride(u,vehicle);return}
+      u.toX=vehicle.x;u.toZ=vehicle.z;return
+    }
+    if(target&&now>=u.coverUntil)this.cover(u,target)
+    if(u.coverUntil>now){
+      u.toX=u.coverX;u.toZ=u.coverZ
+      u.wantDuck=distSq(u,{x:u.toX,z:u.toZ})<3.1?1:.16;u.stopAt=0
+      return
+    }
+    const a=group.escort&&this.player?.side===group.side&&this.player
+    if(a&&a.hp>0&&distSq(u,a)<145**2&&!target){
+      // Sprint on the wings as the player rushes forward rather than
+      // turning back to form a column behind a moving soldier.
+      const az=a.heading+(running?1.32:2.2)*(u.id%2?1:-1),r=5+u.id%5
+      u.toX=a.x+r*Math.sin(az);u.toZ=a.z-r*Math.cos(az)
+      u.stopAt=0;u.wantDuck=0;return
+    }
+    if(group.from!==group.point&&d>104**2){
+      // If the transport catches its own lead infantry on an open road,
+      // board again instead of walking in front of the hull for kilometres.
+      if(!target&&d>134**2&&vehicle?.hp>0&&vehicle.squad===group.id&&
+        vehicle.target===nobody&&distSq(u,vehicle)<7**2){
+        this.ride(u,vehicle);return
+      }
+      // Positive stamps keep a selected bend. Negative ones postpone
+      // the next scenery search while walking a clear stretch of road.
+      if(u.post>now&&(u.x-u.toX)**2+(u.z-u.toZ)**2>1.6)return
+      const line=this.land.path(group.from,group.point,group.previous)
+      let waypoint:XZ=approach(line,u,12)
+      if(distSq(waypoint,u)>14**2&&now>=-u.post){
+        const detour=this.land.footDetour(u,waypoint,kit[u.kind].radius)
+        u.post=detour?now+3.1:-now-1.6
+        if(detour)waypoint=detour
+      }
+      u.toX=waypoint.x;u.toZ=waypoint.z;u.wantDuck=0;return
+    }
+    if(now<u.stopAt)return
+    const taking=goal.owner!==u.side||goal.contested
+    const flank=target&&d<(goal.radius*.82)**2
+    const left=u.id%2===0
+    const az=flank?bearing(u,target)+(left?-1:1)*(1.3+this.random()*.94):
+      bearing(goal,u)+(this.random()-.5)*(taking?1.7:4.9)
+    const range=flank?4+this.random()*6:goal.radius*(taking?.14+this.random()*.42:.27+this.random()*.58)
+    const at=this.land.stand(flank?u:goal,range,az,kit[u.kind].radius+.09,az)
+    u.toX=at.x;u.toZ=at.z
+    u.wantDuck=flank&&u.kind!=='drone'&&this.random()<.54?1:0
+    u.stopAt=now+(target?1.55+this.random()*2.2:4.5+this.random()*5.5)
+  }
+
+  protected stepUnits(){
+    const units=this.units,time=this.time,player=this.player
+    const bodies=this.bodies()
+    const pace=player?.ride==='foot'&&player.hp>0?Math.hypot(player.vx??0,player.vz??0):0
+    for(const u of units){
+      if(u.hp<=0||u.state==='parked'||u.state==='mounted')continue
+      if(u.state==='aboard'){this.ride(u,units[u.carrier]);continue}
+      const d=player?distSq(player,u):Infinity
+      const near=d<260**2
+      const dt=time-u.moveAt
+      if(dt<1e-7||!near&&dt<(d<620**2?.047:.103))continue
+      u.moveAt=time
+      const scan=u.readAt<=time
+      if(scan)this.observe(u,near)
+      const a=this.actor(u.target)
+      const target=a&&live(a)&&a.side!==u.side&&('epoch' in a?a.epoch??0:0)===u.seenEpoch?a:undefined
+      const group=this.squads[u.squad],k=kit[u.kind]
+      const x=u.x,y=u.y,z=u.z
+      if(u.vehicle){
+        if(group&&group.from!==group.point){
+          const line=this.land.path(group.from,group.point,group.previous)
+          const ground=target&&!airborne(target)?target:undefined
+          if(u.routeS>line.at(-1)!.s-112||ground&&distSq(u,ground)<109**2)this.unload(u,bodies)
+          // A 30 m gap leaves the lead soldier alone around a blind bend.
+          // Near a hostile flag keep 10 m plus braking distance at 9 m/s².
+          const point=this.points[group.point]
+          const pushing=group.escort&&player?.side===u.side&&player.hp>0&&player.ride==='foot'&&
+            (point.owner!==u.side||point.contested)&&distSq(player,point)<(point.radius+20)**2
+          const gap=pushing?10+u.pace*u.pace/18:30
+          const stopping=group.boardAt>time||group.escort&&player?.side===u.side&&d<gap**2||
+            !!ground&&distSq(u,ground)<93**2&&time-u.exposed<2.8
+          roll(this.land,bodies,player,u,line,time,dt,stopping)
+        }
+      }else if(group){
+        const running=pace>6.2&&group.escort&&player?.side===u.side&&group.boardAt<=time&&
+          !target&&u.coverUntil<=time&&d<145**2
+        if(scan||group.boardAt>time)this.movement(u,group,target,running)
+        if(u.carrier!==nobody)continue
+        walk(this.land,bodies,player,u,time,dt,running&&d>8**2?pace:0)
+      }
+      this.land.conform(u,u.kind)
+      u.vx=(u.x-x)/dt;u.vy=(u.y-y)/dt;u.vz=(u.z-z)/dt
+      const travel=Math.hypot(u.x-x,u.z-z)
+      u.gait+=travel
+      const moving=travel>.15*dt
+      u.crouch+=(u.wantDuck-u.crouch)*Math.min(1,dt*6.8)
+      const aim=target?this.target(u,target):undefined
+      const facing=moving?Math.atan2(u.vx,-u.vz):u.heading
+      const yaw=aim?bearing(u,aim):u.vehicle?u.heading:facing
+      const pitch=aim?Math.atan2(aim.y-u.y-k.up+u.crouch*k.duck,Math.sqrt(distSq(aim,u))):.01
+      const elevated=u.kind==='skimmer'&&pitch>1.15
+      u.aimHeading=turn(u.aimHeading,yaw,(u.kind==='tank'?1.45:u.vehicle?3.1:5.7)*dt)
+      u.aimPitch=turn(u.aimPitch,elevated?1.15:pitch,dt*(u.vehicle?1.85:5))
+      if(!u.vehicle)u.heading=turn(u.heading,aim?u.aimHeading:facing,dt*5.2)
+      if(aim&&!elevated&&Math.abs(angle(u.aimHeading-yaw))<.08&&Math.abs(pitch-u.aimPitch)<.09){
+        // A player can slip behind a branch between two scans. Recheck
+        // just before a scheduled shot, leaving rounds in flight alone.
+        if(!scan&&u.target===-1&&player&&u.nextShot<=time&&u.reloadEnd<=time&&this.screened(u,player))
+          u.readAt=time
+        else this.fire(u,aim)
+      }
+      u.state=u.reloadEnd>time?'reload':u.coverUntil>time?'cover':target?'aiming':moving?'moving':'idle'
+    }
+  }
+}

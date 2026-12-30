@@ -7,6 +7,7 @@ import {parked,carrier} from '../world/flotilla'
 import {apronQueue,deckQueue} from '../world/taxi'
 import {stations,service,type Airspace,type FlightKind} from '../race/airspace'
 import {Rift} from './rift'
+import {ReserveWheels} from './undercarriage'
 
 type Part=[name:string,count:number,indices:number,unit:number,rate:number]
 type Frame={geo:T.BufferGeometry,rate:number}
@@ -86,7 +87,7 @@ export async function loadSquadron(){
 }
 export type Squad=Awaited<ReturnType<typeof loadSquadron>>
 
-function model(s:Squad,kind:FlightKind,number:1|2){
+export function model(s:Squad,kind:FlightKind,number:1|2){
   const gear=s.frames.get(kind+'Gear')?.geo
   const hull=new T.Mesh(s.frames.get(gear?kind+number:kind)!.geo,s.material)
   hull.name=kind+' • '+number
@@ -114,6 +115,7 @@ export class Hangar{
   private readonly models:T.Mesh[]=[]
   private readonly standbys:T.Mesh[]=[]
   private deck:T.Mesh|undefined
+  private wheels?:ReserveWheels
   constructor(private squad:Squad,air:Airspace){
     this.group.name='Third Light • squadron'
     for(const f of air.aircraft){
@@ -141,6 +143,10 @@ export class Hangar{
     const close=ships&&distSq(p,carrier)<(far+115)**2
     if(!this.deck&&close)this.group.add(this.deck=onDeck(this.squad))
     if(this.deck)this.deck.visible=close
+    if(this.deck&&close){
+      if(!this.wheels&&distSq(p,carrier)<178**2)this.deck.add(this.wheels=new ReserveWheels(this.squad.material))
+      this.wheels?.update(p)
+    }
     for(let i=0;i<2;i++){
       const o=this.standbys[i],b=i===0?'ronne':'deck'
       const t=air.time-air.ready[b]

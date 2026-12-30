@@ -95,6 +95,12 @@ export class Landscape {
   private lastX=-1e5
   private lastZ=-1e5
   private lastScale=0
+  private surveyMaterial?:T.Material
+  /** In flight the outside two rings shade whole fields with the same
+   * atlas as the distant coast. Nearby detail keeps the road material. */
+  flight(material?:T.Material){
+    this.surveyMaterial=material
+  }
   private active:T.Mesh[]=[]
   private readonly pending:number[]=[]
   private readonly reserve=new T.Box3()
@@ -165,6 +171,7 @@ export class Landscape {
     geo.boundingSphere=box.getBoundingSphere(new T.Sphere())
     const mesh=new T.Mesh(geo,this.material)
     mesh.matrixAutoUpdate=false
+    mesh.userData.outerRing=level>=2
     mesh.receiveShadow=true
     mesh.name='Bornholm '+tx+'/'+tz+' L'+level
     return mesh
@@ -242,7 +249,10 @@ export class Landscape {
       const {mesh}=this.load(k)
       if(mesh)this.active.push(mesh)
     }
-    for(const mesh of this.active)mesh.layers.mask=!view.enabled||view.seesBox(mesh.geometry.boundingBox!)?1:0
+    for(const mesh of this.active){
+      mesh.layers.mask=!view.enabled||view.seesBox(mesh.geometry.boundingBox!)?1:0
+      if(mesh.userData.outerRing)mesh.material=this.surveyMaterial??this.material
+    }
   }
   dispose(){
     for(const tile of this.cache.values())if(tile.mesh)retire(tile.mesh)

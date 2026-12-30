@@ -31,6 +31,14 @@ export class Intercom {
   speak(phrase:PacePhrase, next:PacePhrase|undefined, level:number) {
     const profile=mix[level]
     if (!profile) { this.clear(); return false }
+    return this.relay(profile,paceBank[phrase][next?1:0],next?paceBank[next][2]:undefined)
+  }
+
+  broadcast(offset:number,duration:number){
+    return this.relay(mix[2]!,[offset,duration])
+  }
+
+  private relay(profile:NonNullable<typeof mix[number]>,first:Take,second?:Take){
     const {ui,focus,music,cockpit}=this.stage
     const ctx=ui.context, now=ctx.currentTime
     if (this.active && now<this.active.end) return false
@@ -44,8 +52,8 @@ export class Intercom {
       words.push(source)
       return at+length
     }
-    let end=say(now+.055,paceBank[phrase][next?1:0])
-    if (next) end=say(end+.067,paceBank[next][2])
+    let end=say(now+.055,first)
+    if (second) end=say(end+.067,second)
     const current=this.active={out,words,end}
     words[words.length-1].onended=()=>{if(this.active===current)this.active=undefined}
     duck(focus.gain,0,profile.dip,now,end)

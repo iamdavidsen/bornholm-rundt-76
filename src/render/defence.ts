@@ -16,7 +16,7 @@ const fadeStart=516,fadeEnd=638,drawRange=fadeEnd+10,warmRange=drawRange+84
 
 /** All four axles, gun slides, turrets and radars use their film pivots.
  * Share both levels of detail between every patrol on the island. */
-class MotorPool {
+export class MotorPool {
   readonly parts=new Map<string,T.BufferGeometry>()
   readonly material=new T.MeshStandardNodeMaterial({side:T.DoubleSide})
   readonly eye=uniform(new T.Vector2())
@@ -101,7 +101,7 @@ function contactSheet(){
   return map
 }
 interface Contact {x:number,z:number,heading:number,s:number,time:number,reverse:boolean}
-class Dust {
+export class Dust {
   private ground:Quads
   private mist:Quads
   private count=0
@@ -188,7 +188,7 @@ class Dust {
   }
 }
 
-class Chassis {
+export class Chassis {
   readonly traces:Contact[]=[]
   frame=0
   readonly root=new T.Group()
@@ -344,7 +344,21 @@ class Chassis {
     }
     this.slide.position.z=this.recoil
   }
-  update(drive:Drive,p:PatrolPose,time:number,s:number,d2:number,targets:readonly XYZ[],onFire?:GroundFire,wake?:Wake){
+  /** A combat turret uses the simulated line of fire, corrected for
+   * hull roll on a slope. The everyday patrols retain autonomous aim. */
+  sight(heading:number,pitch:number,kick:number){
+    const c=Math.cos(pitch)
+    inverse.copy(this.root.quaternion).invert()
+    line.set(Math.sin(heading)*c,Math.sin(pitch),-Math.cos(heading)*c).applyQuaternion(inverse)
+    this.az.rotation.y=Math.atan2(-line.x,-line.z)
+    this.elevation.rotation.x=Math.atan2(line.y,Math.hypot(line.x,line.z))
+    this.slide.position.z=kick*(this.kind==='tank'?.43:.127)
+  }
+  dispose(){
+    this.running.dispose()
+    this.hubs?.dispose()
+  }
+  update(drive:Pick<Drive,'island'>,p:PatrolPose,time:number,s:number,d2:number,targets:readonly XYZ[],onFire?:GroundFire,wake?:Wake){
     const dt=time-this.time
     const initial=this.time===-1||dt<0,reset=initial||dt>1
     this.time=time

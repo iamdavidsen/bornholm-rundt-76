@@ -6,7 +6,7 @@ export class Quads {
   readonly mesh:T.Mesh<T.BufferGeometry,T.MeshBasicNodeMaterial>
   private readonly data:Float32Array
   private readonly buffer:T.InterleavedBuffer
-  constructor(scene:T.Scene,readonly capacity:number,name:string,order:number,
+  constructor(scene:T.Object3D,readonly capacity:number,name:string,order:number,
     readonly map:T.Texture,mat:T.MeshBasicNodeMaterial){
     const geo=new T.BufferGeometry()
     const stride=mat.vertexColors?10:9

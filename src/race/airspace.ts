@@ -181,7 +181,7 @@ export class Airspace {
     if(this.cues.length>=48)this.cues.shift()
     this.cues.push({x:p.x,y:p.y,z:p.z,kind,time:this.time,id:++this.signal,size})
   }
-  private impact(p:XYZ,kind:CueKind,size:number,source?:Craft){
+  protected impact(p:XYZ,kind:CueKind,size:number,source?:Craft){
     if(this.hits.length>=48)this.hits.shift()
     this.hits.push({x:p.x,y:p.y,z:p.z,kind,time:this.time,size,id:++this.signal,
       vx:source?.vx??0,vy:source?.vy??0,vz:source?.vz??0,species:source?.kind})
@@ -340,7 +340,7 @@ export class Airspace {
   /** A replacement may take over any free simulation slot. Paint follows
    * the airframe that taxied into place, independent of the slot ID. */
   standby(base:Base):1|2{return this.stats[base]%2?1:2}
-  private depart(f:Craft,kind:Base){
+  protected depart(f:Craft,kind:Base){
     const a=stations[kind]
     f.number=this.standby(kind)
     f.start('launch',this.time);f.gear=1
@@ -382,7 +382,7 @@ export class Airspace {
     this.stats.breaches++
     this.cue('breach',f,g.pulse)
   }
-  private takeoff(f:Craft){
+  protected takeoff(f:Craft){
     const deck=f.origin==='deck',a=stations[deck?'deck':'ronne'],t=this.time-f.since
     const launch=deck?82:78,acc=launch**2/(2*a.run),roll=2*a.run/launch
     const age=t-roll
@@ -497,7 +497,7 @@ export class Airspace {
     f.x+=f.vx*dt;f.y=Math.max(now-4,f.y+f.vy*dt);f.z+=f.vz*dt
     if(f.engaged&&toCentre>1340&&!big&&!f.alien){f.phase='inbound';f.since=t}
   }
-  private vapor(f:Craft,offset=0){
+  protected vapor(f:Craft,offset=0){
     const k=f.kind
     const x=k==='lark'?5.325:k==='mako'?5.41:k==='needle'?7.81:k==='talon'?10.49:51.5
     const behind=k==='lark'?-3.07:k==='mako'?-4.216:k==='needle'?.733:k==='talon'?-7.19:-11.8
@@ -507,7 +507,7 @@ export class Airspace {
     f.mark(x*f.size,behind*f.size,up*f.size,p)
     f.right.add(this.time+offset,p.x+f.vx*offset,p.y+f.vy*offset,p.z+f.vz*offset,.042)
   }
-  private find(f:Craft,limit:number,min:number){
+  protected find(f:Craft,limit:number,min:number):Craft|undefined{
     const big=f.kind==='anvil'
     const nx=f.vx/f.speed,ny=f.vy/f.speed,nz=f.vz/f.speed
     let picked:Craft|undefined,best=Infinity
@@ -582,7 +582,7 @@ export class Airspace {
     s.end=t+(guided?clamp(flight*1.73+.83,1.23,5.25):flight*(kind==='tank'?1.04:1.13)+.061)
     if(guided){
       if(s.guided)this.stats.rockets++
-      if(aim.kind!=='anvil'&&r()<(kind==='pulse'?.44:.29)){
+      if(aim.id>=0&&aim.kind!=='anvil'&&r()<(kind==='pulse'?.44:.29)){
         aim.evadeSide=r()<.5?1:-1;aim.evadeAt=t+1.01
         this.impact(aim,'flare',aim.alien?.5:.79,aim)
         s.spent=r()<.68
@@ -590,13 +590,18 @@ export class Airspace {
     }else this.stats.bursts++
     if(kind!=='aaa'&&kind!=='gun'||(this.count++%4)===0)this.cue(kind,s)
   }
-  private damage(f:Craft,s:Shot){
-    const t=this.time
+  protected damage(f:Craft,s:Shot){
     const damage=s.guided?2.16:s.kind==='pulse'?2.41:s.kind==='tank'?1.41:
       s.kind==='plasma'?.43:s.kind==='aaa'?.33:.31
+    this.strike(f,damage,true)
+  }
+  /** Flypasts retain a minimum escort. During a playable battle any
+   * aircraft can be destroyed, including the last one in formation. */
+  protected strike(f:Craft,damage:number,escort:boolean){
+    const t=this.time
     f.health-=damage
-    if(f.health>0||(!f.alien&&this.aircraft.filter(q=>q.engaged&&!q.alien).length<=3)){
-      f.health=Math.max(.31,f.health)
+    if(f.health>0||(escort&&!f.alien&&this.aircraft.filter(q=>q.engaged&&!q.alien).length<=3)){
+      if(escort)f.health=Math.max(.31,f.health)
       this.impact(f,'detonation',Math.min(1.33,damage)*.497)
       f.evadeSide=this.pick()<.5?-1:1;f.evadeAt=t+.692
       return

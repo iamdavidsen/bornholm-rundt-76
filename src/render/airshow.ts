@@ -13,7 +13,7 @@ import type {SkyFrame} from '../world/conditions'
 import type {Stage} from './stage'
 
 let wingAssets:ReturnType<typeof loadSquadron>|undefined
-function aircraft(){
+export function aircraft(){
   if(!wingAssets)wingAssets=loadSquadron().catch(error=>{wingAssets=undefined;throw error})
   return wingAssets
 }
@@ -77,7 +77,7 @@ export class AirShow{
   }
   /** Pass the same sampled Mako frame to camera, renderer and audio during
    * the exhibition. The first ordinary frame restores the ambient flight. */
-  update(dt:number,car:Listener,sky:SkyFrame,camera:T.PerspectiveCamera,mode:AirMode,show:boolean,tier:number,recorded?:Airspace|MakoFrame|null){
+  update(dt:number,car:Listener,sky:SkyFrame,camera:T.PerspectiveCamera,mode:AirMode,show:boolean,tier:number,recorded?:Airspace|MakoFrame|null,battle=false,pilot?:import('../race/airspace').Craft,deckReserved=false){
     this.time+=dt
     eclipse.value.w=0
     if(recorded&&'route' in recorded){
@@ -101,13 +101,13 @@ export class AirShow{
     if(mode&&this.time>=this.retry)this.preload(mode)
     const active=!!mode&&!show
     if(this.hangar)this.hangar.group.visible=active
-    if(active&&mode===2&&recorded&&this.defence&&!this.playback){
+    if(!battle&&active&&mode===2&&recorded&&this.defence&&!this.playback){
       this.playback=this.defence.replayCopy()
       this.stage.scene.add(this.playback.group)
     }
-    const units=recorded?this.playback:this.defence
+    const units=battle?undefined:recorded?this.playback:this.defence
     if(this.defence)this.defence.group.visible=active&&mode===2&&!recorded
-    if(this.playback)this.playback.group.visible=active&&mode===2&&!!recorded
+    if(this.playback)this.playback.group.visible=!battle&&active&&mode===2&&!!recorded
     if(!active||!this.hangar){
       this.effects?.hide()
       this.flotilla.hide()
@@ -129,11 +129,13 @@ export class AirShow{
       eclipse.value.set(g.x,g.y,g.z,g.radius*49*(g.showcase||1))
     }
     const range=this.stage.sky.visibility
-    const deckTime=a.time-a.ready.deck+service.deck
+    // Stow the safety barrier with the starboard elevator level while
+    // a pilot is recovering, on foot or collecting a serviced aircraft.
+    const deckTime=deckReserved?7:a.time-a.ready.deck+service.deck
     const ships=this.flotilla.update(camera,sky,this.stage.film.distance,range,liftHeight(deckTime),foldShield(deckTime))
     this.hangar.update(a,camera,ships,range+120)
     this.stage.field.doors(openDoors(a.time-a.ready.ronne+service.ronne))
     if(mode===2)units?.update(a.time,camera.position,a.targets,recorded||!dt?undefined:a.fire,dt?this.stage.wake:undefined,car)
-    this.effects?.update(a,camera,sky,range,tier)
+    this.effects?.update(a,camera,sky,range,tier,pilot)
   }
 }

@@ -20,7 +20,7 @@ type Vertex=XYZ
 class Batch{
   count=0
   readonly quads:Quads
-  constructor(scene:T.Scene,map:T.Texture,readonly additive:boolean){
+  constructor(scene:T.Object3D,map:T.Texture,readonly additive:boolean){
     const glow=new T.MeshBasicNodeMaterial({fog:!additive,blending:additive?T.AdditiveBlending:T.NormalBlending})
     const pigment=attribute('ink','vec4'),mask=texture(map)
     if(additive){
@@ -56,6 +56,15 @@ class Batch{
     q.vertex(i+27,X+sx,Y+sy,Z+sz,u+.244,v+.1952,red,green,blue,fade)
   }
 }
+let sheet:T.Texture|undefined
+export function plumeSheet(){
+  if(!sheet){
+    sheet=new T.TextureLoader().load('./flight/plumes.webp')
+    sheet.flipY=false
+  }
+  return sheet
+}
+export {Batch as PlumeBatch}
 export class SkyFire {
   private readonly light:Batch
   private readonly vapor:Batch
@@ -75,8 +84,7 @@ export class SkyFire {
   private wind=0
   private tier=3
   constructor(scene:T.Scene,private spill:T.PointLight){
-    const map=new T.TextureLoader().load('./flight/plumes.webp')
-    map.flipY=false
+    const map=plumeSheet()
     this.light=new Batch(scene,map,true);this.vapor=new Batch(scene,map,false)
   }
   private range(p:XYZ,pad=45){
@@ -467,7 +475,7 @@ export class SkyFire {
     }
   }
   hide(){this.rank=this.spill.intensity=0;this.light.clear();this.vapor.clear()}
-  update(air:FlightFrame,camera:T.PerspectiveCamera,sky:SkyFrame,range:number,tier:number){
+  update(air:FlightFrame,camera:T.PerspectiveCamera,sky:SkyFrame,range:number,tier:number,pilot?:Craft){
     this.hide()
     this.time=air.time;this.fog=range
     this.wind=.34+sky.wind*2.38
@@ -480,6 +488,7 @@ export class SkyFire {
     this.up.setFromMatrixColumn(camera.matrixWorld,1)
     const star=!!air.route
     for(const f of air.aircraft)if(f.active)this.aeroplane(f,star)
+    if(pilot?.active)this.aeroplane(pilot,star)
     for(const s of air.shots)if(s.live||s.wake.count)this.projectile(s)
     for(const e of air.hits)this.burst(e)
     const g=air.gate

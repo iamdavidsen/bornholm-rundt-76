@@ -29,7 +29,7 @@ function failed(error:unknown){
   const compat=el('compat') as HTMLAnchorElement
   // A change of renderer should reopen the same race invitation. Retrying
   // a URL with an unchanged fragment also needs a full document reload.
-  const hash=readExhibition(location.hash)||readRace(location.hash)?location.hash:''
+  const hash=location.hash==='#invasion'||readExhibition(location.hash)||readRace(location.hash)?location.hash:''
   const retry=el('retry') as HTMLAnchorElement
   retry.href=(webgl?'?webgl':'./')+hash
   retry.onclick=e=>{
@@ -40,6 +40,10 @@ function failed(error:unknown){
 }
 const frame=()=>new Promise(requestAnimationFrame)
 async function boot(){
+  const battle=location.hash==='#invasion'
+  // Load the extra module alongside the island only for a direct battle
+  // link. OpenBattle will surface a failed import through the usual UI.
+  if(battle)void import('./front/director').catch(()=>{})
   let observer:PerformanceObserver|undefined
   let phase=0
   let last=-1
@@ -70,7 +74,7 @@ async function boot(){
   }
   report('Preparing Bornholm',8)
   const career=new Career()
-  if(career.data.mileage>300){
+  if(!battle&&career.data.mileage>300){
     const tips=[
       'Catch another driver to challenge them to a sprint.',
       'Choose a finish on the map to set up a Quick race.',
@@ -109,13 +113,13 @@ async function boot(){
   report('Loading the scenery',57)
   const [stage,hero]=await Promise.all([output,driver,faces])
   stage.renderer.onDeviceLost=(info)=>failed(new Error('Graphics connection lost. '+info.message))
-  report('Starting the engine',86)
+  report(battle?'Gathering squads':'Starting the engine',86)
   const game=new Game(stage,island,net,career,audio,hero,failed)
   await frame()
-  await game.run(()=>report('Opening the island',95)).finally(release)
+  await game.run(()=>report(battle?'Preparing equipment':'Opening the island',95)).finally(release)
   await frame()
   await frame()
-  report('Svaneke  ·  Danmark',100)
+  report(battle?'Island War  ·  Bornholm':'Svaneke  ·  Danmark',100)
   if(fail)return
   el('loading').classList.add('ready')
   setTimeout(()=>{if(!fail)el('loading').hidden=true},540)

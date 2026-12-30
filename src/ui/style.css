@@ -47,6 +47,11 @@ body{touch-action:none}
 .loader-logo{display:flex;align-items:center;gap:.32em;font:var(--heavy);font-size:min(2.07rem,5.72vw);text-transform:uppercase;letter-spacing:-.042em}
 .loader-logo b{color:var(--hot);font-weight:900;margin-left:-.13em}
 .loader-logo .bars{margin-right:.27em;font-size:.67em}
+#loading.war-boot{--gold:#5cf1dd;--hot:#5cf1dd;--sun:#ff79b2}
+.war-boot .loader-logo{display:grid;gap:.12em;font-size:min(3.92rem,10vw);letter-spacing:-.069em}
+.war-boot .loader-logo small{display:flex;align-items:center;font-size:.39em;letter-spacing:-.037em}
+.war-boot .loader-logo b{margin-left:-.055em}
+.war-boot .loader-logo .bars{background:linear-gradient(90deg,var(--hot) 0% 31%,transparent 31% 34.5%,var(--hot) 34.5% 65.5%,transparent 65.5% 69%,var(--sun) 69%)}
 .loading-info,.loading-location small,.loader-label{display:flex;align-items:center}
 .loading-info{width:100%;justify-content:space-between;gap:2em}
 .loading-location small{font-weight:800;letter-spacing:.15em;gap:.75em}
@@ -166,3 +171,26 @@ body[data-screen=home] .home h1{animation:titlein .73s cubic-bezier(.16,.76,.22,
 }
 .touch kbd{display:none}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.home-items .cup-link.war-link{background:linear-gradient(103deg,#154346ed,#0a2335f2 54%,#381f35dd);
+  border-left:3px solid #5cf1dd;margin-top:.49rem;min-height:3.26rem;margin-left:.23rem}
+.home-items .cup-link.war-link svg{color:#5cf1dd}
+.home-items .cup-link.war-link>span{font-size:1.021rem;font-weight:800;letter-spacing:.015em}
+.home-items .cup-link.war-link small{font-size:.586rem;letter-spacing:.086em;color:#adcbd3}
+.home-items .cup-link.war-link:is(:hover,.focus-ring,:focus-visible){background:linear-gradient(94deg,#1d6667,#274457 58%,#5a2d4d)}
+.home-items .cup-link.war-link+.cup-link{margin-top:.39rem}
+#menu[aria-busy=true] .war-link{opacity:.7;cursor:progress}
+@media(min-aspect-ratio:1091/1000){
+ .home-items{margin-top:clamp(1rem,4.45vh,2.4rem)}
+ .mast-label{margin-bottom:min(3.55vh,2rem)}
+}
+@media(max-height:620px){
+ .home-items .cup-link.war-link{min-height:2.55rem}
+}
+@media(max-height:456px)and (min-aspect-ratio:1091/1000){
+ .home .mast-label{margin-bottom:.8rem}
+ .home h1{font-size:min(7vw,10vh)}
+ .home-items{margin-top:1.08rem}
+ .home-items .primary{height:3.39rem}
+ .home-items .cup-link.war-link{min-height:2.38rem}
+}

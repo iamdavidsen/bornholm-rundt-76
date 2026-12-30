@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
   <meta name="theme-color" content="#091c28">
   <title>Bornholm Rundt ’76</title>
-  <meta name="description" content="Race a field of retro cars around Bornholm. Explore open roads, drift at Rønne Airfield and take on 19 races through the Danish island.">
+  <meta name="description" content="Race retro cars around Bornholm or join Island War. Lead an AI squad on foot, take a tank or fly a fighter for the Guard or the Choir.">
   <link rel="preload" href="./world/terrain.bin.gz" as="fetch" crossorigin fetchpriority="high">
   <link rel="preload" href="./world/routes.json" as="fetch" crossorigin>
   <link rel="icon" type="image/svg+xml" href="./mark.svg">
@@ -19,11 +19,11 @@
   <div id="hud" hidden></div>
   <main id="menu"></main>
   <section id="loading">
-    <img class="loading-shot" src="./season/svaneke.webp" alt="" fetchpriority="high" decoding="async">
+    <img class="loading-shot" alt="" fetchpriority="high" decoding="async">
     <div class="loader-logo"><i class="bars"></i>Bornholm Rundt <b>’76</b></div>
     <div class="loading-info">
       <div class="loading-location">
-        <small><svg class="flag" viewBox="0 0 37 28" aria-label="Denmark"><path fill="#cf112e" d="M0 0h37v28H0z"/><path stroke="white" fill="none" stroke-width="4" d="M14 0v28M0 14h37"/></svg> Svaneke <i>/</i> Danmark</small>
+        <small><svg class="flag" viewBox="0 0 37 28" aria-label="Denmark"><path fill="#cf112e" d="M0 0h37v28H0z"/><path stroke="white" fill="none" stroke-width="4" d="M14 0v28M0 14h37"/></svg> <span id="landing">Svaneke</span> <i>/</i> Danmark</small>
         <div id="tip">Enter First Light at the flags by the harbour.</div>
       </div>
       <div class="loader-label">
@@ -35,6 +35,19 @@
         </svg>
       </div>
     </div>
+    <script>
+      // Choose a single cover before the game modules arrive.
+      {
+        const battle=location.hash==='#invasion'
+        document.querySelector('.loading-shot').src=battle?'./season/island-war.webp':'./season/svaneke.webp'
+        if(battle){
+          document.getElementById('loading').classList.add('war-boot')
+          document.querySelector('.loader-logo').innerHTML='<small><i class="bars"></i>Bornholm ’76</small><span>Island <b>War</b></span>'
+          document.getElementById('landing').textContent='Aakirkeby'
+          document.getElementById('tip').textContent='Join either side. Hold sectors to earn points for your team.'
+        }
+      }
+    </script>
     <div id="bootissue" hidden><p id="issue"></p><a id="retry" href="./">Reload</a> <a id="compat" href="?webgl">Use WebGL 2</a></div>
     <noscript>Enable JavaScript to play Bornholm Rundt ’76.</noscript>
   </section>

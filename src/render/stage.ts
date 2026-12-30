@@ -119,13 +119,13 @@ export async function createStage(canvas:HTMLCanvasElement,island:Island,net:Net
     track.update(camera,t,scale,sky.visibility)
     stone.update(camera,scale)
     roadside.update(camera,t,scale)
-    grove.update(camera,scale,t)
+    grove.update(camera,scale,t,film.cinematic?renderer.domElement.width*renderer.domElement.height*film.scale**2:0)
     debris.update(p)
     meadow.update(camera,t,scale)
     birds.update(camera,t,scale,sky.visibility)
     mirror.render()
     film.render(t,motion)
   }
-  return {film,probe,mirror,headlights,visibility,field,birds,wake:meadow.wake,renderer,backend,scene,camera,terrain,sky,towns,architecture,obstacles,grove,shadows,roadside,resize,render}
+  return {film,probe,mirror,headlights,visibility,landscape:terrain,field,birds,wake:meadow.wake,renderer,backend,scene,camera,terrain,sky,towns,architecture,obstacles,grove,shadows,roadside,resize,render}
 }
 export type Stage=Awaited<ReturnType<typeof createStage>>

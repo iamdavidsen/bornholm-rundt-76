@@ -42,6 +42,9 @@ export function home(career:Career){
     <h1>Bornholm<br>Rundt <em>’76</em></h1>
     <div class="home-items">
       ${forward('play',career.data.mileage>300?'Continue driving':'Start driving')}
+      <button class="cup-link war-link" data-action="invasion" title="Island War · Choose a team and fight for Bornholm">
+        ${icon('target')}<span>Island War</span><small>Solo combat</small>${kbd('I')}
+      </button>
       ${button('season',title,'cup','Y',entry?'cup-link resume-cup':'cup-link',entry?'Championships · Resume '+title:'')}
       <div class="shows">
         ${button('exhibit','Runway 29','aircraft','X','cup-link mako-link','Race the Mako at Runway 29')}

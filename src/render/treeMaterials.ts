@@ -118,11 +118,14 @@ export async function makeTreeMaterials(){
   // and the car. A branch ahead of the driver stays entirely visible.
   const sight=uniform(new T.Vector4(0,0,0,0))
   const ray=positionWorld.sub(cameraPosition)
-  const along=dot(ray,sight.xyz).clamp(0,sight.w)
+  const along=dot(ray,sight.xyz).clamp(0,sight.w.abs())
   const clearance=ray.sub(sight.xyz.mul(along))
   const radial=dot(clearance,clearance)
-  const reveal=smoothstep(.72,2.15,radial.add(sight.w.lessThan(.01).select(3,0)))
+  // A negative length marks a first-person lens. Brush the leaves
+  // away from the face and rifle without turning tree trunks invisible.
+  const reveal=smoothstep(.72,2.15,radial.add(sight.w.abs().lessThan(.01).select(3,0)))
   const real=hash.lessThan(detail.x.mul(reveal))
+  const solid=hash.lessThan(detail.x.mul(sight.w.lessThan(0).select(1,reveal)))
   const sway=sin(positionLocal.x.mul(.094).add(positionLocal.z.mul(.136)).add(windPhase.mul(1.76))).mul(gust)
   // Near meshes store the upright fraction in the far atlas channel.
   // The crown and branches gradually shelter as the tree comes down.
@@ -140,7 +143,7 @@ export async function makeTreeMaterials(){
     const moss=smoothstep(.03,1.37,foot.add(stain.sub(.5).mul(1.64))).oneMinus()
     mat.colorNode=texture(color).rgb.mul(mix(vec3(1),vec3(.39,.634,.263),moss))
     mat.roughnessNode=float(.898).sub(wetness.mul(.271)).add(moss.mul(.064))
-    mat.maskNode=real
+    mat.maskNode=solid
     mat.positionNode=worldLocked(positionLocal.add(stemWind))
     return mat
   }
@@ -155,6 +158,18 @@ export async function makeTreeMaterials(){
   leaf.normalNode=cameraViewMatrix.mul(vec4(N,0)).xyz.normalize()
   const bounce=diffuseColor.rgb.mul(vec3(.094,.128,.176)).add(vec3(.002,.0034,.0046)).mul(lakeLight)
   leaf.emissiveNode=bounce
+
+  // Share the exact wind, fade, texture bias and alpha threshold. Keep
+  // the cutout on the second pass as separate leaves can quantize
+  // to identical depths at the far end of the detailed range.
+  const cover=new Rooted({alphaTest:leaf.alphaTest,side:leaf.side,colorWrite:false,fog:false})
+  cover.lights=false
+  cover.colorNode=leaf.colorNode
+  cover.positionNode=leaf.positionNode
+  cover.maskNode=leaf.maskNode
+  const lit=leaf.clone()
+  lit.depthWrite=false
+  lit.depthFunc=T.EqualDepth
 
   // The impostor has one face. Blend neighbouring views as the camera moves
   // past, and rotate the irradiance coefficients into the scene's world frame.
@@ -177,5 +192,5 @@ export async function makeTreeMaterials(){
   crown.normalNode=cameraViewMatrix.mul(vec4(crownN.add(vec3(0,.035,0)),0)).xyz.normalize()
   crown.maskNode=hash.greaterThanEqual(detail.x)
   crown.emissiveNode=bounce
-  return {clock,sight,leaf,crown,beech:bark(beech,beechNormal),pine:bark(pine,pineNormal)}
+  return {clock,sight,leaf,cover,lit,crown,beech:bark(beech,beechNormal),pine:bark(pine,pineNormal)}
 }

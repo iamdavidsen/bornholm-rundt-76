@@ -2,9 +2,9 @@
 
 [![The Sund Vind 6 leading a pack in the spray by Svaneke harbour](public/season/svaneke.webp)](https://iamdavidsen.github.io/bornholm-rundt-76/)
 
-**[Play in your browser](https://iamdavidsen.github.io/bornholm-rundt-76/)** · [Vehicle comparison](research/Vehicle-judge.md) · [Driving physics](Driving-model.md) · [Builds](https://github.com/iamdavidsen/bornholm-rundt-76/actions/workflows/pages.yml)
+**[Play in your browser](https://iamdavidsen.github.io/bornholm-rundt-76/)** · **[Island War](https://iamdavidsen.github.io/bornholm-rundt-76/#invasion)** · [Vehicle comparison](research/Vehicle-judge.md) · [Driving physics](Driving-model.md) · [Builds](https://github.com/iamdavidsen/bornholm-rundt-76/actions/workflows/pages.yml)
 
-A single-player, open-world driving game based on the original short film. Start at Svaneke Fyr in a rear-drive Sund Vind 6. Take a road to an event, race the other drivers on the same island, or head into the dunes, woods and fields.
+Two solo games share the same open island. **Enter** starts a racing career at Svaneke Fyr in a rear-drive Sund Vind 6. Follow the road to a race or turn off into the dunes, woods and fields. **I** opens Island War, where you fight for Bornholm on foot, in a vehicle or from the air. Choose the human Island Guard or the alien Choir.
 
 The island uses about a quarter of the real horizontal distances. Its **203 connected road sections cover 127.16 km**, including 32.55 km of gravel. There are **19 calendar races**, **four exhibitions** and **23 discoverable places**. The longest event puts 20 cars from ten two-driver teams on a 29.57 km lap. Teammates have their own skill, grid position, steering and pace.
 
@@ -44,6 +44,35 @@ The garage reports factory performance measured in Sport with Direct keyboard st
 To move progress between the web and offline versions, use **O → Career save → Export save** outside a race. Open **Career save → Import save** at the other address. Compare the cars, balance and distance before you confirm. The destination keeps one previous career for recovery. Exports are local JSON files. No login or cloud sync is involved.
 
 The first profile starts with **3,500 kr**. An owned model includes every livery for that chassis. Saves live in the current browser profile at the current hostname and port. Use the same address each time. Reloading restores scenery. Cars, purchases, best results and exploration are saved separately from the transient landscape.
+
+## Island War
+
+[![The Island Guard and a Lyn 40 in Aakirkeby as the Choir arrives over the rooftops](public/season/island-war.webp)](https://iamdavidsen.github.io/bornholm-rundt-76/#invasion)
+
+**[Choose a side](https://iamdavidsen.github.io/bornholm-rundt-76/#invasion)** or press **I** on the title screen. In this solo sandbox you can join the **Island Guard** or **The Choir**. The invasion shares Bornholm's roads, buildings, weather, coast and your chosen garage car with the racing game. The two modes keep separate saves.
+
+Thirty AI squads fight over 13 sectors from Hammershus to Dueodde. Columns move along the actual roads and exchange fire even when you're on the other side of the island. Each held sector scores one point per second. Reach **4,500** to win. Choose **Keep playing** to continue the same battle after the score settles.
+
+### First deployment
+
+1. Choose a faction with **← / →** and press **Enter**. Leave **Front line** selected to join a fight or choose a friendly post. **K** changes kit and **V** cycles vehicles. At deployment, press **1–5** for the Guard or **1–4** for the Choir to select a slot directly. Use **[ / ]** to choose an infantry insertion or aircraft launch point. Press **Enter** to deploy.
+2. Follow the marked objective and fight inside the boundary. Stay near a friendly post for ammunition and healing. **Q** spots an enemy. Mark a hostile vehicle for air support. Point at the marked objective within 220 m to send your squad there. Aim away from both to regroup. Open **M** to send a squad to attack or defend a particular sector. **Z** expands the map. **Enter** confirms.
+3. On foot, face a clearing and press **B**. Choose a vehicle and confirm the drop. Keep the landing site free. Press **E** beside the vehicle to board. You can also take over friendly or abandoned vehicles.
+4. Use **P** to pause and save the battle. Choose **Redeploy** to change kit or vehicle. **T** changes team at deployment. **Return to racing** takes you back to the title. Returning to a saved war puts you at deployment.
+
+| Role | Controls |
+| --- | --- |
+| Infantry | **WASD** move, **Shift** sprint, **C** crouch, **Space** jump. Aim with the right mouse button and fire with the left. **1–3** select primary, sidearm and launcher. **R** reloads and **G** throws a grenade. |
+| Airdrop | Steer with the mouse. **Shift + W** dives, **S** brakes. Watch the projected landing point and pull away from water. |
+| Rally car | Drive your current car with **WASD** and **Space** for the handbrake. Press **E** to get out and fight on foot. |
+| Vagt 62, Lyn 40 or Manta | Drive with **WASD**, **Shift** to boost. Aim independently with the mouse. Hold right click to zoom and left click to fire. **Space** launches missiles on the Lyn and Manta. |
+| Mako V or Talon Vesper | Steer with the mouse, bank with **A / D** and control speed with **W / S**. **Shift** boosts. Hold right click to track a target, left click for the gun, **Space** for a missile and **Q** for decoys. **E** ejects in flight. |
+
+You can also reach the aircraft from the ground. As the Guard, head for **D · Rønne Airfield** or choose **Foot → Carrier** on the deployment screen. As the Choir, head southwest from **K · Svaneke**. Find the gold aircraft on your radar. Walk up, press **E** and hold **W** to launch. When the Mako finishes its automatic climb, hold **Shift** to boost toward the front.
+
+**C** changes vehicle cameras. In the Mako, press **G** and approach the marked entry gate below 390 km/h (242 mph) for a landing at Rønne or the carrier. In the Talon, **G** engages hover and **S** descends over clear ground. You can also recharge at an open rift. After service, **W** launches again or **E** lets you walk away from a parked aircraft.
+
+**F1** opens the field manual. **O** includes aim sensitivity, weather and squad radio settings. Switch between voice, captions, both or silence. **F3** shows the renderer and frame rate. If the browser declines mouse capture, drag or use the arrow keys to look around. Hold **V** to aim and press **Enter** to fire. On touchscreens, slide on the left to move, tap Aim, then drag Fire to track your target. The field manual lists controller bindings for each role.
 
 ## Runway 29
 
@@ -205,6 +234,8 @@ node --import tsx tests/race-season.ts
 
 The full season check uses the shipped surface and weather, and keeps the simulated player slow enough for every AI entry to cross the finish. Browser checks use Playwright Chromium with an isolated profile. On a machine with the test browser installed, run `node tests/garage.mjs` against the preview server for purchase, reload and test-drive checks. Use `node tests/steering.mjs` to check the selector, settings persistence and high-speed runway driving. `node tests/speed-audio.mjs` compares the game mix at matched revs. Run `node tests/strip.mjs` for the skidpad and timed runway, or `node tests/career.mjs` against the development server for a full rendered race. Browser test switches apply to that temporary process alone. The extra instrumentation at `?test` exists only in development.
 
+For Island War, run `node tests/island-war.mjs` against the development server. This covers both teams, squad orders, vehicles, aircraft, airdrops, combat, victory, controller input, saving, reloading and returning to racing. Repeat with `NO_LOCK=1 FILM=webgl` to exercise WebGL 2 and aiming without mouse capture. Run `WALKS=1 node tests/airbase.mjs` to check failed carrier downloads, safe cancellation, deployment on deck and boarding all three parked aircraft. Use `node tests/island-touch.mjs` to exercise simultaneous movement and fire, support and map controls, armour and flight. Try `W=390 H=844 DPR=2` for a narrow screen.
+
 With the development server running, use `node tests/airshow.mjs` to check the portal, land and sea launches. `node tests/replay.mjs` drives a race to completion, exercises the cameras, seeks and checks for changes to scoring and live state. Set `CUP=1` or `SOLO=1` for the other formats. Set `FILM=webgl` to check the fallback. `node tests/flight-audio.mjs` and `node tests/replay-audio.mjs` measure the sound in a temporary browser. `node tests/quick.mjs` drives a map race through the finish and replay. `node tests/retake.mjs` checks a live rewind, with `CUP=1` for the series or `SOLO=1` to verify protection. `node tests/visibility.mjs` compares the same streets with and without visibility filtering.
 
 Run `node tests/mirror.mjs` and `WEBGL=1 node tests/mirror.mjs` to read back the cockpit mirrors on both renderers, including a comparison with the same grid after removing all cars behind. Use `FILM=webgl node tests/mirror-switch.mjs` to check camera transitions.
@@ -245,4 +276,3 @@ Use `node tests/skills.mjs` to link a high-speed pass using a rolling start and 
 - `src/world` builds the terrain, network, towns, landmarks and collisions. `src/render` holds the Three.js renderer, cars and effects. `src/audio` and `src/ui` supply the mix and controls.
 - `public` contains the prepared models, materials, map data, fonts, sound and [source credits](public/credits.html). Geographical and architectural features have been adapted for driving. The map is fictionalised and unsuitable for real navigation.
 - `tools` contains authoring scripts. Some require the original Blender film project, the private sound session or geographical source material to regenerate assets. Those inputs and scratch directories are outside the source ZIP. The compiled assets needed to play, edit, test and build the game are included.
-

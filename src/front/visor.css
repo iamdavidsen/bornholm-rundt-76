@@ -1,0 +1,8 @@
+/* Keep the actual thumb target fixed while calling attention to it. */
+#front canvas[data-decoy=hot] + .iw-sheets [data-combat=ping]{
+  transition:none;background:#ff8257;color:#091118;border-color:#fff;text-shadow:none;
+  box-shadow:0 0 0 2px #29120f,0 0 0 4px #ff935e,0 0 1.4rem #ff6329cc;
+}
+#front canvas[data-decoy=spent] + .iw-sheets [data-combat=ping]{
+  background:#0b152add;color:#dad2be;border-color:#ffd8809e;border-style:dashed;
+}

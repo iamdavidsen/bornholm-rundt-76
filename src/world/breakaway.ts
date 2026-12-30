@@ -18,7 +18,7 @@ export interface Strike extends BreakMotion {
   readonly source:Loose
   readonly tree:boolean
   readonly size:number
-  readonly driver:Car
+  readonly driver:Car|null
   readonly speed:number
   readonly hitX:number; readonly hitY:number; readonly hitZ:number
   /** Horizontal direction of the impulse into the target. */
@@ -125,6 +125,22 @@ export class Breakaways {
     const fz=uz/speed*.58-nz*.61-ux/speed*bias*side
     const mag=Math.hypot(fx,fz)
     const dx=fx/mag,dz=fz/mag
+    this.detach(o,c,speed,dx,dz,x,c.y+.43,z,push)
+    return lost
+  }
+  /** Share the existing hinge and rock trajectories with the battle.
+   * A shock never creates a driving skill, or an impulse on the garage car. */
+  scatter(o:Obstacle,at:XYZ,speed:number){
+    if(!o.asset||o.asset.motion||speed<breakSpeed(o,1050))return false
+    const x=o.x-at.x,z=o.z-at.z,length=Math.hypot(x,z)
+    const dx=length>.013?x/length:Math.sin(o.id*2.39996)
+    const dz=length>.013?z/length:Math.cos(o.id*2.39996)
+    this.detach(o,null,speed,dx,dz,o.x-dx*o.hx,at.y,o.z-dz*o.hx,false)
+    return true
+  }
+  private detach(o:Obstacle,c:Car|null,speed:number,dx:number,dz:number,x:number,height:number,z:number,push:boolean){
+    const p=o.asset!,tree='scale' in p
+    const w=weight(o),size=tree?o.hx*2:o.hx/.64
     const kick=Math.min(1.3,speed/28)
     const centre=tree?0:p.h*[.429,.085,.227,.336][p.index-2]
     const radius=tree?p.scale*6.6:Math.max(.09,.79*Math.min(size*.68,p.h*[.5,.708,.877,.367][p.index-2]))
@@ -134,7 +150,7 @@ export class Breakaways {
     const m:Strike={
       x:p.x,y:p.y,z:p.z,qx:0,qy:0,qz:0,qw:1,hidden:false,age:0,
       number:++this.serial,source:p,tree,size,driver:c,speed,
-      hitX:x,hitY:Math.max(y+.12,Math.min(o.top,c.y+.43)),hitZ:z,dx,dz,
+      hitX:x,hitY:Math.max(y+.12,Math.min(o.top,height)),hitZ:z,dx,dz,
       radius,centre,travel,metres:0,turn:0,spin,
       up:tree?.45+kick*1.75:push?.42:Math.min(5.1,travel*(.32-.153*sat(w))+.27),
       lift:tree?0:p.y+centre-y,landed:0,resting:false
@@ -142,7 +158,6 @@ export class Breakaways {
     p.motion=m
     this.active.push(m)
     this.down.push(p)
-    return lost
   }
   tick(dt:number){
     this.time+=dt
@@ -205,4 +220,3 @@ export class Breakaways {
     }
   }
 }
-

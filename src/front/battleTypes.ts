@@ -1,0 +1,118 @@
+import type {XYZ} from '../math'
+
+/** SI units. Heading is clockwise from -Z, pitch up. Ground roots are at
+ * the feet or track contact. All stamps are Battle.time seconds. */
+export type Side='human'|'alien'
+export type FootKind='rifle'|'heavy'|'drone'|'hunter'|'brute'
+export type VehicleKind='tank'|'aa'|'skimmer'
+export type UnitKind=FootKind|VehicleKind
+export type Ride='foot'|'car'|VehicleKind|'jet'|'fighter'
+export type Order='guard'|'advance'|'patrol'|'assist'|'reserve'
+export type UnitState='moving'|'aiming'|'cover'|'reload'|'idle'|'dead'|'mounted'|'parked'|'aboard'
+export interface BattlePose extends XYZ {heading:number}
+export interface BattlePlayer extends BattlePose {
+  side:Side
+  /** Read and written by Battle.update. hp <= 0 disables the player. */
+  hp:number
+  ride?:Ride
+  pitch?:number;roll?:number;vx?:number;vy?:number;vz?:number
+  aimHeading?:number;aimPitch?:number;crouch?:number
+  readonly eyeHeight?:number
+  airborne?:boolean;invulnerable?:boolean
+}
+export interface BattleUnit extends BattlePose {
+  /** Stable array index. -1 is the player, -2 means no actor. */
+  id:number;epoch:number;side:Side;kind:UnitKind;squad:number
+  vehicle:boolean;state:UnitState;hp:number;maxHp:number
+  pitch:number;roll:number;vx:number;vy:number;vz:number
+  /** Absolute world angles, independent of body heading. */
+  aimHeading:number;aimPitch:number
+  /** Continuous 0 upright to 1 crouched. Gait is accumulated metres. */
+  crouch:number;gait:number
+  /** Inactive timestamps start negative. Look for an epoch change at respawn. */
+  born:number;died:number;hitAt:number;lastShot:number;reloadAt:number;reloadEnd:number
+  target:number;carrier:number
+}
+export interface BattlePoint extends XYZ {
+  id:number;label:string;name:string;radius:number;links:number[]
+  owner:Side|'neutral'
+  /** Signed control from -1 alien to +1 human. Loss at zero, capture at an end. */
+  capture:number;contested:boolean
+  human:number;alien:number
+}
+export interface BattleSquad extends XYZ {
+  id:number;name:string;side:Side;order:Order
+  /** Unit ids. Point is the current objective id. */
+  members:number[];point:number;alive:number
+}
+/** Aerial or parked actors supplied by the caller. Centre coordinates and
+ * radius in metres. Use stable ids >= 10,000 and change epoch at respawn. */
+export interface BattleExtra extends XYZ {
+  id:number;side:Side;radius:number;epoch?:number
+  /** Optional hull centred at x/y/z. Full dimensions in metres. Radius
+   * stays the splash extent and setting it to zero disables the actor. */
+  box?:{width:number;length:number;height:number;heading:number;pitch?:number;roll?:number}
+  /** Grounded aircraft can block a beam even outboard of the fuselage. */
+  wing?:{aft:number;halfSpan:number;halfChord:number;up:number;halfHeight:number}
+  airborne?:boolean;vx?:number;vy?:number;vz?:number
+  hit:(damage:number,origin?:XYZ,source?:number)=>boolean|void
+}
+/** Supply transit. x/y/z tracks the delivery, not a second damageable jet. */
+export interface BattleDrop extends BattlePose {
+  id:number;squad:number;side:Side;from:'ronne'|'deck'|'portal'
+  origin:XYZ;destination:XYZ;point:number;born:number;eta:number
+}
+export interface BattleCommand {
+  squad:number;point:number;side:Side;mode:'assist'|'advance'|'guard';until:number
+}
+export interface BattleSpawn extends BattlePose {point:number}
+export interface BattleScore {
+  human:number;alien:number;limit:number;winner?:Side
+}
+export interface BattleShot extends XYZ {
+  /** Recycled projectile slot. id changes on each ignition. */
+  id:number;live:boolean;kind:UnitKind;side:Side;source:number;target:number
+  born:number;origin:XYZ;vx:number;vy:number;vz:number
+}
+export type BattleEventKind='fire'|'reload'|'impact'|'hit'|'kill'|'explosion'|'capture'|'neutral'|'reinforce'|'victory'
+/** Recent events sorted by monotonically increasing id. Missing actor ids
+ * are -2, missing point id is -1. AI weapon names match UnitKind. */
+export interface BattleEvent extends XYZ {
+  id:number;time:number;kind:BattleEventKind;side:Side;weapon:string
+  source:number;target:number;point:number;damage:number;size:number
+  material?:BattleMaterial
+  /** Intended end of a fire event, before collision with moving actors. */
+  end?:XYZ
+}
+export type BattleMaterial='deck'|'terrain'|'water'|'building'|'wall'|'rail'|'tree'|'rock'|'unit'
+export interface BattleContact extends XYZ {
+  /** Distance in metres from the ray start. Scenery uses target -2. */
+  distance:number;material:BattleMaterial;target:number;epoch:number
+  head:boolean;friendly:boolean
+}
+
+/** Public integration surface. The simulation owns its arrays. */
+export interface BattleView {
+  time:number
+  readonly points:BattlePoint[];readonly squads:BattleSquad[];readonly units:BattleUnit[]
+  readonly shots:BattleShot[];readonly events:BattleEvent[];readonly score:BattleScore
+  readonly drops:BattleDrop[]
+  extra:BattleExtra[]
+  readonly mounted?:BattleUnit
+  readonly command?:BattleCommand
+  order(pointId?:number):BattleSquad|undefined
+  update(dt:number,player:BattlePlayer):void
+  /** Fire/reload cue. Source defaults to the player. Trace and impact do damage. */
+  emit(kind:'fire'|'reload',at:XYZ,weapon:string,end?:XYZ,size?:number,source?:number):void
+  canSpawn(side:Side,pointId:number):boolean
+  spawn(side:Side,pointId?:number):BattleSpawn
+  spawnVehicle(kind:VehicleKind,side:Side,pose:BattlePose):BattleUnit
+  mount(uid:number):BattleUnit|undefined
+  leave(player:BattlePlayer):void
+  /** A finite world-space segment. Friendly bodies can block it. */
+  trace(from:XYZ,to:XYZ,source?:number):BattleContact|undefined
+  /** Apply a traced impact once. Returns the actual damage including criticals. */
+  impact(contact:BattleContact,damage:number,weapon:string,source?:number):number
+  hit(uid:number,damage:number,weapon:string,source?:number):number
+  blast(at:XYZ,radius:number,damage:number,weapon:string,source?:number):void
+}

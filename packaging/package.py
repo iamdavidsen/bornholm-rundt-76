@@ -13,14 +13,15 @@ NAME = "Bornholm-Rundt-76"
 START = ("Play.command", "Play.py", "Play.bat", "Read me.txt")
 RUNTIME = ("index.html", "credits.html", "licenses/Three.txt", "licenses/Meshoptimizer.txt",
            "architecture/blocks.bin.gz", "sound/paddock.flac", "sound/island.flac",
-           "sound/navigator.flac", "sound/navigator.wav",
+           "sound/navigator.flac", "sound/navigator.wav", "sound/front.flac", "sound/front.wav", "sound/dispatch.flac", "sound/dispatch.wav",
            "world/routes.json", "world/relief.bin.gz", "world/copse.bin.gz", "world/stone.bin.gz",
            "sound/paddock.wav", "sound/island.wav", "sound/rain.ogg", "sound/venues.ogg", "audio/flight/intercept.wav",
            "radio/sprint.ogg", "radio/signal.ogg", "radio/vortex.ogg", "radio/still.ogg",
+           "front/gear.webp", "front/infantry.bin.gz", "front/overlook.webp",
            "flight/squadron.bin.gz", "flight/liveries.webp", "flight/plumes.webp",
-           "defence/patrol.bin.gz", "defence/felt.webp", "flotilla/hulls.bin.gz", "flotilla/deck.webp",
+           "defence/patrol.bin.gz", "defence/felt.webp", "flotilla/watch.bin.gz", "flotilla/hulls.bin.gz", "flotilla/deck.webp", "flotilla/grit.webp",
            "cars/rolling.webp", "cars/soiling.webp", "world/hedgerow.webp", "world/swell.webp",
-           "season/svaneke.webp", "season/runway.webp", "season/eclipse.webp", "season/crossring.webp", "season/split.webp",
+           "season/island-war.webp", "season/svaneke.webp", "season/runway.webp", "season/eclipse.webp", "season/crossring.webp", "season/split.webp",
            "season/coast.webp", "season/stone.webp", "season/wild.webp", "season/gp.webp")
 COMPRESSED = {".flac", ".webp", ".png", ".jpg", ".jpeg", ".gz", ".woff", ".webm", ".ogg", ".pdf", ".glb"}
 CODE = {".md", ".py", ".ts", ".c", ".mjs", ".css", ".sh", ".html", ".json", ".bat", ".command", ".txt", ".bin"}
@@ -71,7 +72,7 @@ def pack(name, pairs):
     with ZipFile(tmp, "w", allowZip64=True) as archive:
         for item, rel in pairs:
             payload = item.read_bytes()
-            info = ZipInfo(name + "/" + rel, date_time=(2026, 12, 29, 0, 0, 0))
+            info = ZipInfo(name + "/" + rel, date_time=(2026, 12, 30, 0, 0, 0))
             info.create_system = 3
             info.external_attr = (0o100755 if item.name in ("Play.py", "Play.command") or item.suffix == ".sh" else 0o100644) << 16
             method = ZIP_STORED if item.suffix in COMPRESSED else ZIP_DEFLATED
@@ -110,4 +111,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

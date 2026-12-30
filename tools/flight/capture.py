@@ -15,6 +15,9 @@ OUT.mkdir(exist_ok=True)
 sys.dont_write_bytecode=True
 sys.path[:0]=[str(ROOT/'watchtower/art/aircraft'),str(ROOT/'crosswind/art/foes')]
 import aircraft, needle, needleforge, darkstar, starforge
+sys.path.insert(0,str(HERE))
+import vanguard
+vanguard.install()
 
 # Split vertex corners on paint, hard normals and UV seams. All airframes
 # share a single material and draw, except articulated landing gear and

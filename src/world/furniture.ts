@@ -2,7 +2,7 @@ import {Quaternion,Vector3} from 'three/webgpu'
 import type {Car} from '../drive/physics'
 import {recordImpact} from '../drive/collision'
 import {FIXED_DT} from '../drive/spec'
-import {clamp} from '../math'
+import {clamp,type XYZ} from '../math'
 import type {Obstacle} from './obstacles'
 import {penetration} from './footprint'
 
@@ -228,6 +228,9 @@ class Prop {
       this.omega.setScalar(0)
       this.awake=false
     }
+    this.display()
+  }
+  display(){
     point.set(0,-this.shape.cg,0).applyQuaternion(this.rotation).add(this.position)
     this.sync(point,this.rotation)
   }
@@ -256,12 +259,56 @@ export class Furniture {
   /** A snapshot of props whose swept reach intersects a horizontal disc.
    * Position is the centre of mass, including for displaced street lights. */
   nearby(x:number,z:number,radius:number):readonly Readonly<Prop>[]{
+    return this.within(x,z,radius)
+  }
+  private within(x:number,z:number,radius:number){
     const found:Prop[]=[],r=radius+3.32
     for(let i=(x-r)>>5;i<=(x+r)>>5;i++)for(let j=(z-r)>>5;j<=(z+r)>>5;j++){
       const list=this.cells.get(i+j*1024)
       if(list)for(const p of list)if((p.position.x-x)**2+(p.position.z-z)**2<=(radius+p.shape.reach)**2)found.push(p)
     }
     return found
+  }
+  /** A combat session shares the island's instances. Restore even items
+   * displaced before entry, including motion that was still in progress. */
+  checkpoint(){
+    const saved=Array.from(this.cells.values()).flat().map(p=>({
+      p,x:p.position.clone(),q:p.rotation.clone(),v:p.velocity.clone(),w:p.omega.clone(),
+      awake:p.awake,loose:p.loose,rest:p.rest
+    }))
+    return ()=>{
+      this.moving.length=0
+      for(const {p,x,q,v,w,awake,loose,rest} of saved){
+        if(!p.loose&&!p.awake&&!loose&&!awake)continue
+        p.position.copy(x);p.rotation.copy(q);p.velocity.copy(v);p.omega.copy(w)
+        p.rest=rest;p.awake=awake;p.loose=loose
+        if(awake)this.moving.push(p)
+        this.relocate(p)
+        p.display()
+      }
+    }
+  }
+  /** Short radial impulses use the same free rigid bodies as a bumper
+   * strike. An off-centre hit tips a mast before its base lifts. */
+  scatter(at:XYZ,radius:number,clear:(from:XYZ,to:XYZ)=>boolean){
+    if(!this.cells.size)return
+    for(const obj of this.within(at.x,at.z,radius)){
+      const p=obj.position,dx=p.x-at.x,dz=p.z-at.z
+      const d=Math.hypot(dx,dz),reach=obj.shape.reach
+      const y=clamp(at.y,p.y-reach*.58,p.y+reach*.58)
+      const energy=Math.max(0,1-Math.hypot(d,y-at.y)/radius)
+      const impulse=Math.min(13,radius*1.49*energy*Math.sqrt(35*obj.invMass))
+      if(impulse<(obj.loose?.84:2.08)||!clear(at,{x:p.x,y,z:p.z}))continue
+      const u=d>.004?dx/d:1,v=d>.004?dz/d:0
+      obj.loose=true;obj.rest=0
+      obj.velocity.x+=u*impulse;obj.velocity.z+=v*impulse
+      obj.velocity.y+=Math.min(4.7,impulse*.53)
+      obj.velocity.clampLength(0,20)
+      const turn=impulse*(y-p.y-reach*.32)/(obj.shape.gyr**2)
+      obj.omega.x+=v*turn;obj.omega.z-=u*turn
+      obj.omega.clampLength(0,23)
+      if(!obj.awake){obj.awake=true;this.moving.push(obj)}
+    }
   }
   solve(car:Car){
     if(!this.cells.size)return 0
@@ -284,15 +331,17 @@ export class Furniture {
     }
     return peak
   }
+  private relocate(obj:Prop){
+    if(bin(obj.position)===obj.bin)return
+    const old=this.cells.get(obj.bin)!
+    old.splice(old.indexOf(obj),1)
+    this.index(obj)
+  }
   tick(dt:number){
     for(let i=this.moving.length-1;i>=0;i--){
       const obj=this.moving[i]
       obj.step(dt,this)
-      if(bin(obj.position)!==obj.bin){
-        const old=this.cells.get(obj.bin)!
-        old.splice(old.indexOf(obj),1)
-        this.index(obj)
-      }
+      this.relocate(obj)
       if(!obj.awake)this.moving.splice(i,1)
     }
   }

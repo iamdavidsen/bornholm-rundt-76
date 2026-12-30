@@ -193,3 +193,42 @@ test('shifting, braking, leaving the ground and respawning immediately clear the
   hold(.1,0)
   assert.ok(Math.abs(loops.get('gt7')!.gain.value-.89)<1e-6)
 })
+
+test('at steady high load the RS keeps two crank-locked takes at equal total power',()=>{
+  for(const fps of [30,60,120]){
+    const {car,hold,loops}=listen('rs',fps)
+    const gain=(name:string)=>loops.get(name)?.gain.value??0
+    for(const n of [.79,.81,.86,.92,.98]){
+      car.rpm=car.spec.redline*n
+      hold(.45,1)
+      assert.ok(Math.abs(gain('rs4')**2+gain('rs5')**2-1)<1e-5)
+      const a=loops.get('rs4')!.pitch.value*motors.rs[4][1]
+      const b=loops.get('rs5')!.pitch.value*motors.rs[5][1]
+      assert.ok(Math.abs(a-b)<2.5)
+    }
+    assert.ok(gain('rs5')>.43 && gain('rs5')<.45)
+    hold(.45,0)
+    assert.equal(gain('rs4'),0)
+    assert.ok(gain('rs7')>.88)
+    hold(1/fps,1)
+    assert.ok(gain('rs5')>.80)
+  }
+})
+
+test('the RS overlap backs off at limited bandwidth and leaves rivals and light throttle alone',()=>{
+  function blend(hz:number,rate:number,throttle:number,hero:boolean|'trackside'=true){
+    const {car,hold,loops}=listen('rs',60,rate,hz,hero)
+    car.rpm=car.spec.redline*.98
+    hold(.7,throttle)
+    return loops.get('rs4')?.gain.value??0
+  }
+  const ordinary=blend(48000,1,1)
+  assert.ok(ordinary>.88 && ordinary<.91)
+  assert.equal(blend(44100,1,1),ordinary)
+  assert.equal(blend(16000,1,1),0)
+  assert.ok(blend(32000,3,1)<ordinary*.9)
+  assert.equal(blend(22050,3,1),0)
+  assert.equal(blend(48000,1,.4),0)
+  assert.equal(blend(48000,1,1,false),0)
+  assert.equal(blend(48000,1,1,'trackside'),0)
+})

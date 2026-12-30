@@ -96,6 +96,12 @@ export class Controls {
   }
   get looking(){return this.lookFinger!==-1}
   setPointer(allow:boolean){this.allowPointer=allow}
+  /** Suppress only buttons held at handoff. A fresh press before the
+   * first racing frame (e.g. while the garage shaders warm) still counts. */
+  fromBattle(){
+    this.clear()
+    this.padButtons=this.connectedPad()?.buttons.map(b=>b.pressed)??[]
+  }
   clear(){
     this.takeOver()
     this.held.clear();this.fingers.clear()
@@ -137,7 +143,7 @@ export class Controls {
     for(const k of this.fingers.values())if(key===k)return true
     return false
   }
-  sample():DriveInput{
+  private connectedPad(){
     let pad:Gamepad|undefined
     if(!this.padBlocked)try{
       pad=navigator.getGamepads?.().find((p):p is Gamepad=>!!p?.connected&&p.mapping==='standard')
@@ -145,6 +151,10 @@ export class Controls {
       // Embeds can disallow gamepads while leaving keyboard and touch intact.
       this.padBlocked=e instanceof DOMException&&e.name==='SecurityError'
     }
+    return pad
+  }
+  sample():DriveInput{
+    const pad=this.connectedPad()
     if(pad){
       const events:Record<number,Action>={0:'confirm',1:'cancel',2:'reset',3:'camera',4:'garage',5:'rightBumper',8:'map',9:'pause',12:'up',13:'down',14:'previous',15:'next'}
       for(let j=0;j<pad.buttons.length;j++){

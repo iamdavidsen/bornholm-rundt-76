@@ -1,4 +1,4 @@
-import {MeshStandardNodeMaterial,SRGBColorSpace} from 'three/webgpu'
+import {MeshStandardNodeMaterial,SRGBColorSpace,type Node} from 'three/webgpu'
 import {attribute,mix,vec2,vec3,vec4,positionWorld,texture,normalView,normalWorldGeometry,cameraViewMatrix,
   float,abs,max,smoothstep,fwidth,fract,floor,clamp,saturate,mrt,velocity,sin,Fn,If,dot,dFdx,dFdy,sign} from 'three/tsl'
 import {map} from './maps'
@@ -6,7 +6,7 @@ import {rainfall,wetness} from './lighting'
 
 /** One continuous terrain. Survey-aligned traffic, treads, paint and repairs
  * coexist with world-aligned minerals and natural cover through every bend. */
-export async function makeGroundMaterial(){
+export async function makeGroundMaterial(pass?:{air:Node<'vec4'>,blend:Node<'float'>,lights:Node<'vec3'>}){
   const [bitumen,aggregate,wear,field,rubble,granite,rockNormal,weather,cobble,meadowNormals,tread,rubber,foreshore]=await Promise.all([
     map('macadam',16),map('aggregate',16),map('worn',16),map('tussock',8),map('grus',16),
     map('outcrop',8),map('gneiss',8),map('weather'),map('setts',8),
@@ -108,6 +108,17 @@ export async function makeGroundMaterial(){
   const asphaltEdge=cover.x.add(noise.mul(.22)).add(stone.sub(.48).mul(.17))
   const dirtEdge=cover.y.add(noise.mul(1.35)).add(grainFx.mul(.95)).add(shade.mul(1.5))
   const macadam=smoothstep(-.12,.14,asphaltEdge).oneMinus()
+  if(pass){
+    // Share albedo down to the last field texture at the first LOD seam.
+    // Aircraft cannot resolve painted stripes or aggregate beyond this
+    // ring. Fade the two road distances into the metric flight survey.
+    const gravel=smoothstep(-.54,.59,dirtEdge).oneMinus()
+    const base=mix(mix(fieldColor,vec3(.317,.257,.185),gravel),vec3(.083,.081,.074),macadam)
+    ground.colorNode=mix(base,pass.air.rgb,pass.blend).mul(wetness.mul(-.17).add(1))
+    ground.emissiveNode=pass.lights.mul(pass.blend)
+    ground.name='Fields • intermediate flight rings'
+    return ground
+  }
   const unsealed=max(smoothstep(-.88,.84,dirtEdge).oneMinus(),smoothstep(-.06,.78,asphaltEdge.add(shade.mul(.91))).oneMinus())
   const u=track.x.mul(.5).add(.5)
   // Sections dry, oxidise and get relaid at different times. Stretch
@@ -121,7 +132,11 @@ export async function makeGroundMaterial(){
   const polish=texture(rubber,vec2(u.add(wander),length.div(117.3)))
   const rut=texture(tread,vec2(u.add(wander.mul(.66)).add(noise.mul(.0067)),
     length.div(43.6).sub(sin(length.mul(.039)).mul(.112))))
-  const wearAmount=track.w
+  // The nearest road changes across a junction. Its surveyed distance
+  // can jump by kilometres in one triangle. Keep the world-space stone
+  // and rain, but fade out stretched traffic, grooves and lane paint.
+  const survey=smoothstep(span.mul(1.43),span.mul(1.91),fwidth(length)).oneMinus()
+  const wearAmount=track.w.mul(survey)
   const mineral=stone.sub(.5)
   // Saw cuts where a crew has replaced a crumbling asphalt shoulder. Each
   // patch has a different start, length and depth into the lane. The two
@@ -143,7 +158,10 @@ export async function makeGroundMaterial(){
   const seam=max(mask.r.mul(age.mul(.824).add(.176)),joint.mul(.69)).mul(wearAmount)
   const repair=max(mask.g.mul(age.mul(.672).add(.328)),patch).mul(wearAmount)
   const patina=polish.g.mul(.73).add(mask.b.mul(.27)).mul(wearAmount)
-  const wet=smoothstep(.39,.92,polish.b.mul(.51).add(atmosphere.mul(.47)).add(shade.mul(.31)).add(noise.mul(.19)))
+  // The blue channel averages .585. Fall back to the same sheen where
+  // tyre paths split so the junction doesn't darken under a low sun.
+  const traffic=mix(float(.585),polish.b,wearAmount)
+  const wet=smoothstep(.39,.92,traffic.mul(.51).add(atmosphere.mul(.47)).add(shade.mul(.31)).add(noise.mul(.19)))
   const dirt=smoothstep(.19,1.5,dirtEdge).oneMinus().mul(wearAmount)
   const wheelTrack=rut.g.mul(dirt)
   const mud=smoothstep(.42,.89,rut.b.add(shade.mul(.31))).mul(dirt)
@@ -158,19 +176,26 @@ export async function makeGroundMaterial(){
   // Fresh binder is cooler and darker. The wheel paths polish through
   // dust while wind blows fines back across the last few decimetres.
   const mineralHue=mix(vec3(.382,.423,.473),vec3(.566,.564,.562),age)
-  const worn=mineralHue.mul(asphalt.mul(asphalt))
+  // Raise aggregate contrast around the scan mean without shifting
+  // the overall tone of a receding road.
+  const grains=asphalt.mul(1.12).sub(.0492)
+  const worn=mineralHue.mul(grains.mul(grains))
     .mul(atmosphere.mul(.42).add(.754)).mul(shade.mul(.39).add(1))
     .mul(float(1).sub(seam.mul(.786)).sub(repair.mul(.36)).sub(patina.mul(.422)).sub(polish.r.mul(wearAmount).mul(.712)).max(.195))
-  const dust=smoothstep(-.891,.245,asphaltEdge.add(shade.mul(.887)).add(noise.mul(.42)))
-    .mul(age.mul(.333).add(.118)).mul(built.oneMinus())
+  const dust=smoothstep(-.891,.245,asphaltEdge.add(shade.mul(1.105)).add(noise.mul(.59)))
+    .mul(age.mul(.365).add(.13)).mul(built.oneMinus())
   const tar=mix(worn,shoulder,dust)
   // Integrate both edges independently. When a stripe becomes thinner
   // than the pixel footprint its brightness now falls with its coverage.
   const edgeSize=clamp(fwidth(cover.x).mul(.67),.016,1.63)
-  const flank=cover.x.add(.38)
+  const reliefFade=smoothstep(.031,.133,span).oneMinus().mul(survey)
+  // Aggregate bites a few millimetres out of the paint. Keep this
+  // variation in road metres and fade it before the stones go subpixel.
+  const fleck=asphaltEdge.sub(cover.x).mul(.252).mul(reliefFade)
+  const flank=cover.x.add(.38).add(fleck)
   const sideline=smoothstep(edgeSize.negate(),edgeSize,flank.add(.071))
     .sub(smoothstep(edgeSize.negate(),edgeSize,flank.sub(.071)))
-  const local=abs(track.x)
+  const local=abs(track.x.add(fleck.mul(.216)))
   const fw=clamp(fwidth(track.x).mul(.71),.0025,.4)
   const center=smoothstep(fw.negate(),fw,local.add(.015))
     .sub(smoothstep(fw.negate(),fw,local.sub(.015)))
@@ -179,17 +204,13 @@ export async function makeGroundMaterial(){
   const double=smoothstep(fw.negate(),fw,local.sub(.015))
     .sub(smoothstep(fw.negate(),fw,local.sub(.037)))
     .add(smoothstep(fw.negate(),fw,local.add(.037))).sub(smoothstep(fw.negate(),fw,local.add(.015)))
-  const fragment=asphalt.add(noise.mul(.38)).add(mineral.mul(.139))
-    .sub(seam.mul(.22)).sub(age.mul(.051)).sub(dust.mul(.137))
-  // The nearest survey can change from one road to another across a
-  // triangle at a fork. A legitimate change in road chainage is close to
-  // walking distance. Suppress false centre lines across a survey jump.
-  const jump=smoothstep(span.mul(1.43),span.mul(1.91),fwidth(track.y))
-  const clear=smoothstep(.817,2.117,cover.x.negate()).mul(jump.oneMinus())
+  const fragment=asphalt.add(noise.mul(.437)).add(mineral.mul(.208))
+    .sub(seam.mul(.36)).sub(age.mul(.047)).sub(dust.mul(.207)).sub(patina.mul(.162))
+  const clear=smoothstep(.817,2.117,cover.x.negate())
   const painted=max(sideline,mix(center.mul(dash),double,smoothstep(.87,.99,track.z)).mul(clear))
-    .mul(saturate(track.z.mul(1.9))).mul(smoothstep(.147,.384,fragment))
+    .mul(saturate(track.z.mul(1.9))).mul(survey).mul(smoothstep(.14,.343,fragment))
   const chalk=vec3(.641,.622,.544).mul(asphalt.mul(.689).add(.681))
-    .mul(float(1).add(patch.mul(.25)).sub(joint.mul(.64)).sub(dust.mul(.23)))
+    .mul(float(1).add(patch.mul(.11)).sub(joint.mul(.64)).sub(dust.mul(.23)))
   const paved=mix(tar,chalk,painted)
   const base=mix(surface,paved,macadam)
   const beachWet=smoothstep(-.45,1.12,positionWorld.y)
@@ -213,7 +234,7 @@ export async function makeGroundMaterial(){
   // wheel paths, sealed cracks and puddles.
   const roadRoughness=clamp(float(.423).add(rough.b.mul(.362)).add(age.mul(.054))
     .sub(patina.mul(.16)).sub(wet.mul(.161)).sub(seam.mul(.163)).sub(repair.mul(.108))
-    .add(painted.mul(.114)).add(noise.mul(.055)),.498,.94)
+    .add(painted.mul(.104)).add(noise.mul(.094)),.506,.94)
   // Dry, compacted ruts catch a broad sheen. Reserve sharp sun streaks
   // for water collecting in the same grooves during or after a shower.
   const dirtRoughness=float(.941).sub(wheelTrack.mul(.163)).sub(mud.mul(.174)).add(mineral.mul(.188)).max(.622)
@@ -240,10 +261,9 @@ export async function makeGroundMaterial(){
   const du=dFdx(xy),dv=dFdy(xy),det=du.x.mul(dv.y).sub(du.y.mul(dv.x))
   const height=seam.mul(.0038).sub(repair.mul(.0024)).sub(painted.mul(.00125))
   const dx=dFdx(height),dy=dFdy(height)
-  const reliefFade=smoothstep(.031,.133,span).oneMinus().mul(jump.oneMinus())
   const bevel=vec2(dx.mul(dv.y).sub(dy.mul(du.y)),dy.mul(du.x).sub(dx.mul(dv.x)))
     .mul(sign(det)).div(abs(det).max(.000002)).clamp(-.086,.086).mul(reliefFade)
-  const tarBump=roadBump.mul(float(.783).sub(wet.mul(.386)).sub(patina.mul(.163))).add(bevel)
+  const tarBump=roadBump.mul(float(.929).sub(wet.mul(.513)).sub(patina.mul(.256))).add(bevel)
   const bump=mix(soil,tarBump,macadam)
   // Each rain impact briefly tilts the normal of a puddle. Anchor the
   // phase and centre to the pavement, and attenuate subpixel wave crests
@@ -290,4 +310,3 @@ export async function makeGroundMaterial(){
   ground.mrtNode=mrt({velocity:vec4(velocity.xy,layer,1)})
   return ground
 }
-

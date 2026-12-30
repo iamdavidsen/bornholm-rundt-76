@@ -63,7 +63,13 @@ try{
       const camera=stage.camera.clone()
       const start=camera.position.clone()
       const forward=camera.getWorldDirection(start.clone()).setY(0).normalize()
+      // Shadow and optional coverage passes add their own mesh rows.
+      // Compare only the three visible layers of each species.
       const meshes=stage.grove.group.children
+      const species=meshes.filter(m=>m.name.endsWith(' · bark')).map(bark=>{
+        const part=name=>meshes.find(m=>m.name===bark.name.replace(/bark$/,name))
+        return [bark,part('shoots'),part('crown')]
+      })
       const results=[]
       for(let tier=1;tier<=4;tier++){
         stage.film.configure(tier)
@@ -75,8 +81,7 @@ try{
           camera.position.y=island.height(x,z)+2.4
           stage.grove.update(camera,scale,step/60)
           const current=new Map()
-          for(let index=0;index<meshes.length;index+=3){
-            const [bark,shoot,crown]=meshes.slice(index,index+3)
+          for(const [bark,shoot,crown] of species){
             if(bark.instanceMatrix!==shoot.instanceMatrix||bark.count!==shoot.count)throw new Error('Detached branches')
             const overlap=new Map()
             for(const mesh of [bark,crown]){

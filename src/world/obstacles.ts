@@ -28,6 +28,8 @@ function key(x:number,z:number){return (x>>5)+(z>>5)*1024}
  * independent of visual quality, LOD and whether the object is on screen. */
 export class Obstacles {
   readonly bins=new Map<number,Obstacle[]>()
+  /** Shared plant cells retain the live pose of every fallen tree. */
+  flora?:Flora
   readonly furniture=new Furniture((x,z,r)=>this.at(x,z,r))
   private readonly normal={x:0,z:0}
   readonly breakables=new Breakaways()
@@ -36,6 +38,7 @@ export class Obstacles {
    * Connect collision volumes to the exact plant or scan used by every LOD.
    * Pebbles that had no collider get a non-blocking strike sensor. */
   linkWild(island:Pick<Island,'height'>,flora:Flora,rocks:Stratum[]){
+    this.flora=flora
     this.breakables.height=(x,z)=>island.height(x,z)
     const match=(kind:SolidKind,p:Loose)=>{
       const list=this.bins.get(key(p.x,p.z))

@@ -13,6 +13,16 @@ export function shipMark(ship:ShipMark,right:number,forward:number,up:number,por
 }
 
 export const deckHeight=20
+/** Flight deck outline from stern to bow in metres. The two half widths
+ * differ at each station because the angled strip overhangs to port.
+ * The edge lights, walking boundary and radar share this outline. */
+export const sections=[
+  [-164,18,21.5],[-159,23,24],[-145,25.7,30.5],[-128,29.6,33.5],
+  [-115,32.9,33.5],[-97,36.8,33.5],[-65,42,34.5],[-45,45,34.5],
+  [-12,48,34.5],[25,48,34.5],[48,45.1,34.5],[63,41.5,31],
+  [72,39,26],[81,29,24],[89,24,23],[116,23,22],
+  [155,20,20],[165,17,17],[169,14,14]
+]
 const deck=(x:number,y:number,port=0)=>shipMark(carrier,x,y,deckHeight,port)
 // Mako gear datum. The launch bar is another 3.402 m forward.
 export const catapult={

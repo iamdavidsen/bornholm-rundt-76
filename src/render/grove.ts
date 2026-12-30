@@ -131,6 +131,7 @@ class Batch {
     }
     this.objects.push(mesh)
     group.add(mesh)
+    return mesh
   }
   include(p:Plant,threshold:number,dx:number,dz:number,d:number,eye:T.Vector3){
     if(this.count>=this.cap)return
@@ -191,6 +192,7 @@ export async function makeGrove(flora:Flora,island?:Island){
   group.name='Bøg, fyr og krat'
   if(compressedSite)treeStreams(data)
   const templates=nearModels(data)
+  const foliage:{cover:T.InstancedMesh,shoots:T.InstancedMesh}[]=[]
   const near:Batch[]=[],far:Batch[]=[],depth:Batch[]=[]
   const atlasHeight=metadata.reduce((h,tree)=>h+tree.height,0)
   let row=0
@@ -199,7 +201,9 @@ export async function makeGrove(flora:Flora,island?:Island){
     const real=new Batch(i>=7?360:320,false)
     const fake=new Batch(i>=7?2200:10400,true)
     real.add(group,templates[2*i],i>=4&&i<7?materials.pine:materials.beech,tree.name+' · bark',0)
-    real.add(group,templates[2*i+1],materials.leaf,tree.name+' · shoots',1)
+    const cover=real.add(group,templates[2*i+1],materials.cover,tree.name+' · leaf depth',-1)
+    const shoots=real.add(group,templates[2*i+1],materials.leaf,tree.name+' · shoots',1)
+    foliage.push({cover,shoots})
     const shade=new Batch(i>=7?360:320,false,true)
     shade.add(group,templates[2*i],i>=4&&i<7?materials.pine:materials.beech,tree.name+' · trunk shadow',0)
     shade.add(group,templates[2*i+1],materials.leaf,tree.name+' · canopy shadow',1)
@@ -230,7 +234,7 @@ export async function makeGrove(flora:Flora,island?:Island){
   }
   const thickets=new Map<Copse,{plants:Plant[],used:number}>()
   let frame=0
-  function update(camera:T.Camera,scale=1,t=0){
+  function update(camera:T.Camera,scale=1,t=0,pixels=0){
     frame++
     materials.clock.value=t
     camera.updateMatrixWorld()
@@ -317,9 +321,23 @@ export async function makeGrove(flora:Flora,island?:Island){
     }
     if(frame%120===0)for(const [cell,item] of thickets)if(item.used<frame-120)thickets.delete(cell)
     for(const batch of batches)batch.commit()
+    // Against dense leaf layers a cheap alpha and depth pass can reject
+    // hidden pixels before lighting. At smaller sizes a single drawing of
+    // the branches is cheaper. Leave the sun and mirror passes unchanged.
+    const layered=pixels>=5_000_000
+    for(const {cover,shoots} of foliage){
+      cover.visible=layered&&shoots.visible
+      shoots.material=layered?materials.lit:materials.leaf
+    }
   }
-  function sightline(camera:T.Camera,car?:{x:number,y:number,z:number}){
+  const bore=new T.Vector3()
+  function sightline(camera:T.Camera,car?:{x:number,y:number,z:number},inside=false){
     const aim=materials.sight.value
+    if(inside){
+      camera.getWorldDirection(bore)
+      aim.set(bore.x,bore.y,bore.z,-1.47)
+      return
+    }
     if(!car){aim.set(0,0,0,0);return}
     const p=camera.position,x=car.x-p.x,y=car.y+.86-p.y,z=car.z-p.z
     const distance=Math.max(1,Math.hypot(x,y,z))

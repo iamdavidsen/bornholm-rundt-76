@@ -27,6 +27,22 @@ save on the other device or website. Compare the cars and balance before you
 confirm. The game keeps the previous career on the destination device for
 recovery. Each device keeps its own graphics and control settings.
 
+ISLAND WAR
+
+Press I on the title screen. Join the Island Guard or The Choir and press
+Enter. Pick a kit with K, a vehicle with V and a launch point with [ or ].
+Press Enter to deploy. The front line starts you close to the fighting.
+
+Move with WASD. Right click to aim, left click to fire. Switch weapons with
+1, 2 or 3. Use R to reload and G for a grenade. Hold objectives to earn
+points. M opens squad orders. Q spots targets or calls for support.
+Press B on foot to order a vehicle drop and E to board or leave a vehicle.
+In an aircraft, G assists landing or hover. E ejects while airborne.
+
+F1 opens the field manual. P pauses and saves the battle. Redeploy to
+change equipment or press T at deployment to change teams. Choose Return
+to racing to leave. The war and racing career have separate local saves.
+
 STARTING OUT
 
 Press Enter to leave the title screen. Press E at the Svaneke flags to enter

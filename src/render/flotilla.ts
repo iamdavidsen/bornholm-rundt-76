@@ -2,14 +2,15 @@ import {binary,compressedSite} from '../assets'
 import * as T from 'three/webgpu'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
-import {attribute,cameraPosition,cameraWorldMatrix,float,mix,mrt,positionLocal,sin,smoothstep,
-  texture,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
-import {carrier,destroyer,frigate,parked,shipMark,type ShipMark} from '../world/flotilla'
+import {attribute,cameraPosition,cameraViewMatrix,cameraWorldMatrix,dFdx,dFdy,float,fract,fwidth,mix,mrt,
+  normalView,positionLocal,positionWorld,sign,sin,smoothstep,texture,uniform,uv,vec2,vec3,vec4,velocity} from 'three/tsl'
+import {carrier,destroyer,frigate,parked,sections,shipMark,type ShipMark} from '../world/flotilla'
 import type {SkyFrame} from '../world/conditions'
 import {distSq,clamp} from '../math'
 import {lakeLight,sunDirection,twilight,wetness} from './lighting'
 import {map} from './maps'
 import {worldLocked} from './still'
+import type {DeckWatch} from './watch'
 
 const formation=[
   {root:carrier,name:'87',length:333,beam:40,stem:155,stern:156},
@@ -73,36 +74,44 @@ export async function readHulls(data:ArrayBuffer){
   return ships
 }
 
-// Half beams from the deck plan. The landing strip projects farther to
-// port than the island and lifts on the starboard side.
-const stations=[[-164,18,21.5],[-145,25.7,30.5],[-115,32.9,33.5],[-65,42,34.5],[-12,48,34.5],
-  [25,48,34.5],[63,41.5,31],[81,29,24],[89,24,23],[155,20,20],[169,14,14]]
 const perimeter:number[][]=[]
-for(let i=1;i<stations.length;i++){
-  const p=stations[i-1],q=stations[i],n=Math.ceil((q[0]-p[0])/17)
+for(let i=1;i<sections.length;i++){
+  const p=sections[i-1],q=sections[i],n=Math.ceil((q[0]-p[0])/17)
   for(let j=0;j<n;j++){
     const axis=(k:number)=>p[k]+(q[k]-p[k])*j/n
-    perimeter.push([-axis(1)-.26,axis(0)],[axis(2)+.26,axis(0)])
+    const along=Math.max(-163.86,axis(0))
+    perimeter.push([-axis(1)+.14,along],[axis(2)-.14,along])
   }
 }
 
 /** The deck is usually hundreds of metres beyond the sun shadow map.
- * Project a small footprint field under the parked airframes. The other
- * channels carry warm and cold light pools in the same deck coordinates. */
-function apron(){
-  const w=208,h=680,data=new Uint8Array(w*h*4)
+ * Bake projected shade, warm and cool light pools and tight contact
+ * shadows into one RGBA field, in deck coordinates. */
+function apron(hull:T.BufferGeometry){
+  const scale=4,w=104*scale,h=340*scale,data=new Uint8Array(w*h*4)
   function dab(x:number,y:number,heading:number,sx:number,sy:number,weight:number,channel=0){
-    const c=Math.cos(heading),s=Math.sin(heading),span=Math.max(sx,sy)*2
-    const u=(x+57)*2,v=(y+170)*2
+    const c=Math.cos(heading),s=Math.sin(heading),span=Math.max(sx,sy)*scale
+    const u=(x+57)*scale,v=(y+170)*scale
     for(let i=Math.max(0,Math.floor(v-span));i<Math.min(h,v+span);i++){
       for(let j=Math.max(0,Math.floor(u-span));j<Math.min(w,u+span);j++){
-        const dx=(j+.5-u)*.5,dy=(i+.5-v)*.5
+        const dx=(j+.5-u)/scale,dy=(i+.5-v)/scale
         const r2=((dx*c-dy*s)/sx)**2+((dx*s+dy*c)/sy)**2
         if(r2>=1)continue
         const k=(i*w+j)*4+channel
         data[k]=Math.max(data[k],Math.round(weight*(1-r2)**1.37*255))
       }
     }
+  }
+  // Read the lowest rubber vertices of the static ship once. This
+  // follows the soles of the crew and all tow tractor tyres without
+  // duplicating the yard's placement list or adding a shadow draw.
+  const {position,shipFinish}=hull.attributes
+  for(let i=0;i<position.count;i++){
+    const height=position.getY(i)-20
+    if(height<-.01||height>.085||shipFinish.getX(i)<.805||shipFinish.getY(i)>.03)continue
+    const x=position.getX(i),y=-position.getZ(i)
+    dab(x,y,0,.91,.91,.63)
+    dab(x,y,0,.36,.36,.96,3)
   }
   const c=Math.cos(carrier.heading),s=Math.sin(carrier.heading)
   for(const p of parked){
@@ -112,6 +121,12 @@ function apron(){
     dab(x,y,a,2.38,10,.89)
     dab(x,y,a,6.53,3.54,.88)
     dab(x-Math.sin(a)*5.5,y-Math.cos(a)*5.5,a,4.76,2.8,.72)
+    // Gear centres in each model's frame. Leave the live catapult
+    // unpainted so the player's moving aircraft never leaves a ghost.
+    const mako=p.kind==='mako',track=mako?1.49:1.39,aft=mako?1.13:1.91,nose=mako?3.4:4.4
+    const ca=Math.cos(a),sa=Math.sin(a)
+    for(const side of [-track,track])dab(x+ca*side-sa*aft,y-sa*side-ca*aft,a,.56,.67,.99,3)
+    dab(x+sa*nose,y+ca*nose,a,.49,.59,.98,3)
   }
   dab(25,-5,0,10.6,22,.95)
   for(const [x,y] of perimeter)dab(x,y,0,7.36,5.97,.91,1)
@@ -125,7 +140,72 @@ function apron(){
   return tex
 }
 
-function hullPaint(deck:T.Texture,weather:T.Texture,field:T.Texture,deflector:T.Node<'float'>){
+/** Detail in ship metres, registered to the panel seams, staggered tie-down
+ * sockets and twin launch slots in the original paint master. Fade before
+ * a socket spans only a few pixels. The stock mip chain takes over in flight. */
+function nonSkid(grit:T.Texture,weather:T.Texture,albedo:T.Node<'vec3'>,mip:T.Node<'vec3'>,deck:T.Node<'float'>){
+  grit.wrapS=grit.wrapT=T.RepeatWrapping
+  grit.anisotropy=8
+  const q=vec2(positionLocal.x,positionLocal.z.negate())
+  const span=fwidth(q).length()
+  const fine=smoothstep(.011,.064,span).oneMinus()
+  const near=smoothstep(.063,.26,span).oneMinus()
+  const chips=texture(grit,q.mul(vec2(.2734,.2676)).add(vec2(.27,.44)))
+  const wear=texture(weather,q.mul(vec2(.174,.057))).b
+  const damp=smoothstep(.36,.68,wear).oneMinus()
+  const enamel=smoothstep(.143,.329,albedo.r)
+  const panel=vec2(1.12,9.76)
+  const edge=fract(q.add(vec2(0,165)).div(panel).add(.5)).sub(.5).abs().mul(panel)
+  const joint=smoothstep(.003,.016,edge.x.min(edge.y)).oneMinus()
+
+  const row=q.y.div(1.524).add(.5).floor(),shift=fract(row.mul(.5))
+  const delta=vec2(fract(q.x.div(3.048).sub(shift).add(.5)).sub(.5).mul(3.048),q.y.sub(row.mul(1.524)))
+  const centre=q.sub(delta)
+  const spread=centre.x.add(.4).abs().sub(9.8).abs()
+  const clear=centre.y.lessThan(35).or(centre.y.greaterThan(40.3)
+    .select(spread.greaterThan(.86),spread.greaterThan(7.2)))
+  // Fold the five spokes into three axes. Distance to the closest spoke
+  // avoids a trigonometric polar seam through the middle of the socket.
+  const y=delta.y.abs(),x=delta.x,radius=delta.length()
+  const nearest=x.max(x.mul(.309017).add(y.mul(.951057))).max(x.mul(-.809017).add(y.mul(.587785)))
+  const spoke=smoothstep(.005,.011,radius.mul(radius).sub(nearest.mul(nearest)).max(0).sqrt()).oneMinus()
+  const socket=smoothstep(.108,.119,radius).oneMinus().mul(clear.select(1,0))
+  const dish=smoothstep(.081,.095,radius).oneMinus().mul(spoke.oneMinus()).mul(socket)
+  const steel=socket.sub(dish).mul(fine)
+  // Existing forged beams sit 23 mm above the deck. The film's close
+  // rail has eleven bolt heads on each side per five-metre section.
+  const rail=q.x.add(.4).abs().sub(9.8).abs()
+  const track=positionLocal.y.sub(20.023).abs().lessThan(.012)
+    .and(rail.lessThan(.297)).and(q.y.sub(103.902).abs().lessThan(47.502)).select(fine,0)
+  const bolt=vec2(rail.sub(.208),fract(q.y.sub(56.402).mul(2.2)).sub(.5).div(2.2)).length()
+  const head=smoothstep(.012,.017,bolt).oneMinus()
+  const seat=smoothstep(.018,.025,bolt).oneMinus()
+  const polish=head.mul(.312).sub(seat.mul(.85)).add(chips.r.sub(.5).mul(.7)).mul(track)
+  const detail=chips.r.sub(.5).mul(1.28).add(wear.sub(.5).mul(.455)).mul(near)
+  // Keep the painted edges readable at walking height. Limit the
+  // sharpening against the next mip to protect dark rubber streaks.
+  const contrast=albedo.sub(mip).clamp(-.064,.122)
+  const ink=albedo.add(contrast.mul(fine)).max(albedo.mul(.67))
+  const paint=mix(ink.mul(joint.mul(fine).mul(.41).oneMinus()),vec3(.195,.206,.212),steel.mul(.84))
+    .mul(dish.mul(fine).mul(.89).oneMinus()).mul(detail.add(1))
+
+  // Recover the world slope from screen-space gradients. This also keeps
+  // the relief aligned on the moving lift and during steep banked flybys.
+  const height=chips.g.mul(.0018).add(enamel.mul(.0011)).sub(joint.mul(.0024))
+    .add(socket.mul(.0028)).sub(dish.mul(.009))
+  const du=dFdx(positionWorld.xz),dv=dFdy(positionWorld.xz)
+  const det=du.x.mul(dv.y).sub(du.y.mul(dv.x))
+  const dx=dFdx(height),dy=dFdy(height)
+  const slope=vec2(dx.mul(dv.y).sub(dy.mul(du.y)),dy.mul(du.x).sub(dx.mul(dv.x)))
+    .mul(sign(det)).div(det.abs().max(.000001)).clamp(-.24,.24).mul(fine).mul(deck)
+  const normal=normalView.sub(cameraViewMatrix.mul(vec4(slope.x,0,slope.y,0)).xyz).normalize()
+  const rough=chips.b.sub(.49).mul(.86).add(wear.sub(.5).mul(.36)).sub(steel.mul(.25))
+    .sub(enamel.mul(.065)).mul(near)
+  const water=damp.mul(.47).add(.099).mul(wetness).mul(near).mul(deck)
+  return {paint,normal,rough,steel,water,polish}
+}
+
+function hullPaint(deck:T.Texture,grit:T.Texture,weather:T.Texture,field:T.Texture,deflector:T.Node<'float'>){
   deck.colorSpace=T.SRGBColorSpace
   deck.anisotropy=8
   const paint=new T.MeshStandardNodeMaterial({side:T.DoubleSide})
@@ -151,20 +231,26 @@ function hullPaint(deck:T.Texture,weather:T.Texture,field:T.Texture,deflector:T.
     sunDirection.x.mul(s).sub(sunDirection.z.mul(c)))
   const displaced=at.add(sun.mul(vec2(1.63/104,1.63/340)).div(sunDirection.y.max(.239)))
   const shadow=texture(field,displaced).r.mul(smoothstep(.03,.27,sunDirection.y))
-  const pattern=texture(deck,at).rgb.mul(float(1).sub(plan.r.mul(.43)).sub(shadow.mul(.39)))
+  const ink=texture(deck,at)
+  const surface=nonSkid(grit,weather,ink.rgb,ink.level(float(1)).rgb,coat.w)
+  const contact=plan.a.mul(.78).oneMinus()
+  const pattern=surface.paint.mul(float(1).sub(plan.r.mul(.49)).sub(shadow.mul(.39))).mul(contact)
   const streak=texture(weather,vec2(p.z.sub(p.x.mul(.81)).div(19),p.y.div(55))).b
-  const grime=streak.mul(.19).add(.887)
+  const grime=mix(streak.mul(.19).add(.887),float(1),coat.w).add(surface.polish)
   const coated=rgb.mul(rgb).mul(mix(vec3(1),pattern,coat.w))
   const wet=wetness.mul(coat.w.mul(.46).add(.09))
   paint.colorNode=coated.mul(grime).mul(wet.mul(.49).oneMinus())
-  paint.roughnessNode=coat.x.mul(wet.oneMinus()).add(streak.sub(.5).mul(.124)).max(.12)
-  paint.metalnessNode=coat.y
+  paint.normalNode=surface.normal
+  const rough=coat.x.add(mix(streak.sub(.5).mul(.124),surface.rough,coat.w))
+  paint.roughnessNode=rough.mul(wet.oneMinus()).sub(surface.water.mul(.132)).clamp(.12,1)
+  paint.metalnessNode=coat.y.add(surface.steel.mul(.46).mul(coat.w))
+  paint.mrtNode=mrt({velocity:vec4(velocity.xy,surface.water.mul(contact),1)})
   const pool=plan.g.mul(vec3(.156,.075,.025)).add(plan.b.mul(vec3(.05,.103,.162)))
   const bridge=smoothstep(.153,.174,coat.x).oneMinus().mul(smoothstep(12,16,p.y))
     .mul(smoothstep(19,20,p.y).oneMinus().add(smoothstep(24,28,p.y)))
   const watch=vec3(.439,.247,.118).mul(streak.mul(.81).add(.29)).mul(bridge)
   paint.emissiveNode=coated.mul(coat.z).mul(twilight.mul(11.13).add(.277))
-    .add(pool.mul(coat.w).add(watch).mul(twilight))
+    .add(pool.mul(coat.w).mul(contact).add(watch).mul(twilight))
   return paint
 }
 
@@ -245,11 +331,11 @@ function runningLights(clock:T.Node<'float'>,energy:T.Node<'float'>,horizon:T.No
   }
   for(const [x,y] of perimeter)lens(shipMark(carrier,x,y,20.041),warm,1)
   for(let j=0;j<=6;j++){
-    lens(shipMark(carrier,j*4-12,169,20.18),green,.85)
-    lens(shipMark(carrier,j*5-15,-164,20.18),red,.81)
+    lens(shipMark(carrier,j*4-12,168.86,20.044),green,.85)
+    lens(shipMark(carrier,j*5-15,-163.86,20.044),red,.81)
   }
   for(let i=0;i<10;i++)for(const x of [9.4,-10.2])
-    lens(shipMark(carrier,x,56.4+i*10.56,20.126),cool,.72)
+    lens(shipMark(carrier,x,56.4+i*10.56,20.052),cool,.72)
   lens(shipMark(carrier,25,-7,63.4),red,1.81,1)
   lens(shipMark(carrier,32,-5,37),green,1.31)
   for(const [ship,mast,span,deck] of [[destroyer,38.3,9.9,6.9],[frigate,37.5,9.4,6.2]] as const){
@@ -269,9 +355,9 @@ function runningLights(clock:T.Node<'float'>,energy:T.Node<'float'>,horizon:T.No
     side:T.DoubleSide,forceSinglePass:true,fog:false})
   const bulb=attribute('bulb','vec4'),signal=attribute('signal','float')
   const eye=cameraPosition.sub(positionLocal),distance=eye.length()
-  const size=distance.mul(.0035).add(.78).mul(bulb.w)
+  const size=distance.mul(.0035).add(smoothstep(2,32,distance).mul(.579)).add(.201).mul(bulb.w)
   const offset=cameraWorldMatrix.mul(vec4(uv().mul(size),0,0)).xyz
-  m.positionNode=worldLocked(positionLocal.add(offset).add(eye.normalize().mul(.071)))
+  m.positionNode=worldLocked(positionLocal.add(offset).add(eye.normalize().mul(.018)))
   m.mrtNode=mrt({normal:vec4(0),velocity:vec4(0)})
   const radius=uv().dot(uv())
   const glow=smoothstep(.15,.98,radius).oneMinus().div(radius.mul(15).add(1))
@@ -342,10 +428,14 @@ export class Flotilla {
   private lift?:T.Mesh<T.BoxGeometry,T.MeshStandardNodeMaterial>
   private well?:T.Mesh
   private deck?:T.Texture
+  private grit?:T.Texture
   private field?:T.Texture
   private paint?:T.MeshStandardNodeMaterial
   private wake?:ReturnType<typeof wakes>
   private lenses?:ReturnType<typeof runningLights>
+  private crew?:DeckWatch
+  private crewLoad?:Promise<void>
+  private crewRetry=0
   private retry=0
   private disposed=false
   constructor(private readonly scene:T.Scene){
@@ -362,21 +452,48 @@ export class Flotilla {
       throw error
     })
   }
+  /** Optional for an immediate carrier deployment. Normal drives load
+   * only the offshore hulls until the camera actually reaches the ship. */
+  async prepareDeck(){
+    await this.load()
+    if(!this.models||this.disposed)return
+    const source=this.models[0][0]
+    return this.crewLoad??=import('./watch').then(({DeckWatch})=>DeckWatch.load(source)).then(crew=>{
+      if(this.disposed){crew.dispose();return}
+      this.crew=crew
+      this.group.add(crew.group)
+    }).catch(error=>{
+      this.crewLoad=undefined
+      this.crewRetry=performance.now()+15000
+      console.warn('Using distant deck figures',error)
+    })
+  }
   private async build(){
-    const [models,deck,weather,swell]=await Promise.all([
-      loadShips(),new T.TextureLoader().loadAsync(base+'deck.webp'),map('weather'),map('swell',8)
+    const loader=new T.TextureLoader()
+    // Close-up grain is optional. Losing just this request must never
+    // hide a runway that a player can still land on.
+    const grip=loader.loadAsync(base+'grit.webp').catch(()=>{
+      const neutral=new T.DataTexture(new Uint8Array([128,128,125,255]),1,1)
+      neutral.needsUpdate=true
+      return neutral
+    })
+    const [models,deck,grit,weather,swell]=await Promise.all([
+      loadShips(),loader.loadAsync(base+'deck.webp'),grip,map('weather'),map('swell',8)
     ])
     if(this.disposed){
       for(const hull of models)for(const level of hull)level.dispose()
       deck.dispose()
+      grit.dispose()
       return
     }
     this.models=models
     this.deck=deck
-    const paint=this.paint=hullPaint(deck,weather,this.field=apron(),this.deflector)
+    this.grit=grit
+    const paint=this.paint=hullPaint(deck,grit,weather,this.field=apron(models[0][0]),this.deflector)
     for(const [i,{root,name}] of formation.entries()){
       const mesh=new T.Mesh(models[i][this.lod[i]],paint)
       mesh.name='Baltic • '+name
+      mesh.receiveShadow=i===0
       mesh.position.set(root.x,root.y,root.z)
       mesh.rotation.y=-root.heading
       mesh.updateMatrix()
@@ -396,6 +513,7 @@ export class Flotilla {
     slab.setAttribute('shipFinish',new T.BufferAttribute(coat,4))
     this.lift=new T.Mesh(slab,paint)
     this.lift.name='87 • aircraft elevator'
+    this.lift.receiveShadow=true
     this.lift.position.set(carrier.x,20,carrier.z)
     this.lift.rotation.y=-carrier.heading
     this.well=new T.Mesh(liftWell(),paint)
@@ -438,6 +556,13 @@ export class Flotilla {
         this.lod[i]=next
       }
     }
+    const approach=d2+(p.y-20)**2
+    if(approach<475**2&&!this.crewLoad&&performance.now()>=this.crewRetry)void this.prepareDeck()
+    if(this.crew){
+      const close=this.lod[0]===0&&approach<(this.crew.group.visible?205:184)**2
+      this.crew.update(camera,frame.time,close,1-fold)
+      this.ships[0].geometry=close?this.crew.hull:this.models[0][this.lod[0]]
+    }
     this.lift!.visible=this.ships[0].visible
     this.lift!.position.y=lift
     this.well!.visible=this.ships[0].visible&&d2<585**2
@@ -450,9 +575,11 @@ export class Flotilla {
     this.group.removeFromParent()
     this.group.clear()
     this.ships.length=0
+    this.crew?.dispose()
     for(const hull of this.models??[])for(const level of hull)level.dispose()
     this.models=undefined
     this.deck?.dispose()
+    this.grit?.dispose()
     this.field?.dispose()
     this.lift?.geometry.dispose()
     this.well?.geometry.dispose()

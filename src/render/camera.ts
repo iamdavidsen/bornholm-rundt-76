@@ -6,6 +6,8 @@ import {angle,clamp,damp,ease,mix,sat} from '../math'
 import type {Island} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
 
+type LookInput=Pick<Controls,'lookX'|'lookY'|'stickX'|'stickY'|'looking'|'rear'>
+
 /** Closed-form critically damped response. Independent state lets a road
  * impulse move the suspension, seat and boom on different time scales. */
 class Spring {
@@ -103,7 +105,7 @@ export class Director {
     c.position.set(car.x+dx*r,h,car.z+dz*r)
     c.rotation.set(-pitch,-heading,bank,'YXZ')
   }
-  private look(input:Controls,dt:number,manual=false){
+  private look(input:LookInput,dt:number,manual=false){
     this.orbit=angle(this.orbit-input.lookX*.005)
     this.elevation=clamp(this.elevation+input.lookY*.0037,-.26,1.15)
     if(manual){
@@ -119,7 +121,7 @@ export class Director {
     }
     input.lookX=input.lookY=0
   }
-  showroom(car:Car,t:number,dt:number,input:Controls,garage=false){
+  showroom(car:Car,t:number,dt:number,input:LookInput,garage=false){
     if(garage)this.look(input,dt,true)
     const a=innerWidth/innerHeight
     const mobile=a<1.09
@@ -135,7 +137,7 @@ export class Director {
     this.boom(car,car.heading+this.showHeading+orbit,r*Math.cos(elev),Math.max(.4,y),this.showPitch+elev*.93,0,false)
     this.lens(.07,fov,mobile?0:garage?.151:.157,mobile?garage?.179:.035:.036)
   }
-  photo(car:Car,rig:VehicleVisual,dt:number,input:Controls){
+  photo(car:Car,rig:VehicleVisual,dt:number,input:LookInput){
     this.look(input,dt,true)
     rig.setCockpit(false)
     const angle=this.elevation+.18
@@ -143,7 +145,7 @@ export class Director {
     this.boom(car,car.heading+this.orbit,distance*Math.cos(angle),.64+distance*Math.sin(angle),angle)
     this.lens(.04,this.photoFov)
   }
-  drive(car:Car,rig:VehicleVisual,view:number,input:Controls,step:number,motion:number,stamp:number,launchTime=0){
+  drive(car:Car,rig:VehicleVisual,view:number,input:LookInput,step:number,motion:number,stamp:number,launchTime=0){
     const dt=clamp(step,0,.1)
     const c=this.camera
     const v=sat(car.speed/66)

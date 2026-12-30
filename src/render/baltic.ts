@@ -51,7 +51,7 @@ export function marineGrid(high:boolean){
   const sectors=high?184:116,rings=high?110:74
   const p=[0,0,0],n=[0,1,0],indices:number[]=[]
   for(let i=1;i<=rings;i++){
-    const r=i===rings?6000:i===rings-1?560:4.7*(Math.exp(4.44*i/rings)-1)
+    const r=i===rings?9400:i===rings-1?560:4.7*(Math.exp(4.44*i/rings)-1)
     for(let j=0;j<sectors;j++){
       const a=TAU*j/sectors
       p.push(r*Math.sin(a),0,r*Math.cos(a));n.push(0,1,0)
@@ -71,7 +71,7 @@ type F=T.Node<'float'>
 type V2=T.Node<'vec2'>
 type V3=T.Node<'vec3'>
 interface Sky {
-  grey:V3,coverage:F,extinction:F
+  grey:V3,coverage:F,extinction:F,pathScale:F
   light:V3,sparkle:V3,horizon:V3,wind:F,illumination:F
   solar:V3,veil:V3,band:V3,source:F,glitter:F
 }
@@ -186,7 +186,7 @@ export function makeSea(island:Island,high:boolean,sky:T.Texture,noise:T.Texture
   // A thin veil over the inshore crests, then full optical thickness by
   // the clip plane. Keep the warm strip of air above colder deep water.
   const marine=pearl.mul(mix(vec3(.698,.792,.868),vec3(.957,.973,.985),smoothstep(775,3080,d)))
-  const path=d.sub(33).max(0).mul(.000878)
+  const path=d.sub(33).max(0).mul(.000878).mul(skyLight.pathScale)
   const column=path.mul(path.add(1)).mul(-.48).exp().oneMinus()
   const fogSea=smoothstep(7,316,d).mul(extinction)
   mat.colorNode=mix(mix(surface,marine,column),grey,fogSea)

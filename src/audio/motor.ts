@@ -382,6 +382,15 @@ export class Motor {
       // Compensate part of the change in overall level under load.
       levelTrim-=db*(db<0?.033:.008)
     }
+    // The top RS take has a bright swell every 130 engine cycles.
+    // Keep the adjacent take in the mix at sustained high load, with
+    // room for the original throttle attack and the playback bandwidth.
+    let sustain = 0
+    if (this.shaft && car.body === 'rs' && rpm > this.profile[4][1]) {
+      const bandwidth = this.bus.context.sampleRate * this.profile[4][1] / (2 * rpm * doppler)
+      sustain = ease((n-.80)/.16) * ease((load-.45)/.42) * (1-.75*this.attack) * ease((bandwidth-6500)/3900)
+      levelTrim *= 1-.008*sustain
+    }
     move(this.pipe.gain, voice*levelTrim, at, dip > .25 ? .009 : .018)
     if (this.bulkhead) {
       // Leave the lower firing orders in the chassis. A shelf takes the
@@ -389,7 +398,11 @@ export class Motor {
       // The buggy's open cage lets more of its rear engine through.
       const loss = car.body === 'dune' ? 3.2 : 5.75
       const opening = cabin ? Math.max(this.attack, .7 * blip) : 0
-      move(this.bulkhead.gain, cabin ? -loss * (1 - .73 * opening) : 0, at, opening > .1 ? .017 : .048)
+      // The faster lower take brings up the upper mids. Keep the
+      // original cabin cutoff and shade just the top end outside.
+      if (car.body === 'rs') move(this.bulkhead.frequency, cabin ? 400 : 2340, at, .044)
+      const shade = cabin ? -loss*(1-.73*opening) - .78*sustain : -2.25*sustain
+      move(this.bulkhead.gain, shade, at, opening > .1 ? .017 : .048)
     }
     const freq = 1940 + 1050*n + pipeLoad * (4610 + 5490*n)
     move(this.throat.frequency, Math.min(this.bus.context.sampleRate*.46,freq*timbre[car.body][3]), at, .027)
@@ -415,9 +428,14 @@ export class Motor {
     }
     // Allow for the extra energy through the tuned exhaust peak.
     const trim = carry ? Math.sqrt(1 - 2.78 * carry * carry) : 1
+    // Both RS layers follow the same shaft speed. Their squared gains
+    // still sum to one throughout the normal upper crossfade.
+    const top = sustain ? weights(rpm,5,this.profile)*(1-.56*sustain) : 0
+    const under = sustain ? Math.sqrt(Math.max(0,1-top*top)) : 0
     for (let j = 0; j < this.loops.length; j++) {
       const taper = j < 6 ? Math.sqrt(1-coast*coast) : coast
-      const weight = taper * (carry && j === 2 ? carry : weights(rpm, j, this.profile) * trim)
+      const main = sustain && j===4 ? under : sustain && j===5 ? top : weights(rpm,j,this.profile)
+      const weight = taper * (carry && j === 2 ? carry : main * trim)
       const speed = rpm * doppler / this.profile[j][1]
       this.loops[j].set(at, weight, speed, .018, dip ? .010 : .019)
     }

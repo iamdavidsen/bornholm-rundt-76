@@ -8,6 +8,21 @@ import {MeshoptEncoder as encoder,MeshoptSimplifier as simplify} from 'meshoptim
 const here=dirname(fileURLToPath(import.meta.url))
 const out=join(here,'../../public/flotilla')
 mkdirSync(out,{recursive:true})
+// The flight deck can be visited on foot. Keep the master projection at
+// twelve pixels per metre within a 4096 limit. The reusable non-skid
+// surface carries diffuse intensity, relief and roughness in linear RGB.
+function surfaces(){
+  const paint=join(here,'../../../watchtower/art/navy/paint')
+  for(const [input,name,size,quality] of [
+    ['nonskid','deck','1248x4080','92'],
+    ['flint','grit','768x768','91']
+  ])execFileSync('magick',[join(paint,input+'.jpg'),'-filter','Lanczos','-resize',size,
+    '-strip','-quality',quality,'-define','webp:method=6',join(out,name+'.webp')],{stdio:'inherit'})
+}
+if(process.argv.includes('--deck-only')){
+  surfaces()
+  process.exit(0)
+}
 await Promise.all([encoder.ready,simplify.ready])
 
 const chunks=[Buffer.from('B76N')]
@@ -59,5 +74,4 @@ for(const name of ['carrier','destroyer','frigate']){
 const fleet=Buffer.concat(chunks)
 writeFileSync(join(out,'hulls.bin'),fleet)
 console.log(fleet.byteLength,'bytes')
-execFileSync('magick',[join(here,'../../../watchtower/art/navy/paint/nonskid_distant.jpg'),
-  '-strip','-quality','90','-define','webp:method=6',join(out,'deck.webp')],{stdio:'inherit'})
+surfaces()

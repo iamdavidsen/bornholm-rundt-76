@@ -1,3 +1,7 @@
+import type { Side } from '../front/battleTypes'
+import type { FrontCue, FrontPhase, FrontScore } from './score'
+import type { CombatAudioFrame } from '../front/combatAudio'
+import type { CombatMix } from './combat'
 import { IslandRadio } from './radio'
 import { Quays, type TownSurvey } from './harbour'
 import { Intercom, loadPace, type PacePhrase } from './intercom'
@@ -7,14 +11,14 @@ import type { FlightFrame } from '../render/makoFrame'
 import { FlightMix, loadFlight } from './flight'
 import { isEclipse,prepareEclipse } from './eclipse'
 import { ease, sat } from '../math'
-import { Stage, decode, loadFiles, playCue, type Banks, type FileRequests, type Files, type Cue } from './voices'
+import { Stage, decode, loadFiles, loadMono, playCue, type Banks, type FileRequests, type Files, type Cue } from './voices'
 import { DrivingMix, type Listening } from './driving'
 import { micHeading, trackLevel, type CameraEar } from './trackside'
 import { Roadside, type RoadSurvey } from './roadside'
 import type { Reflectors } from './street'
 import { loadVenues, nearVenue, VenueMix } from './venues'
 
-export type { Cue, Listening }
+export type { Cue, Listening, FrontPhase, FrontCue }
 export type { RoadSurvey }
 
 // The 48 kHz banks take 71 MB decoded and 11 MB compressed. Only
@@ -55,6 +59,20 @@ export class GameAudio {
   private quays?: Quays
   private venuesAfter = 0
   private wing?: FlightMix
+  private field?: Reflectors
+  private score?: FrontScore
+  private scorePhase:FrontPhase='off'
+  private scoreSide:Side='human'
+  private scoreEnabled=true
+  private fetchingScore?:Promise<void>
+  private retryScore=0
+  private combatMix?: CombatMix
+  private canopyOpen = false
+  private combatCode?: typeof import('./combat')
+  private combatBank?: AudioBuffer
+  private fetchingCombat?: Promise<void>
+  private retryCombat = 0
+  private spent = new WeakMap<CombatAudioFrame['battle']['events'], number>()
   private flightTrim = 1
   private flightRate = 1
   private wingCut = false
@@ -63,6 +81,9 @@ export class GameAudio {
   private scrubUntil = -Infinity
   private fetchingWing?: Promise<void>
   private retryWing = 0
+  private squad?: Intercom
+  private fetchingSquad?: Promise<void>
+  private retrySquad=0
   private intercom?: Intercom
   private fetchingPace?: Promise<void>
   private retryPace = 0
@@ -137,6 +158,113 @@ export class GameAudio {
     return Promise.all([aircraft, prepareEclipse(this.ctx)]).then(() => {})
   }
 
+  /** The briefing, map and results can play on a paused menu. In the
+   * field only objectives and the late push have music. Tactical cues
+   * stay available with score disabled. Pass off on leaving the campaign. */
+  frontScore(phase:FrontPhase,side:Side,enabled=true) {
+    this.scorePhase=phase
+    this.scoreSide=side
+    this.scoreEnabled=enabled
+    return this.syncScore()
+  }
+
+  private syncScore() {
+    const {ctx,stage}=this
+    if(this.closed||!ctx||!stage)return
+    if(this.muted||!this.volume||this.scorePhase==='off'){
+      this.score?.set('off',this.scoreSide,false)
+      return
+    }
+    if(this.score){
+      this.score.set(this.scorePhase,this.scoreSide,this.scoreEnabled)
+      return
+    }
+    if(ctx.currentTime<this.retryScore)return
+    return this.fetchingScore??=import('./score').then(({FrontScore})=>{
+      if(this.closed)return
+      this.score=new FrontScore(stage)
+      this.syncScore()
+    }).catch(()=>{this.retryScore=ctx.currentTime+10}).finally(()=>{this.fetchingScore=undefined})
+  }
+
+  frontCue(cue:FrontCue) {
+    if(!this.closed&&!this.muted&&this.volume&&this.ctx?.state==='running')this.score?.cue(cue)
+  }
+
+  /** The optional battle code and effects stay off the racing load path.
+   * Warm on the briefing screen after the same gesture as resume(). */
+  preloadCombat() {
+    const {ctx,stage}=this
+    if(this.closed||this.muted||!this.volume||!ctx||!stage||this.combatBank||ctx.currentTime<this.retryCombat)return
+    if(this.fetchingCombat)return this.fetchingCombat
+    const front=import('./combat').then(module=>{
+      if(this.closed)return
+      this.combatCode=module
+      return module.loadCombat(ctx)
+    }).then(bank=>{
+      if(!this.closed)this.combatBank=bank
+    }).catch(()=>{this.retryCombat=ctx.currentTime+20})
+    return this.fetchingCombat=Promise.all([front,this.preloadFlight()]).then(()=>{}).finally(()=>{
+      this.fetchingCombat=undefined
+    })
+  }
+
+  /** One complete simulation frame. Gameplay owns all clocks and actions.
+   * Pass null when leaving the sandbox. Never call update or flight twice. */
+  combat(frame:CombatAudioFrame|null) {
+    if(!frame){
+      this.canopyOpen=false
+      if(this.combatMix)this.clear()
+      return
+    }
+    // Pausing, muting or hiding the tab rebuilds the mixer. An already
+    // deployed parachute should resume its wind without another opening.
+    const open=this.canopyOpen
+    this.canopyOpen=!!frame.gliding
+    const events=frame.battle.events
+    const latest=events.at(-1)?.id??-1
+    const previous=this.spent.get(events)??-1
+    if(latest!==previous)this.spent.set(events,latest)
+    const {ctx,stage}=this
+    if(!stage||ctx?.state!=='running'||this.closed||this.muted||this.paused||!this.volume)return
+    if(!this.combatBank)void this.preloadCombat()
+    if(!this.combatCode)return
+    if(!this.combatMix||this.combatMix.discontinuity(frame)){
+      this.clear()
+      this.combatMix=new this.combatCode.CombatMix(stage,latest<previous?-1:previous,open)
+    }
+    const now=ctx.currentTime,score=this.combatMix
+    const car=frame.player.ride==='car'?frame.car:undefined
+    if(car)this.update(car,frame.cars,frame)
+    else if(score.inCar){
+      this.mix?.clear(now)
+      this.venues?.clear(now)
+    }
+    const ear=score.frame(now,frame,this.combatBank,this.mix?.banks,this.wing?.bank,this.roadside.street,this.field,
+      this.scorePhase==='off'&&!this.score?undefined:this.score??null)
+    if(!car){
+      this.radio.mix(0,now<score.focus?1:0,now<score.focus)
+      if(this.quays&&this.mix)this.quays.frame(now,stage.world,this.mix.banks,ear,frame)
+    }
+    this.flight(frame.air,ear,ear.heading,stage.cockpit)
+  }
+
+  /** Island War owns the script and the timing. Only fetch the spoken
+   * bank for a player who has voice selected in this mode. */
+  preloadSquad(end:number){
+    const {ctx,stage}=this
+    if(this.closed||this.muted||!this.volume||!ctx||!stage||this.squad||ctx.currentTime<this.retrySquad)return
+    return this.fetchingSquad??=loadMono(ctx,'dispatch',end).then(bank=>{
+      if(!this.closed)this.squad=new Intercom(stage,bank)
+    }).catch(()=>{this.retrySquad=ctx.currentTime+25}).finally(()=>{this.fetchingSquad=undefined})
+  }
+  squadCall(offset:number,seconds:number,interrupt=false){
+    if(this.muted||!this.volume||this.ctx?.state!=='running'||this.closed||!this.squad)return false
+    if(interrupt)this.squad.clear()
+    return this.squad.broadcast(offset,seconds)
+  }
+  stopSquad(){this.squad?.clear()}
+
   /** Opt-in, e.g. while reading a race brief. A missed call is never
    * queued to play after a late download, unmute or resume. */
   preloadPace() {
@@ -184,6 +312,7 @@ export class GameAudio {
       const unlocked = warming || ctx.state !== 'running' ? ctx.resume() : undefined
       const stage = this.stage ??= new Stage(ctx, this.muted ? 0 : this.volume, this.paused)
       this.radio.attach(ctx,stage.music)
+      this.syncScore()
       if (!this.mix && !this.muted && this.volume) {
         if (this.warmed) {
           this.mix = new DrivingMix(stage, this.warmed, this.roadside)
@@ -200,6 +329,7 @@ export class GameAudio {
     if (this.muted === muted) return
     this.muted = muted
     this.stage?.volume(muted ? 0 : this.volume)
+    this.syncScore()
     if (muted) this.clear()
     else if (this.volume && this.stage && !this.mix) void this.resume()
   }
@@ -207,6 +337,7 @@ export class GameAudio {
   /** Optional, once the scene has placed its signs, reflectors and walls. */
   setRoadside(survey: RoadSurvey, obstacles?: Reflectors) {
     this.roadside.set(survey,obstacles)
+    this.field=obstacles
   }
 
   /** Use the same moorings and cutter route as the scene. */
@@ -219,6 +350,7 @@ export class GameAudio {
     if (!Number.isFinite(level) || this.volume === sat(level)) return
     this.volume = sat(level)
     if (!this.muted) this.stage?.volume(this.volume)
+    this.syncScore()
     if (!this.volume) this.clear()
     else if (!this.muted && this.stage && !this.mix && !this.building) void this.resume()
   }
@@ -343,11 +475,18 @@ export class GameAudio {
 
   private clear(pausing = false) {
     this.stopPace()
+    this.stopSquad()
     this.stopFinish()
     this.podium=this.wingCut=false
     this.flightRate = this.flightTrim = 1
     this.lastCut = this.scrubUntil = -Infinity
     if (!this.ctx) return
+    this.score?.clearField(this.ctx.currentTime)
+    if(this.combatMix){
+      this.combatMix.clear(this.ctx.currentTime)
+      this.combatMix=undefined
+      this.radio.mix(0,0,false)
+    }
     this.finishSound = this.mix?.clear(this.ctx.currentTime, pausing)
     this.quays?.clear(this.ctx.currentTime)
     this.venues?.clear(this.ctx.currentTime)
@@ -359,11 +498,14 @@ export class GameAudio {
     this.recording?.stop()
     this.closed = true
     this.radio.dispose()
+    this.score?.dispose()
+    this.score=undefined
     if (this.ctx) {
       this.clear()
       void this.ctx.close().catch(() => undefined)
     }
-    this.quays = this.intercom = undefined
+    this.combatBank = this.combatCode = this.field = undefined
+    this.quays = this.intercom = this.squad = undefined
     this.stage = this.mix = this.venues = this.wing = this.ctx = this.files = this.warmed = undefined
   }
 }

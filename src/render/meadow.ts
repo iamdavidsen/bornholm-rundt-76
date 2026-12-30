@@ -206,6 +206,25 @@ function belowFrame(camera:T.Camera,forward:T.Vector3,island:Island,reach:number
   return true
 }
 
+/** The shader fades in 3D. A wide lens on a jet can see the ground even
+ * when every stem under it is past the fade. Reject a tile only when all
+ * of its terrain vertices are below the sphere. The 16 m grid coincides
+ * with the heightfield, so a triangle inside cannot peak any higher.
+ * Leave two metres around the roots for wind, three above for tall crops
+ * and a full camera step in the radius for the next update. */
+function pastFade(island:Island,i:number,j:number,dx:number,dz:number,y:number,radiusSq:number){
+  const u=Math.max(0,Math.abs(dx)-10),v=Math.max(0,Math.abs(dz)-10)
+  const remaining=radiusSq-u*u-v*v
+  if(remaining<=0)return true
+  const bottom=(y-3-Math.sqrt(remaining))/.005
+  if(bottom<=0)return false
+  const span=16/PITCH,base=(j*STRIDE+i)*span
+  for(let row=base;row<=base+span*STRIDE;row+=STRIDE){
+    for(let k=row;k<=row+span;k++)if(island.elevation[k]>=bottom)return false
+  }
+  return true
+}
+
 export async function makeMeadow(island:Island,obstacles:Obstacles,net?:Network){
   const growth=coverGrowth(net)
   const wake=new Wake()
@@ -250,13 +269,15 @@ export async function makeMeadow(island:Island,obstacles:Obstacles,net?:Network)
   wake.attach(bank)
   group.add(bank)
   const cache=new Map<number,GrassTile>()
-  let frame=0,lastX=-1e5,lastZ=-1e5,lastY=0,lastScale=-1
+  let frame=0,lastX=-1e5,lastZ=-1e5,lastY=0,lastScale=-1,lastFov=0,aloft=false
   const old=new T.Vector3(),forward=new T.Vector3()
   function update(camera:T.Camera,t:number,scale:number){
     near.update(camera,t,scale)
     const {x,y,z}=camera.position
     camera.getWorldDirection(forward)
-    if((x-lastX)**2+(z-lastZ)**2<32&&Math.abs(y-lastY)<18&&lastScale===scale&&old.dot(forward)>.989)return
+    const fov=camera.projectionMatrix.elements[5]
+    if((x-lastX)**2+(z-lastZ)**2<32&&Math.abs(y-lastY)<(aloft?3:18)&&lastScale===scale&&
+      old.dot(forward)>.989&&Math.abs(lastFov-fov)<.08)return
     const range=91*scale
     if(y>40&&belowFrame(camera,forward,island,range)){
       for(const mesh of batches)mesh.visible=false
@@ -264,7 +285,9 @@ export async function makeMeadow(island:Island,obstacles:Obstacles,net?:Network)
       lastScale=-1
       return
     }
-    old.copy(forward);lastX=x;lastY=y;lastZ=z;lastScale=scale
+    old.copy(forward);lastX=x;lastY=y;lastZ=z;lastScale=scale;lastFov=fov
+    aloft=y>40&&y-island.height(x,z)>range*.45
+    const radiusSq=(range+6.5)**2
     const end=limit.value=range
     const visible=grassView(camera,forward,end,11.4,5.7)
     const foot=reach.value=Math.min(36,33*scale)
@@ -277,7 +300,7 @@ export async function makeMeadow(island:Island,obstacles:Obstacles,net?:Network)
     const cells:{i:number,j:number,r:number}[]=[]
     for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
       const dx=i*16+8-x,dz=j*16+8-z
-      if(!visible(dx,dz))continue
+      if(!visible(dx,dz)||aloft&&pastFade(island,i,j,dx,dz,y,radiusSq))continue
       cells.push({i,j,r:dx*dx+dz*dz})
     }
     cells.sort((a,b)=>a.r-b.r)
@@ -320,4 +343,3 @@ export async function makeMeadow(island:Island,obstacles:Obstacles,net?:Network)
   }
   return {group,update,near,batches,wake,bank}
 }
-
