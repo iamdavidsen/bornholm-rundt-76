@@ -4,7 +4,7 @@ import {opposition} from './opposition'
 import {type SkyPlan,weatherNames,timeText} from '../world/conditions'
 import {act,badge,key,shape,ticks,arrow,clock,distance} from './insignia'
 import {crest,faction,title,fronts,flying,enemy,type Kit} from './sides'
-import {onCarrier,type Campaign,type Deployment} from './gameplay'
+import {onCarrier,planPush,type Campaign,type Deployment,type PushOrder} from './gameplay'
 import {inventory,approachSeconds,turnaround,type Cargo} from './delivery'
 import type {Phase} from './controls'
 import type {Entry} from './flights'
@@ -27,6 +27,7 @@ export interface View {
   prefs:BattlePrefs
   sky:SkyPlan
   focus:number
+  pendingPush?:PushOrder
   expanded:boolean
   cargo:Cargo
   subtitle:string
@@ -168,9 +169,12 @@ export function strategy(v:View){
   const legal=auto||available(c,side,post)
   const target=entry&&entry!=='front'
   const q=auto&&!target&&!order?c.war.front(side).goal:post
-  const place=order&&auto?backup?'Reinforcements':'Regroup':target?entry==='ronne'?'Rønne Airfield':entry==='deck'?'Carrier deck':'The rift':q?q.name:'Front line'
+  const proposal=!order&&!target&&!legal?planPush(c.war,side,post):undefined
+  const planned=proposal&&v.pendingPush?.stamp===proposal.stamp?proposal:undefined
+  const site=planned?.site??q
+  const place=order&&auto?backup?'Reinforcements':'Regroup':target?entry==='ronne'?'Rønne Airfield':entry==='deck'?'Carrier deck':'The rift':site?site.name:'Front line'
   const relay=c.war.crossings.find(v=>v===q)
-  const route=operation(c,side,q,order,auto&&!order&&!target)
+  const route=proposal?.route??operation(c,side,q,order,auto&&!order&&!target)
   const next=route.length>1?c.war.points[route[1]]:undefined
   const path=route.map(id=>c.war.points[id].label).join(' → ')
   const start=c.war.points[route[0]]
@@ -178,23 +182,26 @@ export function strategy(v:View){
   const task=auto&&!target&&!order?c.war.orderedRelay(side)??c.war.priority(side):undefined
   // An order may launch from a contested town or a held road, with the
   // actual fight a long way beyond it. Use the same first step as the HUD.
-  const front=!order&&!target&&legal&&q?
+  const front=planned?.next??(!order&&!target&&legal&&q?
     relay&&(relay.owner!==side||relay.contested)?relay:
-    task??(!relay&&q.owner===side&&!q.contested?c.frontFor({x:q.x,z:q.z,side},q):undefined):undefined
-  const rear=front&&front!==q?Math.hypot(front.x-q.x,front.z-q.z):0
-  const transferHint=rear>500&&p.ride==='foot'?' · Take a vehicle':''
-  const area=q?activity(c.war,q):undefined
+    task??(!relay&&q.owner===side&&!q.contested?c.frontFor({x:q.x,z:q.z,side},q):undefined):undefined)
+  const rear=front&&site&&front!==site?Math.hypot(front.x-site.x,front.z-site.z):0
+  const area=site?activity(c.war,site):undefined
   const nearby=area?area[enemy(side)]:0
+  const transferHint=rear>500&&p.ride==='foot'&&!nearby?' · Take a vehicle':''
   const push=mission(c.war,side)
-  const destination=locked?'Permanent headquarters':
+  const destination=planned?.replace?'Replaces current orders':
     transferHint?distance(rear)+' to '+front!.label+transferHint:
+    planned?planned.resume?'Keep current orders':
+    planned.site===planned.next?'Join the assault':'Start here':
+    locked?'Permanent headquarters':
     relay?path+(legal||order?' · Road relay':' · No squad ready'):
     order?(q?(route.length>1?path:distance(Math.hypot(c.p.x-q.x,c.p.z-q.z))):
     backup==='call'?'Airlift to a nearby landing zone':backup==='join'?'Meet the inbound patrol':'Nearest squad'):
     target?air?'Launch':'Mako V · On foot':nearby&&legal?nearby+' hostile'+(nearby>1?'s':'')+' nearby':
     rear?distance(rear)+' to '+front!.label:auto?'Join a squad':
       legal?q.owner===side?'Allied sector':'With allies':q.owner==='neutral'?'No assault squad':path||'No supply route'
-  const chosen=target?'↑':q?.label??'›'
+  const chosen=target?'↑':site?.label??'›'
   const transfer=q?.owner===side?'Defend':'Attack'
   const continuing=order&&q&&q===c.orderedDestination
   const cta=continuing?(relay?'Continue relay order':next&&next!==q?'Continue via '+next.label:
@@ -204,20 +211,33 @@ export function strategy(v:View){
   const outlook=q&&!relay?c.war.lines.outlook(q,side):undefined
   const affected=outlook?.sectors.map(p=>p.label).join(', ')
   const first=!order&&!target&&legal?opening(c,side,q):undefined
-  const subtitle=order&&outlook?
+  const subtitle=planned?path:order&&outlook?
     (outlook.action==='defend'?'Protect ':outlook.action==='isolate'?'Keep isolated ':
       outlook.action==='cut'?'Cut off ':'Reconnect ')+affected:
     first?first.title:q?status(q,side):''
   const isolated=q?.owner===side&&q.supplied===false
   const blocked=order?locked:!legal&&!target
-  const alternative=!order&&start?'post-'+start.id:'auto'
-  const fallback=order?'Regroup':start?'Select '+start.label+' · '+start.name:'Use front line'
+  const alternative=planned?'start-push':proposal?'plan-push':!order&&start?'post-'+start.id:'auto'
+  const launch=air?'Launch':p.ride==='foot'&&p.airdrop?'Drop':'Deploy'
+  const fallback=planned?(planned.resume?'Rejoin push to ':launch+' & push ')+planned.goal.label:
+    proposal?'Plan push via '+(proposal.site.id>=c.war.points.length?proposal.site.name:proposal.site.label):
+    order?'Regroup':start?'Select '+start.label+' · '+start.name:'Use front line'
   const h=c.war.score.control
   const keyPost=h&&c.war.points[h.point]
   const decisive=h&&!c.war.score.winner?faction[h.side]+' can win in '+countdown(c.war.score,c.time)+'s'+
     (keyPost?' · '+(h.side===side?'Protect ':'Push ')+keyPost.label+' '+keyPost.name:''):''
-  const instructions=locked?'Enemy HQ is permanent. Cut off the roads leading to it.':
-    transferHint?front!.name+' is '+distance(rear)+' away. '+(p.airdrop?'Choose a vehicle for the drive.':'Board the parked car or deploy with a vehicle.'):
+  const pushHint=proposal&&(planned?.site===proposal.next?
+    'Secure '+proposal.site.name+' to open the road to '+proposal.goal.name+'.':planned?
+    (planned.resume?'Rejoin at ':'Deploy at ')+planned.site.name+'. '+
+      (planned.next!==planned.goal?'Take '+planned.next.name+' first, then advance to '+planned.goal.name+'.':
+       isolated?'Break through to '+planned.goal.name+' to restore supply.':
+       outlook?.action==='cut'?'Neutralise '+planned.goal.label+' to cut supply to '+affected+'.':
+       'Lead the push to '+planned.goal.name+'.'):
+    (isolated?'Supply cut. ':proposal.goal.owner==='neutral'?'No foothold. ':'Enemy sector. ')+
+      'Start at '+proposal.site.name+' and push towards '+proposal.goal.name+'.')
+  const instructions=transferHint?front!.name+' is '+distance(rear)+' away. '+
+    (p.airdrop?'Choose a vehicle for the drive.':'Board the parked car or deploy with a vehicle.'):
+    pushHint||(locked?'Enemy HQ is permanent. Cut off the roads leading to it.':
     relay&&c.war.points[relay.source[enemy(side)]].base?'Hold the transmitter to pin the enemy near its headquarters.':
     relay?'Secure the transmitter for forward reinforcements and a chance to bring armour up the road.':
     isolated&&next?'Take '+next.label+' to reopen the route to '+q.label+'.':
@@ -230,7 +250,7 @@ export function strategy(v:View){
     decisive?decisive:
     first?first.instruction:
     push?push.action+' '+push.q.label+' · '+push.q.name+'   /   '+(push.inbound?'Inbound in ':'Time left ')+push.clock:
-    order?'Choose a destination. Your squad will push one linked sector at a time.':'Deploy on a filled marker. Gold roads show your next advance.'
+    order?'Choose a destination. Your squad will push one linked sector at a time.':'Deploy on a filled marker. Gold roads show your next advance.')
   return `<div class="iw-plate"></div>${top(v,order?'Resume':'Teams')}
     <div class="iw-desk${v.expanded?' iw-expanded':''}">
       <section class="iw-map-panel">
@@ -240,6 +260,7 @@ export function strategy(v:View){
         <div class="iw-map"><canvas aria-label="Bornholm sectors"></canvas><div class="iw-dots"></div><span class="iw-north">▲<br>N</span>
         <div class="iw-front-key" aria-hidden="true">
           <span><i class="field"></i>${order?'In reach':'Deploy here'}</span>
+          ${proposal?'<span><i class="launch"></i>Start of push</span>':''}
           <span><i class="edge"></i>Front line</span>
           ${c.war.crossings.length?'<span><i class="road"></i>Road relay</span>':''}
           ${c.war.points.some(q=>q.owner!=='neutral'&&!q.supplied)?'<span><i class="cut"></i>Cut off</span>':''}
@@ -252,8 +273,8 @@ export function strategy(v:View){
         ${order?`${operationsReport(c,side)}
           <div class="iw-command-stats">${achievements(c)}</div>${fieldReport(c,side)}`:roster(v)}
         <div class="iw-spawn">
-          <div class="iw-row-title"><label>${order?'Objective':target&&air?'Launch site':'Insertion'}</label>${act('auto',order?'Regroup':'Front line','iw-link',auto&&!target)}</div>
-          <div class="iw-picked"><span style="color:${!target&&q?crest[q.owner]:crest[side]}">${chosen}</span>
+          <div class="iw-row-title"><label>${planned?'Push to '+planned.goal.label+' · '+planned.goal.name:order||proposal?'Objective':target&&air?'Launch site':'Insertion'}</label>${planned?act('cancel-push','Cancel','iw-link'):act('auto',order?'Regroup':'Front line','iw-link',auto&&!target)}</div>
+          <div class="iw-picked"><span style="color:${!target&&site?crest[site.owner]:crest[side]}">${chosen}</span>
             <div><b>${place}</b><small>${destination}${!target&&q&&!transferHint?' &nbsp;·&nbsp; '+subtitle:''}</small></div>
             ${!target&&area?`<div class="iw-tally" title="Guard and Choir units within 220 m"><em>${area.human}</em><i></i><em>${area.alien}</em></div>`:''}
           </div>
@@ -357,6 +378,7 @@ export function help(v:View){
       <h4 class="iw-minihead">Join a fight</h4>
       <p>Choose <strong>Front line</strong> or deploy at a filled marker. Neutral flags and road relays need friendly troops in position. On foot, face open ground within supply range and ${drop} for a vehicle drop.</p>
       <h4 class="iw-minihead">Give orders</h4>
+      <p>You can also choose a hostile sector at deployment. <strong>Plan push</strong> shows your starting point in gold. Confirm to join your squad there or cancel to keep your current orders.</p>
       <p>${orders}, choose a sector and ${send}. If it’s behind enemy lines, your squad follows the <strong>gold arrows</strong> to the first reachable flag and advances as each road opens. Pins marked <strong>−</strong>, <strong>+</strong> or <strong>!</strong> show which sectors you can isolate, reconnect or protect.</p>
       <h4 class="iw-minihead">Cut the supply line</h4>
       <p>Capture flags next to a supplied sector by holding the circle on foot or in a ground vehicle. When you neutralise a junction, sectors with no other route to HQ lose income, deployment and resupply until reconnected.</p>

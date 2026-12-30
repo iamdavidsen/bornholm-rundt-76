@@ -95,6 +95,19 @@ try{
   await press('Enter')
   await phase('deploy')
   const empty=await birth()
+  // The target stays behind the line. Planning through the live G
+  // foothold primes a throwaway preview without spending a life or flight.
+  await select('post-2')
+  await until(()=>document.querySelector('.iw-approach')?.dataset.iw==='post-6')
+  await press('Enter');await warm()
+  assert.deepEqual(await page.evaluate(()=>{
+    const f=window.game.front
+    return [f.phase,f.pendingPush?.goal,f.c.lives,f.c.war.directive?.goal??-1,
+      document.querySelector('.iw-main')?.dataset.iw,document.querySelector('.iw-picked b')?.textContent]
+  }),['deploy',2,0,-1,'start-push','Almindingen'])
+  assert.deepEqual(await birth(),empty)
+  await select('cancel-push')
+  await until(()=>!window.game.front.pendingPush)
   await press('z')
   await until(()=>window.game.front.expanded)
   assert.equal(await page.locator('.iw-pin:visible').count(),13)

@@ -8,7 +8,7 @@ import {skyAt,advance,timeText,dayLengths,weatherNames,modes,moments,type SkyPla
 import {BattleControls,type Phase,type FrontAction} from './controls'
 import {Theatre} from './theatre'
 import {Briefing} from './briefing'
-import {Campaign,initialPlan,onCarrier,type Deployment} from './gameplay'
+import {Campaign,initialPlan,onCarrier,planPush,type Deployment,type PushOrder} from './gameplay'
 import {Dispatch} from './dispatch'
 import {mobilise} from './fieldworks'
 import {keepScenery} from './shock'
@@ -74,6 +74,7 @@ export class FrontMode implements View {
   expanded=false
   cargo:Cargo='car'
   focus=-1
+  pendingPush?:PushOrder
   warning=''
   anew=false
 
@@ -220,6 +221,7 @@ export class FrontMode implements View {
   private set(p:Phase){
     const was=this.phase
     this.phase=p
+    if(p!=='deploy'&&p!=='settings'&&p!=='help')this.pendingPush=undefined
     if((was==='history'||was==='pause'||was==='results')&&p!=='history')this.review.close()
     this.expanded=false
     this.accumulator=0
@@ -371,6 +373,7 @@ export class FrontMode implements View {
   private back(){
     const p=this.phase
     if(this.expanded){this.action('atlas');return}
+    if(p==='deploy'&&this.pendingPush){this.pendingPush=undefined;this.focusItem=this.warning='';this.paint();return}
     if(p==='history'){this.set(this.prior);return}
     if(p==='help'||p==='settings'){this.set(this.from);return}
     if(p==='pause'||p==='map'||p==='supply'){this.set('play');return}
@@ -412,6 +415,7 @@ export class FrontMode implements View {
     if(side===p.side)return
     const ride:Ride=flying(p.ride)?(side==='alien'?'fighter':'jet'):
       armour(p.ride)?(side==='alien'?'skimmer':'tank'):p.ride
+    this.pendingPush=undefined
     p.side=side
     p.ride=ride
     p.entry=flights(side)[0]
@@ -437,6 +441,11 @@ export class FrontMode implements View {
     const p=this.plan
     const remote=onCarrier(p)||flying(p.ride)&&p.entry&&p.entry!=='front'
     const post=remote?undefined:this.c.war.post(this.focus)
+    if(this.pendingPush){
+      const path=planPush(this.c.war,p.side,post)
+      if(!path||path.stamp!==this.pendingPush.stamp)return
+      return {...p,point:path.site.id}
+    }
     if(post&&!available(this.c,p.side,post))return
     return {...p,point:post?.id}
   }
@@ -453,7 +462,7 @@ export class FrontMode implements View {
     this.g.island.setConditions(sky)
     const preview=this.campaign(c.seed)
     if(c.started&&!preview.restore(c.checkpoint()))return
-    preview.deploy(p)
+    if(!preview.deploy(p,this.pendingPush))return
     // Prime the cockpit and the sights too. The chase camera goes last,
     // leaving terrain culling and reflections ready at the actual start.
     if(!preview.onFoot){
@@ -479,6 +488,7 @@ export class FrontMode implements View {
   private deploy(){
     const p=this.selection()
     if(!p){
+      this.pendingPush=undefined
       this.warning='Choose a supplied post or a neutral sector with a squad.'
       this.paint()
       return
@@ -500,11 +510,16 @@ export class FrontMode implements View {
       })
       return
     }
-    this.plan=p
     this.g.island.setConditions(skyAt(this.sky,this.weather,this.c.time))
     this.c.air.cues.length=0
     if(this.anew)this.undoScenery?.()
-    this.c.deploy(p)
+    if(!this.c.deploy(p,this.pendingPush)){
+      this.pendingPush=undefined
+      this.warning='The approach changed. Check the route before deploying.'
+      this.paint()
+      return
+    }
+    this.plan=p
     this.before=undefined
     this.anew=false
     this.notice=''
@@ -666,6 +681,7 @@ export class FrontMode implements View {
     }
     if((p==='map'||p==='deploy')&&(id.startsWith('post-')||id==='auto')){
       const index=id==='auto'?-1:Number(id.slice(5))
+      this.pendingPush=undefined
       this.focus=this.c.war.post(index)?index:-1
       if(p==='deploy'&&(flying(plan.ride)||onCarrier(plan)))plan.entry='front'
       this.warning=''
@@ -684,8 +700,23 @@ export class FrontMode implements View {
         this.deployment()
         return
       }else if(p==='deploy'){
-        if(id==='deploy'){this.deploy();return}
+        if(id==='cancel-push'){this.pendingPush=undefined;this.warning=this.focusItem='';this.paint();return}
+        if(id==='plan-push'){
+          const push=planPush(c.war,plan.side,c.war.points[this.focus])
+          if(!push)return
+          this.pendingPush={goal:this.focus,stamp:push.stamp}
+          this.warning=this.focusItem=''
+          this.paint()
+          return
+        }
+        if(id==='deploy'&&this.pendingPush){
+          this.pendingPush=undefined
+          this.paint()
+          return
+        }
+        if(id==='deploy'||id==='start-push'&&this.pendingPush){this.deploy();return}
         if(id==='map-ship'&&plan.side==='human'){
+          this.pendingPush=undefined
           this.focus=-1
           plan.entry='deck'
           if(plan.ride!=='jet'){plan.ride='foot';plan.airdrop=false}
@@ -699,7 +730,7 @@ export class FrontMode implements View {
         if(plan.ride==='foot'&&(id==='drop'||id==='land'||id==='ship'&&plan.side==='human')){
           plan.airdrop=id==='drop'
           plan.entry=id==='ship'?'deck':'front'
-          if(id==='ship')this.focus=-1
+          if(id==='ship'){this.pendingPush=undefined;this.focus=-1}
         }
         if(id.startsWith('ride-')){
           const prior=plan.ride
@@ -708,7 +739,7 @@ export class FrontMode implements View {
         }
         if(id.startsWith('from-')){
           plan.entry=flights(plan.side).find(e=>id==='from-'+e)
-          if(plan.entry!=='front')this.focus=-1
+          if(plan.entry!=='front'){this.pendingPush=undefined;this.focus=-1}
         }
       }
       this.paint()

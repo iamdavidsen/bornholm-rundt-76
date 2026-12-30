@@ -45,6 +45,11 @@ Hatched sectors stop scoring and lose deployment and resupply. Gold roads
 show the next attack. A diamond marks a road relay. Crews dismount to
 secure it and bring reserves closer. Drive or fly to cross enemy territory.
 
+To push into a hostile sector, select it on the deployment map. Press
+Enter to preview the approach. The gold ring marks where you start.
+Press Enter again to deploy there with orders to advance. Cancel to
+choose another plan without losing your current squad or relief flight.
+
 Move with WASD. Right click to aim, left click to fire. Switch weapons with
 1, 2 or 3. Use R to reload and G for a grenade. Hold objectives to earn
 points. M opens squad orders. Select the destination and press Enter.

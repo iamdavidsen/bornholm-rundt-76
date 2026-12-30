@@ -3,6 +3,7 @@ import {WIDTH,DEPTH} from '../world/terrain'
 import {TAU,clamp,sat,distSq,type XZ} from '../math'
 import {sample} from '../race/line'
 import {linked,openTo} from './lines'
+import {approachTo} from './orders'
 import {Approach} from './navigator'
 import type {BattlePoint,Side} from './battleTypes'
 import {crest,faction} from './sides'
@@ -353,7 +354,8 @@ export class Survey {
   /** Button centres and all painted routes are in the same CSS units. */
   map(node:HTMLElement,c:Campaign,side:Side,focus:number,orders:boolean,deck=false,auto=false){
     const points=c.war.points,active=c.war.post(focus)
-    const preview=operation(c,side,active,orders,auto)
+    const approach=!orders&&!auto&&active?approachTo(c.war,side,active):undefined
+    const preview=approach?.route??operation(c,side,active,orders,auto)
     const map=this.background(node,c,points,active,preview)
     if(!map)return
     const {g,k,w,h}=map
@@ -433,14 +435,14 @@ export class Survey {
         change==='cut'?'Would lose supply':'Would reconnect'
       const tag=change?`<span class="iw-link-effect ${change}" aria-hidden="true">${symbol}</span>`:''
       const pin=act('post-'+q.id,`<b>${q.label}</b>${label}${tag}`,
-        'iw-pin'+(held||orders&&openTo(q,side)?' available':'')+(q.contested?' hot':'')+(q.base?' iw-hq':''),pick,
-        q.name+' · '+owner+' · '+status(q,side)+(first?' · '+first.title:'')+(change?' · '+effect:'')+(held?' · Deployable':'')+' · '+sector.human+' Guard, '+sector.alien+' Choir within 220 m')
+        'iw-pin'+(approach?.site===q?' iw-approach':'')+(held||orders&&openTo(q,side)?' available':'')+(q.contested?' hot':'')+(q.base?' iw-hq':''),pick,
+        q.name+(approach?.site===q?' · Start of push':'')+' · '+owner+' · '+status(q,side)+(first?' · '+first.title:'')+(change?' · '+effect:'')+(held?' · Deployable':'')+' · '+sector.human+' Guard, '+sector.alien+' Choir within 220 m')
       return `<span class="iw-post" style="--post:${crest[q.owner]};left:${pos.x.toFixed(2)}px;top:${pos.y.toFixed(2)}px">${pin}</span>`
     }).join('')
     for(const q of c.war.crossings){
       const pos=this.loc(q),held=available(c,side,q)
-      const pin=act('post-'+q.id,'<b></b>','iw-relay'+(held?' open':''),q.id===focus,
-        q.name+' · '+status(q,side)+(held?' · Deployable':''))
+      const pin=act('post-'+q.id,'<b></b>','iw-relay'+(held?' open':'')+(approach?.site===q?' iw-approach':''),q.id===focus,
+        q.name+(approach?.site===q?' · Start of push':'')+' · '+status(q,side)+(held?' · Deployable':''))
       el.insertAdjacentHTML('beforeend',`<span class="iw-post" style="--post:${crest[q.owner]};left:${pos.x.toFixed(2)}px;top:${pos.y.toFixed(2)}px">${pin}</span>`)
     }
     const width=1000*k

@@ -13,6 +13,26 @@ import {bearing} from './movement'
 export function insertion(w:Battle,side:Side,goal:BattlePoint){
   const relay=w.orderedRelay(side)
   if(relay)return w.canSpawn(side,relay.id)?relay.id:relay.source[side]
+  return launch(w,side,goal)
+}
+
+/** Preview a push without replacing an order. Keep the whole road on
+ * the map even if a friendly assault already lets us join at its first
+ * neutral flag. Only the automatic return above is bound to an existing
+ * relay order. A town push can start from another supplied road. */
+export function approachTo(w:Battle,side:Side,goal:BattlePoint){
+  if(w.points[goal.id]!==goal||goal.base||w.canSpawn(side,goal.id))return
+  const route=w.lines.route(side,goal.id),next=w.lines.next(side,goal.id)
+  if(!next||route.length<2)return
+  const id=launch(w,side,next)
+  if(id===undefined||!w.canSpawn(side,id))return
+  const site=w.post(id)
+  if(!site)return
+  const source=w.crossings.find(q=>q===site)?.source[side]??id
+  return {site,next,route:site===next||source===route[0]?route:[source,...route.slice(1)]}
+}
+
+function launch(w:Battle,side:Side,goal:BattlePoint){
   if(w.canSpawn(side,goal.id))return goal.id
   const start=w.points[w.lines.route(side,goal.id)[0]]
   if(!start)return

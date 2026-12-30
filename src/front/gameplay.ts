@@ -4,6 +4,7 @@ import type {Island} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
 import {Car,FIXED_DT} from '../drive/physics'
 import {Battle} from './battle'
+import {approachTo} from './orders'
 import {BattleHistory} from './history'
 import {district,linked,openTo} from './lines'
 import {lateBreak} from './victory'
@@ -34,8 +35,22 @@ export interface Deployment {
   entry?:Entry
   airdrop?:boolean
 }
+export interface PushOrder {goal:number;stamp:string}
 export const onCarrier=(p:Deployment)=>p.side==='human'&&p.entry==='deck'&&
   (p.ride==='jet'||p.ride==='foot'&&!p.airdrop)
+/** Keep the proposed destination separate from the legal deployment.
+ * A slot can acquire a different relay as the front moves, so include
+ * the actual road, route and current order in the confirmation. */
+export function planPush(w:Battle,side:Side,goal?:BattlePoint){
+  if(!goal)return
+  const path=approachTo(w,side,goal)
+  if(!path)return
+  const current=w.priority(side)?w.directive:undefined
+  const resume=!!current&&current.goal===goal.id&&current.road===undefined
+  const road=w.crossings.find(q=>q===path.site)?.key
+  const stamp=[side,goal.id,path.site.id,road,current?.goal,current?.road,...path.route].join('/')
+  return {...path,goal,stamp,resume,replace:!!current&&!resume}
+}
 export const initialPlan=():Deployment=>({side:'human',kit:'line',ride:'foot'})
 export interface Award {text:string;points:number;time:number;count:number}
 export interface Package extends XYZ {id:number;born:number;med:boolean}
@@ -255,10 +270,14 @@ export class Campaign {
     }
   }
   /** AI and players use the same persistent theatre after redeployment. */
-  deploy(plan:Deployment){
-    if(this.alive)this.retire()
+  deploy(plan:Deployment,operation?:PushOrder){
     const {war,p,road,air}=this
     const side=plan.side
+    // Revalidate before retiring the player or spending any reserves.
+    const push=operation&&planPush(war,side,war.points[operation.goal])
+    if(operation&&(!push||push.stamp!==operation.stamp||push.site.id!==plan.point||
+        onCarrier(plan)||flying(plan.ride)&&plan.entry!=='front'))return false
+    if(this.alive)this.retire()
     const selected:readonly Ride[]=fronts[side]
     const ride=selected.includes(plan.ride)?plan.ride:'foot'
     const spawn=war.spawn(side,plan.point)
@@ -294,7 +313,8 @@ export class Campaign {
     // Choosing another active post sends the player there. The squad can
     // finish its earlier mission independently. An automatic deployment
     // still follows that mission, including after loading a checkpoint.
-    const local=plan.point!==undefined
+    if(push&&!push.resume)war.order(push.goal.id)
+    const local=plan.point!==undefined&&!push
     const assignment=war.command
     const priority=war.priority(side)
     const samePost=crossing?crossing===war.orderedRelay(side):
@@ -344,6 +364,8 @@ export class Campaign {
     this.updateExtras()
     war.update(0,p)
     this.scan()
+    if(push)this.acknowledge(push.goal,war.priority(side),assignment&&war.squads[assignment.squad]?.name)
+    return true
   }
   get deliveryWait(){
     return Math.max(0,this.nextDelivery[this.p.side]-this.time,(this.dispatch?.eta??-4)+4-this.time)
