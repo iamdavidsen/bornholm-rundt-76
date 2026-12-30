@@ -9,7 +9,7 @@ import {district,linked,openTo} from './lines'
 import {LastShot} from './lastShot'
 import {level,opposition} from './opposition'
 import {Airbridge,transportId,transportName} from './airbridge'
-import {bulletin,type Contact} from './intelligence'
+import {activity,bulletin,type Contact} from './intelligence'
 import {approachSeconds,cargoIssue,deliverySite,occupied,turnaround,type Delivery,type Cargo} from './delivery'
 import {sample} from '../race/line'
 import {AirSupport} from './support'
@@ -454,16 +454,20 @@ export class Campaign {
       if(recover)return recover
     }
     if(goal&&!goal.base&&(goal.owner!==p.side||goal.contested))return goal
+    // When the last defender is gone, contested stays false until we
+    // enter the circle. Keep the rescue on the map and on the compass.
+    const sector=goal??district(war.points,p)
+    if(!sector.base&&linked(sector,p.side)&&distSq(p,sector)<(sector.radius+60)**2&&
+        activity(war,sector,sector.radius+64)[enemy(p.side)])return sector
     const push=this.war.offensive
     if(push){
       const q=this.war.points[push.point]
       if(openTo(q,p.side)&&distSq(p,q)<550**2)return q
     }
-    const near=goal??district(war.points,p)
-    let best=Infinity,at=near
+    let best=Infinity,at=sector
     for(const q of this.war.points){
       if(q.base||!openTo(q,p.side))continue
-      const d=distSq(p,q)*(q.contested?.55:1)*(near.links.includes(q.id)?.52:1)
+      const d=distSq(p,q)*(q.contested?.55:1)*(sector.links.includes(q.id)?.52:1)
       if(d<best&&(q.contested||q.owner!==p.side)){best=d;at=q}
     }
     return at

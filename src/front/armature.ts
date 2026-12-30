@@ -24,7 +24,7 @@ export const kit:Record<UnitKind,Kit>={
     height:3.18,radius:1.90,length:8.31,duck:0,nose:7.42,offset:0,up:2.93},
   aa:{hp:430,pace:25,range:196,power:19,area:.9,speed:296,magazine:14,interval:.143,reload:3.2,spread:.032,
     height:3.18,radius:1.63,length:7.13,duck:0,nose:4.55,offset:1.22,up:2.43},
-  skimmer:{hp:500,pace:26,range:202,power:75,area:4.2,speed:138,magazine:5,interval:1.43,reload:3.05,spread:.029,
+  skimmer:{hp:500,pace:26,range:202,power:75,area:5.25,speed:138,magazine:5,interval:1.43,reload:3.05,spread:.029,
     height:2.99,radius:1.80,length:6.7,duck:0,nose:3.1,offset:0,up:2.15}
 }
 export const vehicle=(kind:UnitKind):kind is VehicleKind=>kit[kind].length>0

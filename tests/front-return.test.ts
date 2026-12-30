@@ -82,6 +82,43 @@ test('an active launch replaces a quiet junction only on a short, supplied detou
   assert.equal(w.front('alien').goal.id,8)
 })
 
+test('automatic return can rescue an evacuated supplied town on either side',()=>{
+  for(const side of ['human','alien'] as const){
+    const {c,w,plan}=prepare(side)
+    const home=w.points[side==='human'?3:10]
+    const town=w.points[side==='human'?5:11]
+    pair(w,side,home)
+    pair(w,enemy(side),{...town,x:town.x+71})
+    // The enemy has reached the edge, but hasn't entered the capture
+    // circle yet. No surviving garrison is available as a squad anchor.
+    assert.equal(w.front(side).goal,town)
+    assert.equal(w.front(side,home.id).goal,home)
+    assert.deepEqual(operation(c,side,town,false,true),[town.id])
+    c.deploy(plan)
+    assert.ok(distSq(c.p,town)<110**2)
+    assert.equal(c.waypoint,town)
+    c.tick(still())
+    assert.equal(c.waypoint,town)
+    town.owner=enemy(side)
+    assert.notEqual(w.front(side).goal,town)
+  }
+})
+
+test('an idle transmitter no longer outranks a much closer approach',()=>{
+  const {w}=prepare('human')
+  w.time=120
+  const road=w.bridges.between(9,6)!
+  const town=w.points[4]
+  pair(w,'human',town)
+  pair(w,'human',road.stage.human)
+  const foes=pair(w,'alien',{...town,x:town.x+235})
+  assert.ok(w.canSpawn('human',road.id))
+  assert.equal(w.front('human').goal,town)
+  assert.equal(w.front('human',road.id).goal,road)
+  for(const unit of foes)Object.assign(unit,{x:road.x,y:road.y,z:road.z})
+  assert.equal(w.front('human').goal,road)
+})
+
 test('the first step stays clear of the rally car and a returnee can board immediately',t=>{
   t.after(mobilise(island,net,obstacles))
   for(const side of ['human','alien'] as const){

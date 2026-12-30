@@ -9,11 +9,12 @@ import {transportId} from '../src/front/airbridge'
 import {still,toward} from '../src/front/sides'
 import {airfield} from '../src/world/airfield'
 import {Battle,type BattlePlayer,type BattleSave,type Side} from '../src/front/battle'
-import {founders,originalUnits} from '../src/front/columns'
+import {columns,founders,originalUnits} from '../src/front/columns'
 import {Journal} from '../src/front/journal'
 import {level,opposition} from '../src/front/opposition'
 import {activity,bulletin,mission} from '../src/front/intelligence'
-import {response} from '../src/front/reaction'
+import {approachSector,response} from '../src/front/reaction'
+import {district,openTo} from '../src/front/lines'
 import {island,net,obstacles,events} from './defence-terrain'
 
 const make=(seed=76)=>new Battle(island,net,obstacles,seed)
@@ -90,6 +91,37 @@ test('sprinting past a side street can draw a patrol ahead while active pursuit 
   b.points[6].contested=false
   for(const a of group)a.target=-1
   assert.equal(dispatch(),undefined)
+})
+
+test('both armies cover the three approaches and rotate which gets support first',()=>{
+  const {land}=make()
+  const pairs=new Set<string>()
+  const roster=columns(land,0).map(g=>g.roster)
+  for(let seed=0;seed<36;seed++){
+    const groups=columns(land,seed)
+    assert.deepEqual(groups.map(g=>g.roster),roster,'checkpoint crew identities')
+    const pair=sides.map(side=>{
+      const team=groups.filter(g=>g.side===side)
+      const patrols=team.filter(g=>g.wing==='road')
+      const armour=patrols.filter(g=>g.roster[0]===(side==='human'?'tank':'skimmer'))
+      const rear=armour.filter(g=>land.points[g.point].owner===side)
+      assert.equal(rear.length,2)
+      const front=armour.filter(g=>land.points[g.point].owner==='neutral')
+      assert.equal(front.length,4)
+      assert.deepEqual([...new Set(front.map(g=>g.point))].sort(),[5,6,7])
+      for(const q of land.points)if(q.owner===side)for(const id of q.links){
+        if(id<=q.id||land.points[id].owner!==side)continue
+        const local=patrols.filter(g=>g.from===q.id&&g.point===id||g.from===id&&g.point===q.id)
+        assert.equal(local.length,1,q.name+' to '+land.points[id].name)
+      }
+      const lead=team.filter(g=>g.wing==='vanguard').sort((a,b)=>a.distance-b.distance)
+      assert.equal(new Set(lead.map(g=>g.distance)).size,3)
+      return lead[0].point
+    })
+    assert.notEqual(pair[0],pair[1])
+    pairs.add(pair.join('-'))
+  }
+  assert.equal(pairs.size,6)
 })
 
 test('the opening concentrates both armies at three fronts and keeps the rear districts secure',()=>{
@@ -226,6 +258,27 @@ function route(id:string,side:Side,speed:number,seed:number){
   assert.ok(maxDry<25,'longest gap '+maxDry)
 }
 
+test('a pursuit can meet a car entering the front but cannot raid its secure starting sector',()=>{
+  const b=make()
+  const lane=net.navigate(b.points[4],b.points[5])
+  const at=sample(lane,32*28,1)
+  const p:BattlePlayer={...at,y:island.height(at.x,at.z),side:'human',ride:'car',hp:280,
+    vx:28*Math.sin(at.heading),vz:-28*Math.cos(at.heading)}
+  assert.equal(district(b.points,p),b.points[4])
+  assert.ok(!openTo(b.points[4],'alien'))
+  assert.equal(approachSector(b.land,net,p),b.points[5])
+  const contact=response(b.land,net,p,[],[],0,()=>.5,false)?.find(a=>a.side==='alien')
+  assert.ok(contact)
+  assert.equal(district(b.points,contact.destination),b.points[5])
+  assert.equal(approachSector(b.land,net,{...p,vx:-p.vx!,vz:-p.vz!}),undefined)
+  assert.equal(approachSector(b.land,net,{...p,vx:0,vz:0}),undefined)
+  b.points[5].owner='human'
+  b.lines.refresh()
+  b.points[8].owner=b.points[9].owner='human'
+  b.lines.refresh()
+  assert.equal(approachSector(b.land,net,p),undefined)
+})
+
 test('road and beach drives meet live opposition and see shuttles arrive',()=>{
   route('inland','human',28,76)
   route('tide','human',19,77)
@@ -320,6 +373,7 @@ test('an isolated regroup calls one actual lift and keeps its assigned squad thr
     const flight=b.squadLift!
     assert.equal(flight.squad,group.id)
     assert.equal(flight.side,side)
+    assert.ok(openTo(district(b.points,flight.destination),side))
     assert.equal(group.alive,0)
     assert.ok(distSq(p,flight.destination)<60**2)
     assert.ok(group.members.every(i=>b.units[i].hp===0))

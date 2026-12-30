@@ -16,6 +16,19 @@ export const originalUnits=110
 /** Keep the extra mobile units after the original formation slots so
  * existing orders, squads already in the field and aircraft keep their ids. */
 export const extraPatrols=5
+/** Each army concentrates its first reinforcements on one approach,
+ * screens another and keeps a regular column on the third. Rotate the
+ * six possible pairings independently of the recommended player start.
+ * Only approach distances change. The lead crews are always on station. */
+export function initiative(seed:number,side:Side,point:number){
+  const turn=Math.abs(seed+Math.floor(seed/6))%6
+  const guard=5+turn%3
+  const choir=5+(turn+(turn>=3?1:2))%3
+  if(point===guard)return side==='human'?1:-1
+  if(point===choir)return side==='alien'?1:-1
+  return 0
+}
+
 const force=(side:Side,n:number,vehicle?:VehicleKind):UnitKind[]=>{
   const team:UnitKind[]=side==='human'?['rifle','heavy','rifle','rifle','rifle','heavy']:
     ['hunter','brute','hunter','drone','hunter','drone']
@@ -40,13 +53,17 @@ export function columns(land:Sectors,seed:number){
     if(owner==='neutral'){
       for(const side of ['human','alien'] as const){
         const from=p.links.find(i=>points[i].owner===side)!
-        out.push({wing:'vanguard',side,from,point:p.id,distance:112,roster:force(side,6)})
+        const tempo=initiative(seed,side,p.id)
+        const distance=tempo>0?98:tempo<0?140:112
+        out.push({wing:'vanguard',side,from,point:p.id,distance,roster:force(side,6)})
       }
     }else{
       out.push({wing:'defenders',side:owner,from:p.id,point:p.id,distance:0,roster:force(owner,5)})
       const side=enemy(owner),i=index[side]++
       const [from,point]=route(side,i)
-      out.push({wing:'assault',side,from,point,distance:159+i*12,roster:force(side,5)})
+      const tempo=initiative(seed,side,point)
+      const distance=tempo>0?(i<3?121:142):tempo<0?200+i*9:159+i*12
+      out.push({wing:'assault',side,from,point,distance,roster:force(side,5)})
     }
   }
 
@@ -56,25 +73,34 @@ export function columns(land:Sectors,seed:number){
   const links=points.flatMap(p=>p.links.filter(q=>q>p.id).map(q=>({
     a:p.id,b:q,length:land.path(p.id,q).at(-1)!.s
   }))).sort((a,b)=>a.length-b.length||a.a-b.a||a.b-b.b)
-  const deployed={human:0,alien:0}
+  // Armoured squad IDs are stable save slots. Assign each side's home
+  // roads separately. Sorting all roads together used to leave a different
+  // number of vehicles at home and send four tanks to the same junction.
+  const posts=(side:Side)=>{
+    const home=links.filter(({a,b})=>points[a].owner===side&&points[b].owner===side)
+    return {armour:home.slice(0,2),foot:home.slice(2),vehicles:0,infantry:0}
+  }
+  const patrol={human:posts('human'),alien:posts('alien')}
   const frontier=(id:number)=>points[id].links.filter(i=>points[i].owner==='neutral').length
-  for(const [index,{a,b,length}] of links.entries()){
+  for(let index=0;index<links.length;index++){
     for(const side of ['human','alien'] as const){
       const armour=index%4===0
       const lead=armour?side==='human'?'tank':'skimmer':undefined
-      const trunk=points[a].owner===side&&points[b].owner===side
-      const i=deployed[side]
+      const pool=patrol[side],trunk=(armour?pool.armour:pool.foot).shift()
       let from:number,point:number,distance:number
       if(trunk){
+        const {a,b,length}=trunk
         const outward=frontier(a)<frontier(b)||frontier(a)===frontier(b)&&index%2
         from=outward?a:b;point=outward?b:a
         distance=length*(.32+.08*(index%5))
       }else{
-        deployed[side]++
+        // Each armoured wave covers all three approaches before doubling
+        // up. The stagger leaves room to brake behind the lead vehicle.
+        const i=armour?pool.vehicles++:pool.infantry++
         const [start,end]=route(side,i)
         from=start;point=end
         const reach=land.path(from,point).at(-1)!.s
-        distance=Math.min(reach*.85,armour?685+i*16:263+Math.floor(i/6)*205+i*6)
+        distance=Math.min(reach*.85,armour?685+i*64:263+Math.floor(i/6)*205+i*6)
       }
       out.push({wing:'road',side,from,point,distance,roster:force(side,5,lead)})
     }

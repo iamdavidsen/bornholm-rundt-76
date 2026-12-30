@@ -7,6 +7,7 @@ import {alive,enemy} from './armature'
 import {bearing} from './movement'
 import type {Sectors} from './sectors'
 import type {Transfer} from './records'
+import {district,border,linked,openTo} from './lines'
 
 export interface Intercept {
   side:Side
@@ -46,20 +47,36 @@ function ahead(net:Network,p:XZ,yaw:number,travel:number){
   return {x:q.x,z:q.z,heading:q.heading+(sign<0?Math.PI:0)}
 }
 
+/** A car can cross a sector during the flight. Meet it on the contested
+ * side of the border. A quiet inland road attracts no pursuit on its own. */
+export function approachSector(land:Sectors,net:Network,p:BattlePlayer){
+  const here=district(land.points,p)
+  if(!linked(here,p.side)||border(here))return here
+  const vx=p.vx??0,vz=p.vz??0,speed=Math.hypot(vx,vz)
+  if(speed<=10||p.ride==='foot')return
+  const reach=6.8*Math.min(speed,56)+93
+  const at=ahead(net,p,Math.atan2(vx,-vz),reach)??
+    {x:p.x+vx*reach/speed,z:p.z+vz*reach/speed}
+  const front=district(land.points,at)
+  if(border(front))return front
+}
+
 /** Choose a real, dry landing zone. The infantry is committed at takeoff,
  * never snapped back to the player. Approach from opposite sides to
  * make the inbound shuttles readable even at road speed. */
-function zone(land:Sectors,net:Network,p:BattlePlayer,yaw:number,range:number,flank:number){
+function zone(land:Sectors,net:Network,p:BattlePlayer,yaw:number,range:number,flank:number,side:Side){
   const lane=ahead(net,p,yaw,range)
   for(const delta of [0,.48,-.48,.96,-.96,1.58,-1.58,2.1,-2.1]){
     const h=yaw+delta
     const q=delta===0&&lane?lane:{x:p.x+range*Math.sin(h),z:p.z-range*Math.cos(h),heading:h}
     if(distSq(p,q)<30**2)continue
-    const side=q.heading+flank*Math.PI*.5
-    const x=q.x+7*Math.sin(side),z=q.z-7*Math.cos(side)
+    const shoulder=q.heading+flank*Math.PI*.5
+    const x=q.x+7*Math.sin(shoulder),z=q.z-7*Math.cos(shoulder)
     if(land.island.height(x,z)<land.island.waterline(x,z)-1)continue
-    const site=land.stand(q,9,side,1.18,0)
-    if(!land.open(site.x,site.z,1.05))continue
+    const site=land.stand(q,9,shoulder,1.18,0)
+    // The dry shoulder may be across a supply boundary. Try the other
+    // available bearings before giving up a requested rendezvous.
+    if(!land.open(site.x,site.z,1.05)||!openTo(district(land.points,site),side))continue
     const slope=Math.abs(site.y-land.island.height(site.x+3,site.z+1))+
       Math.abs(site.y-land.island.height(site.x-1,site.z+3))
     if(slope<3.1)return {site,angle:q.heading}
@@ -113,7 +130,7 @@ export function response(land:Sectors,net:Network,p:BattlePlayer,units:Actor[],d
   const course=nearest&&!needOpposition&&!rushing?bearing(p,nearest):yaw
   const lead=speed*seconds
   if(needOpposition){
-    const place=zone(land,net,p,course,lead+offset,flank)
+    const place=zone(land,net,p,course,lead+offset,flank,enemy(p.side))
     if(place){
       const job:Intercept={side:enemy(p.side),destination:place.site,approach:place.angle+flank*1.14,seconds}
       // A landing is only a staging area. A search patrol pushes beyond
@@ -129,7 +146,7 @@ export function response(land:Sectors,net:Network,p:BattlePlayer,units:Actor[],d
     }
   }
   if(needHelp){
-    const place=zone(land,net,p,course+(rushing?0:-flank*1.01),lead+(rushing?21:34),-flank)
+    const place=zone(land,net,p,course+(rushing?0:-flank*1.01),lead+(rushing?21:34),-flank,p.side)
     if(place&&(!jobs.length||distSq(place.site,jobs[0].destination)>32**2))
       jobs.push({side:p.side,destination:place.site,approach:place.angle-flank*1.22,seconds:seconds-.65})
   }
@@ -139,7 +156,7 @@ export function response(land:Sectors,net:Network,p:BattlePlayer,units:Actor[],d
 /** A radio call from an isolated infantryman requests an allied lift on
  * a shoulder, in front of one wing. Use only a site a short run away. */
 export function rendezvous(land:Sectors,net:Network,p:BattlePlayer,flank:number):Intercept|undefined{
-  const yaw=p.heading+flank*.91,place=zone(land,net,p,yaw,36,flank)
+  const yaw=p.heading+flank*.91,place=zone(land,net,p,yaw,36,flank,p.side)
   if(place&&distSq(p,place.site)<60**2)return {
     side:p.side,destination:place.site,approach:place.angle+flank*1.14,seconds:5.7
   }

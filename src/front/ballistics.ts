@@ -1,5 +1,6 @@
 import {clamp, damp, mix, random, sat, type XYZ} from '../math'
 import type {AirDefence, BattleContact, BattleView, Side} from './battleTypes'
+import {kit} from './armature'
 import {along, look, range, step, toward, unit} from './sides'
 
 export type Round='grenade'|'launcher'|'cannon'|'plasma'|'flak'|'missile'|'vulcan'
@@ -138,7 +139,7 @@ export const shells:Record<Round,Pattern>={
   grenade:{speed:25,life:2.05,gravity:14.2,power:0,burst:168,radius:8.6},
   launcher:{speed:99,life:4.7,gravity:1.2,power:174,burst:122,radius:6.4},
   cannon:{speed:231,life:3.72,gravity:6.5,power:169,burst:127,radius:7},
-  plasma:{speed:178,life:3.2,gravity:0,power:71,burst:76,radius:5.25},
+  plasma:{speed:178,life:3.2,gravity:0,power:71,burst:76,radius:kit.skimmer.area},
   flak:{speed:401,life:2.5,gravity:1.8,power:28,burst:13,radius:2.9},
   missile:{speed:245,life:5.1,gravity:0,power:157,burst:132,radius:8.5},
   vulcan:{speed:590,life:1.9,gravity:2.2,power:32,burst:8,radius:1.8}

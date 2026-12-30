@@ -15,8 +15,8 @@ import {approach,detachment,insertion} from './orders'
 import {Frontline,linked,openTo,district,headquarters,border} from './lines'
 import {home} from './sectors'
 import {Tactics} from './tactics'
-import {columns,founders,extraPatrols,originalUnits,type Column} from './columns'
-import {rendezvous,response,type Intercept} from './reaction'
+import {columns,initiative,founders,extraPatrols,originalUnits,type Column} from './columns'
+import {approachSector,rendezvous,response,type Intercept} from './reaction'
 import {counterattack,flank} from './offensive'
 import {expand,validRecord,type BattleSave,type Transfer} from './records'
 export type {BattleSave} from './records'
@@ -99,9 +99,11 @@ export class Battle extends Tactics implements BattleView {
       g.order='reserve'
       return
     }
-    // Give each team a second column twenty seconds out at cruise speed.
+    // The second column follows the infantry timetable on this road.
     // Turns, traffic and contact still determine its actual arrival.
-    const distance=approach??(wave<0?0:wave<6?20*kit[roster[0]].pace:wave<9?1170:560)
+    const tempo=initiative(this.seed,side,point)
+    const seconds=tempo>0?13:tempo<0?25:20
+    const distance=approach??(wave<0?0:wave<6?seconds*kit[roster[0]].pace:wave<9?1170:560)
     this.deploy(g,distance)
   }
 
@@ -834,17 +836,16 @@ export class Battle extends Tactics implements BattleView {
     // beyond the perimeter. Walking toward the aircraft stays protected.
     const radial=stand?(p.x-stand.x)*(p.vx??0)+(p.z-stand.z)*(p.vz??0):0
     const apron=!!stand&&(distSq(stand,p)<58**2||radial<4*Math.sqrt(distSq(stand,p)))
-    const region=district(this.points,p)
-    // A secure district has its own patrols. An enemy pursuit needs a
-    // real approach, and raids deep into hostile territory get no escorts.
+    const region=approachSector(this.land,this.net,p)
     this.nextResponse=this.time+2.4
-    if(linked(region,p.side)&&!border(region))return
+    if(!region)return
     const jobs=response(this.land,this.net,p,this.units,this.drops,this.time,this.random,apron)
     if(!jobs)return
     let dispatched=false
     for(const job of jobs){
       if(!openTo(region,job.side)||stand&&job.side!==p.side&&distSq(stand,job.destination)<152**2)continue
-      if(job.side!==region.owner&&region.owner!=='neutral'&&distSq(job.destination,region)<(region.radius+45)**2)continue
+      const site=district(this.points,job.destination)
+      if(job.side!==site.owner&&site.owner!=='neutral'&&distSq(job.destination,site)<(site.radius+45)**2)continue
       if(this.airPatrol(job))dispatched=true
     }
     if(dispatched){
@@ -950,6 +951,29 @@ export class Battle extends Tactics implements BattleView {
       for(const u of this.units)if(u.side!==side&&alive(u)&&u.state!=='parked'&&distSq(q,u)<140**2)hostiles++
       const score=hostiles?3.7+.23*Math.min(hostiles,9):-2.5
       if(score>best){best=score;relay=q}
+    }
+    // A town can still be supplied after its last defender falls. If
+    // nobody is in contact, compare all legal approaches, including empty
+    // garrisons and the actual friendly side of a quiet transmitter.
+    // Never reroute a player's choice or a standing operation.
+    if(pointId===undefined&&best<0){
+      const distance=(at:XYZ)=>{
+        let d=Infinity
+        for(const u of this.units)if(u.side!==side&&alive(u)&&u.state!=='parked')d=Math.min(d,distSq(at,u))
+        return Math.sqrt(d)
+      }
+      const selected=relay?.stage[side]??ally??post
+      let nearest=selected?distance(selected):Infinity
+      if(nearest>175){
+        const consider=(q:BattlePoint,road?:Crossing)=>{
+          const d=distance(road?.stage[side]??q)
+          // Small differences aren't worth leaving the nearby squad.
+          if(d+28>=nearest)return
+          nearest=d;post=q;relay=road;ally=undefined
+        }
+        for(const q of this.points)if(linked(q,side))consider(q)
+        for(const q of this.crossings)if(this.bridges.ready(q,side,this.units))consider(q,q)
+      }
     }
     if(relay)return {goal:relay,ally:undefined,explicit:undefined,relay}
     const goal=explicit??post

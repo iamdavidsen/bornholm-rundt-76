@@ -35,6 +35,10 @@ points or nine linked sectors for 90 seconds). Press Enter to open the
 map. Pick a kit with K, a vehicle with V and a launch point with [ or ].
 Front line selects a fight. Press Enter to deploy.
 
+New battles open at Rø, Almindingen and Aakirkeby. Both sides send
+armour to all three towns. Check the Guard and Choir counts on the map.
+The first wave of reinforcements can take a different road each battle.
+
 A supplied flag scores one point per second. Keep an unbroken road to HQ.
 Only deploy at filled markers. Capture a junction to isolate enemy units.
 Hatched sectors stop scoring and lose deployment and resupply. Gold roads
