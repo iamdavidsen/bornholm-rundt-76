@@ -52,7 +52,14 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
   const rim=horizon.mul(mix(vec3(1),vec3(.676,.854,1.043),clear))
   const vapor=mix(rim.add(veil),skyLight,horizonFade)
     .add(cloud.mul(flecks).mul(far.g).mul(.252))
+  // Backscatter on an approaching bank of low cloud. The horizontal
+  // coefficients are world-space, shared by the sky and reflections.
+  const fronts=uniform(new T.Vector3())
+  const underside=smoothstep(-.037,.045,height).mul(smoothstep(.04,.275,height).oneMinus())
+  const fireline=dot(positionWorldDirection.xz,fronts.xy).add(fronts.z).max(0)
+    .mul(underside).mul(far.g.mul(.94).add(.45))
   scene.backgroundNode=skyDome.composite(vapor.add(halo).add(band.mul(edge)),dome.g)
+    .add(vec3(1,.394,.156).mul(fireline))
   hdr.mapping=T.EquirectangularReflectionMapping
   scene.environment=hdr
   const fogEnd=uniform(1350),mist=uniform(0),pathScale=uniform(1)
@@ -111,6 +118,7 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
   scene.add(ocean)
   const right=new T.Vector3(),up=new T.Vector3(),target=new T.Vector3()
   function applyLight(l:Hour){
+    fronts.value.set(0,0,0)
     sun.color.setHex(l.key)
     sun.intensity=l.power
     flux.value.copy(sun.color).multiplyScalar(l.power)
@@ -179,9 +187,29 @@ export async function atmosphere(scene:T.Scene,island:Island,high:boolean) {
     windStrength.value=.825+wind*.796
     range=day.visibility
   }
+  /** Apply once, after sampling the Baltic day. The next normal weather
+   * update restores every uniform, including on an exit to racing. */
+  function smoke(front:{x:number;z:number;all:number;local:number},night:number){
+    const soot=front.local
+    fronts.value.set(front.x,front.z,front.all)
+    // Lower the direct sun and warm the marine horizon. Keep the sky
+    // fill on infantry, particularly when looking out of dark woodland.
+    const amount=soot*(1-night*.72)
+    haze.value.x*=1+.105*amount;haze.value.y*=1-.061*amount;haze.value.z*=1-.185*amount
+    horizon.value.x*=1+.108*amount;horizon.value.y*=1-.072*amount;horizon.value.z*=1-.184*amount
+    skyDome.grey.value.multiplyScalar(1-.17*amount)
+    skyDome.coverage.value+=amount*(1-skyDome.coverage.value)*.27
+    cloud.value.multiplyScalar(1-.21*amount)
+    air.value+=soot*.000492
+    mie.value+=amount*.00031
+    sun.intensity*=1-.165*amount
+    sun.color.g*=1-.062*amount;sun.color.b*=1-.121*amount
+    flux.value.copy(sun.color).multiplyScalar(sun.intensity)
+    hemi.intensity*=1+.061*soot
+  }
   setLight(0)
   return {
-    sun,hemi,stock,setLight,setConditions,cull,
+    sun,hemi,stock,setLight,setConditions,cull,smoke,
     // Ground detail keeps its original budget. At altitude the flight
     // mesh and sea share a much longer, weather-dependent optical path.
     get visibility(){return localRange},

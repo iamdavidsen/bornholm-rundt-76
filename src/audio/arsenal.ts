@@ -102,11 +102,11 @@ export function shadow(frame:CombatAudioFrame,ear:Ear,origin:XYZ,d:number,field?
   return Math.max(hill,wall)
 }
 
-const rank={world:0,distant:.087,incoming:.894,near:1,seat:1.13,hands:2,feedback:3}
-export type FieldLane='world'|'distant'|'incoming'
+const rank={horizon:-.34,world:0,distant:.087,incoming:.894,near:1,seat:1.13,hands:2,feedback:3}
+export type FieldLane='world'|'distant'|'incoming'|'horizon'
 // Leave space for a report from another sector and two immediate
 // threats. All three still draw from the same refill rate.
-const required:Record<FieldLane,number>={world:4,distant:3,incoming:1}
+const required:Record<FieldLane,number>={horizon:5,world:4,distant:3,incoming:1}
 interface Strike {
   node:AudioBufferSourceNode
   level:GainNode
@@ -128,7 +128,10 @@ export class Arsenal {
   private last=-1
   bank?:AudioBuffer
   chassis?:AudioBuffer
-  constructor(readonly stage:Stage,readonly exterior:AudioNode=stage.motor){}
+  readonly far:GainNode
+  constructor(readonly stage:Stage,readonly exterior:AudioNode=stage.motor){
+    this.far=gain(exterior,1)
+  }
   advance(at:number) {
     this.allowance=Math.min(8,this.allowance+Math.max(0,at-this.last)*39)
     this.last=at
@@ -141,7 +144,7 @@ export class Arsenal {
   play(at:number,clip:Clip|'hatch',level:number,pitch=1,side=0,hz=0,lane:keyof typeof rank='world',mechanical=false,tail?:number) {
     const hatch=clip==='hatch'
     const bank=hatch?this.chassis:this.bank
-    const field=lane==='world'||lane==='distant'||lane==='incoming'
+    const field=lane==='world'||lane==='distant'||lane==='incoming'||lane==='horizon'
     if(!bank||level<.011||field&&!this.available(lane))return false
     const weight=rank[lane]+Math.min(.99,level)
     if(this.strikes.length>=28){
@@ -154,7 +157,7 @@ export class Arsenal {
     }
     if(field)this.allowance--
     const outside=field||clip==='pass'||clip==='streak'
-    const bus=lane==='feedback'?this.stage.world:outside?this.exterior:this.stage.motor
+    const bus=lane==='feedback'?this.stage.world:lane==='horizon'?this.far:outside?this.exterior:this.stage.motor
     const head=pan(bus,side)
     if(tail!==undefined)head.pan.setTargetAtTime(clamp(tail,-.95,.95),at+.006,.021)
     const amp=gain(hz?filter(head,hz):head,level)

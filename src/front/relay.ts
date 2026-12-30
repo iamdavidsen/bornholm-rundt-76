@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import {distSq,ease,TAU,type XYZ} from '../math'
 import type {BattlePoint} from './battleTypes'
 import type {Campaign} from './gameplay'
+import {emergencyFlash} from './standards'
 import {PlumeBatch,plumeSheet} from '../render/skyfire'
 import type {Island} from '../world/terrain'
 import {Forge,steel,cell,gold,dark,blaze,cyan,silver,gunmetal,rubber,type P,type Finish} from './workshop'
@@ -15,6 +16,7 @@ const yellow=[0xedaa37,.405,.41] as const
 const arc=[.39,1.84,1.53] as const
 const pink=[2.09,.34,1.08] as const
 const neutral=[1.91,1.51,.695] as const
+const emergency=[3.49,.861,.056] as const
 const shadow=[.04,.04,.04] as const
 const pulse=(p:BattlePoint)=>p.owner==='human'?arc:p.owner==='alien'?pink:neutral
 const {cos,sin}=Math
@@ -192,11 +194,20 @@ export class Relays {
         this.boundary(q,c,p,glow*(q.contested?.83:.634),tone)
       }
       const lift=.84+.16*sin(c.time*(q.contested?8:2.46)+q.id)
-      const height=q.y+5.88
+      // Only a short battery mast remains in isolated towns. It still
+      // identifies the defenders under a double amber distress flash.
+      const cut=q.owner!=='neutral'&&q.supplied===false
+      const height=q.y+(cut?2.36:5.88)
       const width=.09+Math.sqrt(dist)*.00154
       this.radial(q,q.y+.284,.701,.676,tone,lift*glow*1.14)
       this.beam(q,q.y+.244,height,width*2.7,width*1.32,tone,glow*.471,.97,.18)
       this.beam(q,q.y+.269,height,width*.54,width*.48,tone,glow*1.72,.92,.78)
+      if(cut){
+        const flash=emergencyFlash(c.time,q.id)
+        this.radial(q,height,width*7.4,width*7.4,emergency,glow*(.512+flash*3.1))
+        this.radial(q,height,width*16,width*2.2,emergency,glow*flash*.78)
+        continue
+      }
       this.radial(q,height,width*5.7,width*5.7,tone,lift*glow*2.16)
       const a=q.y+.242+(c.time*1.42+q.id)%5.58
       this.radial(q,a,width*3.1,width*.94,tone,lift*glow*.86)

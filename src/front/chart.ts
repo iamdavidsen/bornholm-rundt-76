@@ -1,6 +1,9 @@
 import type {Atlas} from '../ui/atlas'
 import {WIDTH,DEPTH} from '../world/terrain'
-import {TAU,clamp,sat,type XZ} from '../math'
+import {TAU,clamp,sat,distSq,type XZ} from '../math'
+import {sample} from '../race/line'
+import {linked,openTo} from './lines'
+import {Approach} from './navigator'
 import type {BattlePoint,Side} from './battleTypes'
 import {crest,faction} from './sides'
 import type {Campaign} from './gameplay'
@@ -39,11 +42,50 @@ function jurisdiction(p:BattlePoint,points:BattlePoint[]){
   const path=new Path2D()
   for(const a of poly)path.lineTo(a.x,a.z)
   path.closePath()
-  return path
+  // Opposing Voronoi edges form the current physical front. Use each
+  // shared edge once and clip the strokes to the same coast as the atlas.
+  const edges:{other:number;path:Path2D}[]=[]
+  for(let i=0;i<poly.length;i++){
+    const a=poly[i],b=poly[(i+1)%poly.length]
+    if(distSq(a,b)<1)continue
+    const centre={x:(a.x+b.x)*.5,z:(a.z+b.z)*.5}
+    const q=points.find(q=>q.id>p.id&&abs(distSq(q,centre)-distSq(p,centre))<.01)
+    if(!q)continue
+    const segment=new Path2D()
+    segment.moveTo(a.x,a.z);segment.lineTo(b.x,b.z)
+    edges.push({other:q.id,path:segment})
+  }
+  return {path,edges}
+}
+
+/** The line preview and the order prompt use the very same route.
+ * The first two entries identify the current advance. */
+export function operation(c:Campaign,side:Side,q:BattlePoint|undefined,orders:boolean,auto=false):readonly number[]{
+  const {war}=c
+  if(!q)return []
+  const assigned=auto&&war.priority(side)&&war.directive
+  const relay=war.crossings.find(v=>v===q)||(auto&&war.orderedRelay(side))
+  if(assigned){
+    // Keep the remaining campaign route but draw the actual first road
+    // from the chosen launch site, including a relay without a foothold.
+    const path=war.lines.route(side,assigned.goal)
+    const source=relay?relay.source[side]:q.id
+    if(relay){
+      const end=relay.source[side==='human'?'alien':'human']
+      return path[1]===end?[source,...path.slice(1)]:[source,end]
+    }
+    return linked(q,side)&&source!==path[0]&&q.links.includes(path[1])?[source,...path.slice(1)]:path
+  }
+  if(relay)return [relay.source[side],relay.source[side==='human'?'alien':'human']]
+  if(orders||!linked(q,side)||q.contested)return war.lines.route(side,q.id)
+  const target=c.frontFor({x:q.x,z:q.z,side},q)
+  return war.lines.convoy(side,q.id,target.id)??[q.id]
 }
 
 export const feet=(q:BattlePoint,side:Side)=>q[side]+(q[side]===1?' unit':' units')
-export const status=(q:BattlePoint,side:Side)=>q.contested?'Contested':
+export const status=(q:BattlePoint,side:Side)=>q.base?'HQ':
+  q.owner!=='neutral'&&q.supplied===false?'Cut off':
+  !openTo(q,side)?'Behind lines':q.contested?'Contested':
   q.owner==='neutral'?(q[side]?'Capturing':'Neutral'):q.owner===side?'Held':'Hostile'
 export const nearestPoint=(c:Campaign,p:XZ)=>{
   let best=Infinity,at=c.war.points[0]
@@ -144,12 +186,15 @@ function fleet(g:Pen,c:Campaign,span:number,k:number){
 /** The two scales share a cartographic source with racing. The radar
  * caches a larger neighbourhood and rotates the already drawn tiles. */
 export class Survey {
+  private route=new Approach()
   private neighbourhood=document.createElement('canvas')
   private lastX=-1e4
   private lastZ=-1e4
   private lastK=0
+  private observed?:Campaign['war']['lines']
+  private revision=-1
   private coast=new Path2D()
-  private regions:Path2D[]=[]
+  private regions:ReturnType<typeof jurisdiction>[]=[]
   private links=new Map<number,Path2D>()
   private width=0
   private height=0
@@ -185,8 +230,9 @@ export class Survey {
   loc(p:XZ){
     return {x:(p.x-cx)*this.scale+this.width*.5,y:(p.z-cz)*this.scale+this.height*.5}
   }
-  /** Button centres and all painted routes are in the same CSS units. */
-  map(node:HTMLElement,c:Campaign,side:Side,focus:number,orders:boolean,deck=false){
+  /** Orders and the battle record use the same coastline, territory
+   * boundaries and roads. Only live maps can show current squad poses. */
+  private background(node:HTMLElement,c:Campaign,points:BattlePoint[],active?:BattlePoint,preview:readonly number[]=[]){
     const canvas=node.querySelector('canvas')!,box=node.getBoundingClientRect()
     const w=this.width=box.width,h=this.height=box.height
     if(!w||!h)return
@@ -194,7 +240,6 @@ export class Survey {
     if(canvas.width!==Math.round(w*dpr))canvas.width=Math.round(w*dpr)
     if(canvas.height!==Math.round(h*dpr))canvas.height=Math.round(h*dpr)
     const k=this.scale=min(w*.933/WIDTH,h*.96/DEPTH)
-    const points=c.war.points,active=points[focus]
     this.physical(w,h,k,dpr)
     g.setTransform(1,0,0,1,0,0);g.drawImage(this.print,0,0)
     g.setTransform(dpr,0,0,dpr,0,0)
@@ -205,10 +250,29 @@ export class Survey {
     g.fillStyle='#091422';g.globalAlpha=.36;g.fill(this.coast)
     for(const a of points){
       const tone=crest[a.owner]
-      g.globalAlpha=a===active?.354:a.owner==='neutral'?.049:.17
-      g.fillStyle=tone;g.fill(this.regions[a.id])
-      g.globalAlpha=a===active?.88:.48
-      g.lineWidth=(a===active?1.38:.64)/k;g.strokeStyle=tone;g.stroke(this.regions[a.id])
+      const region=this.regions[a.id].path
+      const cut=!a.supplied&&a.owner!=='neutral'
+      g.globalAlpha=a===active?.39:cut?.093:a.owner==='neutral'?.058:.234
+      g.fillStyle=tone;g.fill(region)
+      g.globalAlpha=a===active?.88:.42
+      g.lineWidth=(a===active?1.38:.64)/k;g.strokeStyle=tone;g.stroke(region)
+      if(cut){
+        g.save();g.clip(region);g.globalAlpha=.55;g.lineWidth=1.5/k
+        g.beginPath()
+        for(let x=-DEPTH;x<WIDTH;x+=9/k){g.moveTo(x,0);g.lineTo(x+DEPTH,DEPTH)}
+        g.stroke();g.restore()
+      }
+    }
+    g.globalAlpha=1
+    for(const a of points)for(const edge of this.regions[a.id].edges){
+      const b=points[edge.other]
+      if(a.owner===b.owner)continue
+      const neutral=a.owner==='neutral'||b.owner==='neutral'
+      g.lineWidth=(neutral?3.5:5.2)/k;g.strokeStyle='#120f13b9';g.stroke(edge.path)
+      if(neutral)g.setLineDash([7/k,3/k])
+      g.lineWidth=(neutral?2.45:3.1)/k
+      g.strokeStyle=neutral?'#ffd18d':'#ffb457'
+      g.stroke(edge.path);g.setLineDash([])
     }
     g.restore()
     g.lineCap='round'
@@ -224,17 +288,81 @@ export class Survey {
         path.lineTo(b.x,b.z)
         this.links.set(key,path)
       }
-      g.lineWidth=(chosen?3.4:2.3)/k;g.strokeStyle='#00192391';g.stroke(path)
-      g.setLineDash([4/k,4/k])
-      g.lineWidth=(chosen?1.85:.95)/k
-      g.strokeStyle=chosen?'#fdf6cfca':'#def9ff75';g.stroke(path)
+      const through=a.owner!=='neutral'&&a.owner===b.owner&&a.supplied
+      const step=preview.findIndex((q,i)=>q===a.id&&preview[i+1]===b.id||q===b.id&&preview[i+1]===a.id)
+      g.lineWidth=(step>=0?5.3:chosen?3.4:2.3)/k;g.strokeStyle='#001923ab';g.stroke(path)
+      if(!through&&step!==0)g.setLineDash([4/k,4/k])
+      g.lineWidth=(step>=0?2.45:chosen?1.85:through?1.4:.97)/k
+      g.strokeStyle=step>=0?'#ffe090':through?crest[a.owner]+'da':chosen?'#fdf6cfd1':'#def9ff6b';g.stroke(path)
       g.setLineDash([])
+      if(step>=0){
+        const road=c.war.land.path(preview[step],preview[step+1])
+        const pos=sample(road,road.at(-1)!.s*.64)
+        arrow(g,pos,pos.heading,7/k,'#ffe090')
+      }
     }
+    return {g,w,h,k}
+  }
+  history(node:HTMLElement,c:Campaign,points:BattlePoint[],focus:number,relay?:XZ){
+    const active=points[focus]
+    const map=this.background(node,c,points,active)
+    if(!map)return
+    const {w,h,g}=map
+    g.restore()
+    const size=clamp(min(w,h)*.022,5.25,22)
+    const ring=(x:number,y:number,r:number)=>{
+      dot(g,x,y,r*1.61,'#ffb83c40','#ffe7a7',2)
+      dot(g,x,y,r*1.89,'transparent','#ffe7a788',.92)
+    }
+    const showNames=min(w,h)>464
+    for(const p of points){
+      const {x,y}=this.loc(p),r=p===active?size*1.07:size
+      const cut=p.owner!=='neutral'&&!p.supplied,ink=crest[p.owner]
+      if(p===active)ring(x,y,r)
+      if(p.base){
+        g.fillStyle=ink;g.fillRect(x-r,y-r,2*r,2*r)
+        g.strokeStyle=grain;g.lineWidth=1.6;g.strokeRect(x-r,y-r,2*r,2*r)
+      }else dot(g,x,y,r,cut?grain:ink,cut?ink:grain,1.58)
+      g.textBaseline='middle'
+      g.textAlign='center'
+      g.font='900 '+max(8,r*1.02)+'px Montserrat'
+      g.fillStyle=cut?ink:grain
+      g.fillText(p.label,x,y+.55)
+      if(showNames){
+        const west=x>w*.72||p.id===4||p.id===5||p.id===3&&x>143
+        const a=x+(west?-1:1)*r*1.52
+        g.textAlign=west?'right':'left'
+        g.font='800 '+clamp(r*.94,10,19)+'px Montserrat'
+        const name=(cut?'× ':'')+(p.id===3?'Airfield':p.name)
+        const span=west?a-5:w-a-5
+        g.strokeStyle='#04121e'
+        g.lineWidth=4
+        g.lineJoin='round'
+        g.strokeText(name,a,y+.5,span)
+        g.fillStyle=ink;g.fillText(name,a,y+.5,span)
+      }
+    }
+    if(relay){
+      const {x,y}=this.loc(relay)
+      ring(x,y,size*.76)
+      g.save();g.translate(x,y);g.rotate(Math.PI*.25)
+      g.fillStyle='#ffdc87';g.fillRect(-size*.5,-size*.5,size,size)
+      g.restore()
+    }
+  }
+  /** Button centres and all painted routes are in the same CSS units. */
+  map(node:HTMLElement,c:Campaign,side:Side,focus:number,orders:boolean,deck=false,auto=false){
+    const points=c.war.points,active=c.war.post(focus)
+    const preview=operation(c,side,active,orders,auto)
+    const map=this.background(node,c,points,active,preview)
+    if(!map)return
+    const {g,k,w,h}=map
     // Indicate the intensity on both approaches, not just boots already
     // inside the capture radius. Keep the centre clear for the map pins.
     const areas=points.map(a=>activity(c.war,a))
     for(const a of points){
-      const f=areas[a.id],push=c.war.offensive?.point===a.id
+      const key=!c.war.score.winner&&c.war.score.control?.point===a.id
+      const f=areas[a.id],push=key||c.war.offensive?.point===a.id
       if(!push&&!(f.alien&&f.human))continue
       const r=clamp(min(w,h)*.041,16,30)
       const size=r+min(19,(f.alien+f.human)*.6)
@@ -243,7 +371,7 @@ export class Survey {
       light.addColorStop(1,'#c7590500')
       dot(g,a.x,a.z,size*1.63/k,light)
       if(push){
-        g.lineWidth=2.2/k;g.strokeStyle='#ffdc7f'
+        g.lineWidth=(key?3.8:2.2)/k;g.strokeStyle=key?'#fff4bf':'#ffdc7f'
         for(let i=0;i<4;i++){
           g.beginPath();g.arc(a.x,a.z,(r+10)/k,TAU*i/4-.44,TAU*i/4+.44);g.stroke()
         }
@@ -269,20 +397,14 @@ export class Survey {
         dot(g,group.x,group.z,3.16/k,col,grain,.95/k)
       }else arrow(g,group,Math.atan2(dx,-dz),5.35/k,col)
     }
-    if(!orders&&active&&active.owner===side&&!active.contested){
-      const front=c.frontFor({x:active.x,z:active.z,side},active)
-      if(front!==active){
-        g.lineWidth=1.75/k;g.strokeStyle='#ffda8d'
-        g.setLineDash([6/k,4/k]);g.beginPath();g.moveTo(active.x,active.z);g.lineTo(front.x,front.z);g.stroke();g.setLineDash([])
-      }
-    }
     if(c.alive&&orders){
       const pos=c.p
       for(const q of c.air.aircraft)if(q.engaged)
         arrow(g,q,q.heading,6.42/k,q.alien?'#f69ebfab':'#5cf1ddc2')
-      if(active){
+      const next=active&&'source' in active?active:preview.length>1?points[preview[1]]:active
+      if(next){
         g.strokeStyle='#fff';g.globalAlpha=.78;g.lineWidth=1.65/k
-        g.setLineDash([5/k,5/k]);g.beginPath();g.moveTo(pos.x,pos.z);g.lineTo(active.x,active.z);g.stroke()
+        g.setLineDash([5/k,5/k]);g.beginPath();g.moveTo(pos.x,pos.z);g.lineTo(next.x,next.z);g.stroke()
         g.setLineDash([]);g.globalAlpha=1
       }
       dot(g,pos.x,pos.z,15/k,'#b3c5fc57','#fff',1/k)
@@ -294,16 +416,23 @@ export class Survey {
     el.innerHTML=points.map(q=>{
       const pos=this.loc(q),held=available(c,side,q)
       const owner=faction[q.owner],pick=q.id===focus
-      const pe=!tiny,align=pos.x>w*.71||q.id===4||q.id===1||q.id===3||q.id===5||q.id===12
+      const pe=!tiny,align=pos.x>w*.71||q.id===4||q.id===1||q.id===3&&pos.x>158||q.id===5||q.id===12
       const base=pe&&q.id===(side==='human'?3:10)&&(!orders||c.apron.stands[side==='human'?0:2].available)
       const plane=base?shape(side==='human'?'jet':'fighter'):''
       const sector=areas[q.id],hot=!!(sector.human&&sector.alien)
-      const label=pe?`<span class="iw-pin-name${align?' west':''}">${q.name}${plane}${hot?' <i class="iw-force">'+(sector.human+sector.alien)+'</i>':''}</span>`:''
+      const name=q.id===3&&pos.x<=158?'Airfield':q.name
+      const label=pe?`<span class="iw-pin-name${align?' west':''}">${q.base?'HQ · ':q.owner!=='neutral'&&!q.supplied?'× ':''}${name}${plane}${hot?' <i class="iw-force">'+(sector.human+sector.alien)+'</i>':''}</span>`:''
       const pin=act('post-'+q.id,`<b>${q.label}</b>${label}`,
-        'iw-pin'+(held||orders?' available':'')+(q.contested?' hot':''),pick,
-        q.name+' · '+owner+(q.contested?' · Contested':'')+' · '+sector.human+' Guard, '+sector.alien+' Choir within 220 m')
+        'iw-pin'+(held||orders&&openTo(q,side)?' available':'')+(q.contested?' hot':'')+(q.base?' iw-hq':''),pick,
+        q.name+' · '+owner+' · '+status(q,side)+(held?' · Deployable':'')+' · '+sector.human+' Guard, '+sector.alien+' Choir within 220 m')
       return `<span class="iw-post" style="--post:${crest[q.owner]};left:${pos.x.toFixed(2)}px;top:${pos.y.toFixed(2)}px">${pin}</span>`
     }).join('')
+    for(const q of c.war.crossings){
+      const pos=this.loc(q),held=available(c,side,q)
+      const pin=act('post-'+q.id,'<b></b>','iw-relay'+(held?' open':''),q.id===focus,
+        q.name+' · '+status(q,side)+(held?' · Deployable':''))
+      el.insertAdjacentHTML('beforeend',`<span class="iw-post" style="--post:${crest[q.owner]};left:${pos.x.toFixed(2)}px;top:${pos.y.toFixed(2)}px">${pin}</span>`)
+    }
     const width=1000*k
     if(width>29){
       g.lineWidth=1.5;g.strokeStyle='#e7eede9c'
@@ -329,7 +458,8 @@ export class Survey {
   radar(g:Pen,c:Campaign,x:number,y:number,radius:number,heading:number,span:number){
     const p=c.p,ctx=this.neighbourhood
     const k=radius/span,ratio=ctx.width*.241/span
-    if(!this.lastK||ratio/this.lastK>1.3||ratio/this.lastK<.77||
+    const {points,lines}=c.war
+    if(!this.lastK||this.observed!==lines||this.revision!==lines.revision||ratio/this.lastK>1.3||ratio/this.lastK<.77||
       Math.hypot(p.x-this.lastX,p.z-this.lastZ)*this.lastK>87){
       const u=ctx.getContext('2d')!
       u.setTransform(1,0,0,1,0,0)
@@ -337,7 +467,24 @@ export class Survey {
       u.save()
       u.translate(ctx.width/2,ctx.height/2);u.scale(ratio,ratio);u.translate(-p.x,-p.z)
       this.atlas.base(u,p.x,p.z,ctx.width,ctx.height,ratio,true)
+      // Bake the local front into the radar tile once. The silhouette
+      // and the precise crossing are shared with the full operations map.
+      if(!this.regions.length)this.regions=points.map(q=>jurisdiction(q,points))
+      u.clip(this.coast)
+      for(const a of points){
+        if(a.owner==='neutral')continue
+        u.fillStyle=a.supplied?crest[a.owner]+'37':'#ffce7540'
+        u.fill(this.regions[a.id].path)
+      }
+      for(const a of points)for(const edge of this.regions[a.id].edges){
+        const b=points[edge.other]
+        if(a.owner===b.owner)continue
+        u.lineWidth=7/ratio;u.strokeStyle='#071218c5';u.stroke(edge.path)
+        if(a.owner==='neutral'||b.owner==='neutral')u.setLineDash([12/ratio,6/ratio])
+        u.lineWidth=4.5/ratio;u.strokeStyle='#ffbc62';u.stroke(edge.path);u.setLineDash([])
+      }
       u.restore()
+      this.observed=lines;this.revision=lines.revision
       this.lastK=ratio;this.lastX=p.x;this.lastZ=p.z
     }
     g.save()
@@ -347,6 +494,25 @@ export class Survey {
     const r=ctx.width*.5*k/this.lastK
     g.drawImage(ctx,(this.lastX-p.x)*k-r,(this.lastZ-p.z)*k-r,2*r,2*r)
     g.fillStyle='#0718257e';g.fillRect(-radius,-radius,2*radius,2*radius)
+    const guide=this.route.guide(c)
+    if(guide){
+      const {head,line}=guide
+      const x0=k*(head.x-p.x),y0=k*(head.z-p.z)
+      g.save()
+      g.beginPath();g.moveTo(0,0);g.lineTo(x0,y0)
+      g.setLineDash([3,3]);g.lineWidth=1.6;g.strokeStyle='#ffe49cda';g.stroke();g.setLineDash([])
+      g.beginPath();g.moveTo(x0,y0)
+      for(let j=head.index+1;j<line.length&&line[j].s-head.s<span*1.72;j++){
+        g.lineTo(k*(line[j].x-p.x),k*(line[j].z-p.z))
+      }
+      g.lineWidth=4.8;g.lineJoin='round';g.strokeStyle='#141b20a8';g.stroke()
+      g.lineWidth=2;g.strokeStyle='#ffe096';g.stroke()
+      if(line.at(-1)!.s-head.s>span*.55){
+        const at=sample(line,head.s+span*.43)
+        arrow(g,{x:k*(at.x-p.x),z:k*(at.z-p.z)},at.heading,6.45,'#ffe096')
+      }
+      g.restore()
+    }
     fleet(g,c,span,k)
     dot(g,0,0,radius*.549,'transparent','#d4e5e92b')
     g.beginPath();g.moveTo(0,0);g.arc(0,0,radius,-2.16,-.98)
@@ -357,12 +523,20 @@ export class Survey {
       dot(g,dx,dy,q.radius*k,t+'26',t+'c8',1.4)
       dot(g,dx,dy,5.1,t,grain,1.3)
     }
+    for(const q of c.war.crossings){
+      const u=(q.x-p.x)*k,v=(q.z-p.z)*k
+      if(abs(u)>radius+q.radius*k||abs(v)>radius+q.radius*k)continue
+      dot(g,u,v,q.radius*k,crest[q.owner]+'29',crest[q.owner],1.2)
+      g.save();g.translate(u,v);g.rotate(.7854)
+      g.fillStyle=crest[q.owner];g.fillRect(-3,-3,6,6)
+      g.restore()
+    }
     for(const d of c.war.drops){
       if(d.eta-c.time>8)continue
       const x=(d.destination.x-p.x)*k,y=(d.destination.z-p.z)*k
       if(x*x+y*y>radius*radius)continue
       const col=crest[d.side]
-      if(c.war.command?.squad===d.squad)dot(g,x,y,11,'#23180833','#f8dea0',1.3)
+      if(c.war.command?.squad===d.squad||c.war.directive?.flight===d.id)dot(g,x,y,11,'#23180833','#f8dea0',1.3)
       const r=6+3*((d.eta-c.time)%1)
       dot(g,x,y,r,col+'1a',col,1.3)
       dot(g,x,y,2.4,col)
@@ -398,13 +572,14 @@ export class Survey {
     arrow(g,{x:0,z:0},p.heading,8.75,'#fff')
     g.restore()
     dot(g,x,y,radius,'transparent','#d8e5e488',1.5)
-    if(c.order){
-      const a=Math.atan2(c.order.x-p.x,p.z-c.order.z)-heading
-      const s=min(radius-1,k*Math.hypot(c.order.x-p.x,c.order.z-p.z))
+    const q=c.waypoint
+    if(q){
+      const a=Math.atan2(q.x-p.x,p.z-q.z)-heading
+      const s=min(radius-1,k*Math.hypot(q.x-p.x,q.z-p.z))
       const x0=x+sin(a)*s,y0=y-cos(a)*s
       dot(g,x0,y0,7.63,grain,'#ffe5a0',1.6)
       g.font='800 10px Montserrat';g.fillStyle='#ffe5a0';g.textAlign='center'
-      g.fillText(c.order.label,x0,y0+3.25)
+      g.fillText(q.label,x0,y0+3.25)
     }
     g.fillStyle='#fff';g.textAlign='center';g.font='700 10px Montserrat'
     g.fillText('N',x-sin(heading)*(radius+7),y-cos(heading)*(radius+7)+3)

@@ -5,6 +5,7 @@ import {GameAudio} from '../src/audio'
 import {dispatchBank,dispatchEnd} from '../src/audio/dispatchBank'
 import {Campaign} from '../src/front/gameplay'
 import {Dispatch} from '../src/front/dispatch'
+import {campaignLimit,controlSeconds} from '../src/front/victory'
 import type {Side} from '../src/front/battleTypes'
 import {net,island,obstacles} from './defence-terrain'
 
@@ -82,7 +83,8 @@ test('deployment, squad acknowledgements, priority, repetition and end of match'
   assert.equal(tick(2),b.deploy[0][2])
   assert.equal(tick(3.34),b.move[0][2])
   assert.equal(tick(5.3),'')
-  assert.ok(c.command(10))
+  assert.ok(!c.command(10),'enemy headquarters is permanently closed')
+  assert.ok(c.command(12))
   assert.equal(tick(7.5),b.move[1][2])
   d.clear()
   assert.equal(stops(),2)
@@ -103,6 +105,89 @@ test('silent radio and captions are independent, and do not request audio',()=>{
     assert.equal(tick(1),mode===2?dispatchBank.alien.deploy[0][2]:'')
     assert.deepEqual(requests,mode===1?[dispatchEnd]:[])
     assert.equal(spoken.length,mode===1?1:0)
+  }
+})
+
+test('a queued report is cancelled if circumstances change while the radio is busy',()=>{
+  for(const cue of ['low','defend','move','incoming'] as const){
+    for(const resolved of [true,false]){
+      const {tick,c,spoken}=setup()
+      const {war,p}=c
+      tick(.5)
+      const point=c.objective=war.points[3]
+      const priority=cue==='incoming'||cue==='move'
+      if(cue==='low')c.weapons.mag.reserve=0
+      if(cue==='defend')point.alien=2
+      if(cue==='move')assert.ok(c.command(6))
+      if(cue==='incoming')war.drops.push({id:1,squad:3,side:'alien',from:'portal',point:3,
+        x:p.x,y:100,z:p.z,heading:0,origin:war.points[10],destination:point,remaining:50,born:0,eta:7})
+      tick(priority?2.7:5.3)
+      assert.equal(spoken.length,1)
+      if(resolved){
+        if(cue==='low')c.weapons.supply(false)
+        if(cue==='defend')point.alien=0
+        if(cue==='move')war.command=undefined
+        if(cue==='incoming')war.drops.length=0
+      }
+      const heard=tick(priority?3.3:6.25)
+      assert.equal(heard,resolved?'':dispatchBank.human[cue][0][2],cue)
+      assert.equal(spoken.length,resolved?1:2)
+    }
+  }
+})
+
+test('ordinary battles still report a change of lead and the race to their score limit',()=>{
+  const {tick,c}=setup(),{score}=c.war
+  tick(.5)
+  score.alien=100;tick(4)
+  score.human=200
+  assert.equal(tick(7),dispatchBank.human.lead[0][2])
+  score.human=score.limit*.92
+  assert.equal(tick(14),dispatchBank.human.push[0][2])
+})
+
+test('a live hold replaces score reports with a final push for either side',()=>{
+  for(const side of ['human','alien'] as const){
+    const {tick,c,spoken,stops}=setup(side),{score}=c.war
+    const other=side==='human'?'alien':'human'
+    const push=dispatchBank[side].push[0][2]
+    tick(.5)
+    score.limit=campaignLimit
+    score.control={side:'human',since:0,point:6}
+    score[other]=100;tick(4)
+    score[side]=200
+    assert.equal(tick(7),'')
+    score[side]=score.limit*.92
+    assert.equal(tick(11),'')
+    const t=controlSeconds-18
+    assert.equal(tick(t-.5),'')
+    assert.equal(tick(t),push)
+    score.control.point=7
+    assert.equal(tick(t+.5),push)
+    const before=stops()
+    delete score.control
+    assert.equal(tick(t+.8),'')
+    assert.equal(stops(),before+1)
+    assert.equal(spoken.length,2)
+    score.control={side:'alien',since:t+2,point:7}
+    assert.equal(tick(2*t+2),push)
+    assert.equal(tick(2*t+10),'')
+    assert.equal(spoken.length,3)
+  }
+})
+
+test('a last push waiting behind a radio call requires the same uninterrupted hold',()=>{
+  for(const broken of [true,false]){
+    const {tick,c}=setup(),{score}=c.war
+    tick(.5)
+    const t=controlSeconds-18
+    score.limit=campaignLimit
+    score.control={side:'alien',since:0,point:7}
+    c.weapons.mag.reserve=0
+    assert.equal(tick(t-5.3),dispatchBank.human.low[0][2])
+    assert.equal(tick(t),'')
+    if(broken)delete score.control
+    assert.equal(tick(t+.6),broken?'':dispatchBank.human.push[0][2])
   }
 })
 test('air warning can break in, then gives the pilot room and checks the actual winner',()=>{

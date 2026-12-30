@@ -209,7 +209,15 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
   })():compatibility()
   const lightRGB=streak.rgb.add(bloomPass.rgb.mul(vec3(1,.934,.873)).mul(streak.a.mul(.95).add(.05)))
   pipeline.outputColorTransform=false
-  pipeline.outputNode=vec4(print(stock,lightRGB,grainTime),1)
+  // Cool the shadows and soften saturated foliage in the combat grade.
+  // Bright plasma, tracers and fire keep their colour. UI is drawn later.
+  const fieldPrint=uniform(0)
+  const luma=luminance(lightRGB)
+  const ink=fieldPrint.mul(smoothstep(.27,1.43,luma).oneMinus())
+  const balance=mix(vec3(.903,1.005,1.105),vec3(1.045,1.008,.965),smoothstep(.028,.39,luma))
+  const combat=mix(lightRGB,vec3(luma),.215).mul(balance)
+  const negative=mix(lightRGB,combat,ink)
+  pipeline.outputNode=vec4(print(stock,negative,grainTime),1)
   let scale=1,distScale=1,edgeEnabled=true,quality=4
   function setResolution(v:number){
     scale=cinematic?clamp(v,.5,1):1
@@ -295,6 +303,6 @@ export function createFilm(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Pers
     if(flags.has('raw'))renderer.render(scene,camera)
     else pipeline.render()
   }
-  return {beauty,light,pipeline,cinematic,aa,bloomPass,shutter,render,configure,setResolution,setWet,setBloom,
+  return {beauty,light,pipeline,cinematic,aa,bloomPass,shutter,render,configure,setResolution,setWet,setBloom,fieldPrint,
     cut(){havePose=false},get scale(){return scale},get distance(){return distScale}}
 }

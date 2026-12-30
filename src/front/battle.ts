@@ -5,10 +5,14 @@ import {carrier,deckHeight} from '../world/flotilla'
 import type {Network} from '../world/network'
 import type {Island} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
-import type {Offensive,BattleCommand,BattlePlayer,BattlePoint,BattlePose,BattleScore,BattleSpawn,BattleView,Side,UnitKind,VehicleKind} from './battleTypes'
+import type {Offensive,Directive,Crossing,BattleCommand,BattlePlayer,BattlePoint,BattlePose,BattleScore,BattleSpawn,BattleView,Side,UnitKind,VehicleKind} from './battleTypes'
 import {alive,enemy,kit,sign} from './armature'
-import {member,nobody,type Actor} from './combat'
+import {member,nobody,watch,type Actor} from './combat'
 import {bearing,occupied,type Group} from './movement'
+import {Crossings} from './crossings'
+import {battleLimit,control,controlSeconds} from './victory'
+import {approach,detachment,insertion} from './orders'
+import {Frontline,linked,openTo,district,headquarters,border} from './lines'
 import {home} from './sectors'
 import {Tactics} from './tactics'
 import {columns,founders,extraPatrols,originalUnits,type Column} from './columns'
@@ -27,21 +31,26 @@ const tick=1/60
 // with AA first. Keep each slot's vehicle and crew identities intact
 // so either opening can restore the same mid-battle checkpoint.
 const initial={
-  human:[[4,5,74],[3,7,81],[2,6,65],[4,6],[0,5],[3,7],[4,5],[2,6],[3,7],[5,9]],
-  hammershus:[[3,7,81],[0,5,88],[2,6,65],[4,6],[3,7],[4,5],[4,5],[2,6],[3,7],[5,9]],
-  alien:[[8,5,68],[9,6,86],[11,7,62],[9,5],[10,6],[12,7],[8,5],[9,6],[11,7],[6,4]]
+  human:[[4,5,74],[3,7,81],[2,6,65],[4,6],[0,5],[3,7],[4,5],[2,6],[3,7],[0,5]],
+  hammershus:[[3,7,81],[0,5,88],[2,6,65],[4,6],[3,7],[4,5],[4,5],[2,6],[3,7],[0,5]],
+  alien:[[8,5,68],[9,6,86],[11,7,62],[9,5],[10,6],[12,7],[8,5],[9,6],[11,7],[9,5]]
 }
 
 /** One persistent ground theatre. All movement, reinforcement, ownership
  * and scores advance on this clock, including fronts beyond draw distance. */
 export class Battle extends Tactics implements BattleView {
+  readonly lines:Frontline
+  readonly bridges:Crossings
+  get crossings():readonly Crossing[]{return this.bridges.active}
+  post(id:number){return this.points[id]??this.crossings.find(q=>q.id===id)}
   readonly drops:Transfer[]=[]
-  readonly score:BattleScore={human:0,alien:0,limit:4500}
+  readonly score:BattleScore={human:0,alien:0,limit:battleLimit}
   private fraction=0
   private cycle=0
   private supply=0
   private nextResponse=3
   private nextRally={human:0,alien:0}
+  private nextColumn={human:0,alien:0}
   private readonly formations:Column[]=[]
   private readonly reserves:Group[]=[]
   private readonly relief:Group[]=[]
@@ -50,9 +59,12 @@ export class Battle extends Tactics implements BattleView {
   offensive?:Offensive
   private readonly initialCount:number
   command?:BattleCommand
+  directive?:Directive
 
   constructor(island:Island,private readonly net:Network,obstacles:Obstacles,private readonly seed=76){
     super(island,net,obstacles,seed)
+    this.lines=new Frontline(this.land)
+    this.bridges=new Crossings(this.land)
     for(const side of sides){
       for(const post of home(side))this.form(side,post,post,-1)
       const waves=side==='human'&&seed%2!==0?initial.hammershus:initial[side]
@@ -109,7 +121,7 @@ export class Battle extends Tactics implements BattleView {
     const destination=drop??(lane?{x:lane.x,y:this.land.island.height(lane.x,lane.z),z:lane.z}:p)
     const facing=sweep??this.player
     const heading=lane?.heading??(drop&&facing?bearing(drop,facing):0)
-    const anchor=sweep??drop??plan?.anchor
+    const anchor=sweep??drop
     if(anchor)this.rallies.set(g.id,{...anchor,owner:g.side,radius:drop?35:45,contested:false})
     else this.rallies.delete(g.id)
     g.order=path?'advance':'guard';g.boardAt=0;g.readyAt=0;g.arrived=0
@@ -137,7 +149,8 @@ export class Battle extends Tactics implements BattleView {
   }
 
   private hold(dt:number){
-    let guard=0,choir=0
+    const {lines}=this
+    lines.refresh()
     for(const p of this.points){
       let humans=0,aliens=0
       p.human=p.alien=0
@@ -154,25 +167,55 @@ export class Battle extends Tactics implements BattleView {
         if(a.side==='human'){humans+=2.15;p.human++}else{aliens+=2.15;p.alien++}
       }
       p.contested=humans>0&&aliens>0
+      if(p.base)continue
       const old=p.owner
       const diff=humans-aliens
-      const gain=Math.abs(diff)<.03?0:Math.sign(diff)*(.057+.031*Math.min(4,Math.abs(diff)))
+      const side=diff>0?'human':'alien'
+      // Defenders in an isolated pocket can hold on, but they cannot
+      // launch a capture. A deep raid is still free to hunt aircraft or armour.
+      const canPress=old===side||openTo(p,side)
+      const gain=!canPress||Math.abs(diff)<.03?0:Math.sign(diff)*(.048+.018*Math.min(4,Math.abs(diff)))
       const empty=!p.human&&!p.alien
       const defend=old==='neutral'?0:sign(old)
-      const rate=empty?clamp(defend-p.capture,-.042,.042):gain*(p.contested?.61:1)
+      const rate=empty||!canPress?clamp(defend-p.capture,-.028,.028):gain*(p.contested?.64:1)
+      p.captureRate=rate
       p.capture=clamp(p.capture+rate*dt,-1,1)
       if(p.capture>=1)p.owner='human'
       else if(p.capture<=-1)p.owner='alien'
       else if(defend*p.capture<=0)p.owner='neutral'
       if(old!==p.owner){
-        const side=rate>0?'human':'alien',source=present&&a.side===side?-1:nobody
-        this.cue(p.owner==='neutral'?'neutral':'capture',p,side,'none',source,nobody,1,0,p.id)
+        p.changedAt=this.time
+        const source=present&&a.side===side?-1:nobody
+        const event=this.cue(p.owner==='neutral'?'neutral':'capture',p,side,'none',source,nobody,1,0,p.id)
+        const {cut,restore}=lines.stakes({...p,owner:old},side)
+        if(p.owner==='neutral'&&cut)event.cut=cut
+        if(p.owner!=='neutral'&&restore)event.restored=restore
       }
-      if(p.owner==='human')guard++
-      else if(p.owner==='alien')choir++
+    }
+    // A cut applies to the whole graph together, including income and
+    // pending launches. New links can start a capture from the next tick.
+    lines.refresh()
+    this.bridges.refresh(this.time)
+    for(const q of this.crossings){
+      const gain=this.bridges.hold(q,dt,this.time,this.units,this.player)
+      if(gain){
+        const column=this.breakout(q,gain.side)
+        this.cue('relay',q,gain.side,column?'column':'none',gain.player?-1:nobody)
+      }
+      for(const side of sides)if(q.next[side]<=this.time)this.contest(q,side)
+    }
+    const guard=lines.income('human'),choir=lines.income('alien')
+    const s=this.score,old=s.control
+    const hold=control(s,this.points,lines,this.time)
+    if(!s.winner&&old!==hold){
+      if(old)this.cue('broken',this.points[old.point]??this.points[6],enemy(old.side),'none',nobody,nobody,1,0,old.point)
+      if(hold){
+        this.cue('control',this.points[hold.point]??this.points[6],hold.side,'none',nobody,nobody,1,0,hold.point)
+        // Mobilise a counterattack without interrupting an ongoing siege.
+        this.nextAttack=Math.min(this.nextAttack,this.time+5)
+      }
     }
     if(dt>0)this.advanceFront(dt)
-    const s=this.score
     if(s.winner)return
     // Both counters can reach the limit in one capture tick. Stop at
     // the first crossing. A true draw waits for a change in control.
@@ -184,8 +227,48 @@ export class Battle extends Tactics implements BattleView {
     if(human<=dt||alien<=dt){
       s.winner=human<alien?'human':'alien'
       s[s.winner]=s.limit
-      this.cue('victory',this.player??this.points[6],s.winner)
+      delete s.control
+    }else if(hold&&this.time-hold.since>=controlSeconds)s.winner=hold.side
+    if(s.winner)this.cue('victory',this.player??this.points[6],s.winner)
+  }
+
+  /** A finite patrol flies to its own shoulder and then assaults the
+   * transmitter on foot. Give a wiped team time to regroup. */
+  private contest(q:Crossing,side:Side){
+    const now=this.time
+    q.next[side]=now+4
+    let friends=0,foes=0
+    for(const u of this.units)if(alive(u)&&u.state!=='parked'&&distSq(u,q)<136**2){
+      if(u.side===side)friends++
+      else foes++
     }
+    const friendly=q.owner===side
+    if(friends>=(friendly&&foes<4?2:5)||this.drops.some(d=>d.side===side&&distSq(q,d.destination)<125**2))return
+    const site=q.stage[side]
+    if(this.player&&this.player.hp>0&&distSq(this.player,site)<34**2)return
+    const sweep={x:q.x,y:q.y,z:q.z},destination={x:site.x,y:site.y,z:site.z}
+    if(this.airPatrol({side,destination,approach:site.heading,seconds:7.6+this.random()*2.2,sweep}))
+      q.next[side]=now+(friendly?32:22)
+  }
+
+  /** Securing a road brings a real, interceptible armoured column up
+   * behind the transmitter. It still has to drive the entire approach. */
+  private breakout(q:Crossing,side:Side){
+    const from=q.source[side],point=q.source[enemy(side)]
+    const g=this.relief.find(v=>v.side===side&&!v.alive&&v.transport>=0&&v.readyAt<=this.time)
+    if(!g||this.points[point].base)return false
+    const line=this.land.path(from,point)
+    const s=Math.max(65,project(line,q.x,q.z,0,Infinity).s-118)
+    const d=this.land.lane(line,s,this.units[g.transport].kind)
+    if(!this.land.fits(d,this.units[g.transport].kind,d.heading))return false
+    const destination={x:d.x,y:this.land.island.height(d.x,d.z),z:d.z}
+    const origin={...this.points[from],y:this.points[from].y+110}
+    g.previous=-1;g.from=from;g.point=point;g.order='reserve';g.readyAt=Number.MAX_SAFE_INTEGER
+    this.drops.push({...destination,x:origin.x,y:origin.y,z:origin.z,id:++this.supply,squad:g.id,side,
+      remaining:line.at(-1)!.s-s,heading:bearing(origin,destination),from:side==='alien'?'portal':d.z<4500?'deck':'ronne',
+      origin:{x:origin.x,y:origin.y,z:origin.z},destination,point,born:this.time,
+      eta:this.time+5+Math.sqrt(distSq(origin,destination))/162})
+    return true
   }
 
   /** Two seconds contesting the actual flag or 42 damage in its fight.
@@ -208,17 +291,17 @@ export class Battle extends Tactics implements BattleView {
   private advanceFront(dt:number){
     const now=this.time,a=this.offensive,p=this.player
     if(a){
-      if(now<a.eta)return
-      const q=this.points[a.point]
-      if(a.supportAt!==undefined&&now>=a.supportAt)this.supportWave(a,q)
-      a.held=q.owner===a.side?a.held+dt:0
+      const q=this.points[a.point],cut=!openTo(q,a.side)
+      if(!cut&&now<a.eta)return
+      if(!cut&&a.supportAt!==undefined&&now>=a.supportAt)this.supportWave(a,q)
+      a.held=linked(q,a.side)?a.held+dt:0
       // A capture on the horn deserves the remaining part of its hold.
       // Losing the flag ends overtime immediately. Neutral is a draw.
-      if(a.held<4&&(now<a.until||a.held>0&&now<a.until+4))return
-      const result=a.held>=4?'breakthrough':q.owner===enemy(a.side)?'defence':'stalemate'
+      if(!cut&&a.held<4&&(now<a.until||a.held>0&&now<a.until+4))return
+      const result=a.held>=4?'breakthrough':linked(q,enemy(a.side))?'defence':'stalemate'
       const victor=result==='defence'?enemy(a.side):a.side
       const helped=result!=='stalemate'&&p?.side===victor&&a.contributor===victor&&a.effort===1
-      this.cue(result,q,victor,'none',helped?-1:nobody,nobody,1,0,q.id)
+      this.cue(result,q,victor,cut?'cutoff':'none',helped?-1:nobody,nobody,1,0,q.id)
       this.offensive=undefined
       this.nextAttack=now+14+this.random()*13
       return
@@ -234,7 +317,8 @@ export class Battle extends Tactics implements BattleView {
       }))continue
       this.recall(g)
     }
-    const plan=counterattack(this.land,this.relief,p,now,this.lastPoint,this.random)
+    const plan=counterattack(this.land,this.relief,p,now,this.lastPoint,this.random,p&&this.priority(p.side),
+      !this.score.winner?this.score.control?.point:undefined)
     if(!plan){this.nextAttack=now+6;return}
     const {side,point}=this.offensive=plan.objective
     this.lastPoint=point
@@ -245,10 +329,11 @@ export class Battle extends Tactics implements BattleView {
       const destination={x:d.x,y:this.land.island.height(d.x,d.z),z:d.z}
       const portal=g.side==='alien'
       const deck=!portal&&post.z<4500
-      const base=portal?this.points[post.z<5600?10:11]:deck?carrier:airfield.pad
+      const base=this.points[from]
       const h=bearing(destination,base)
       // The visible leg is flown by a patrol already circling the front.
-      const origin={x:d.x+Math.sin(h)*1370,y:destination.y+172,z:d.z-Math.cos(h)*1370}
+      const approach=Math.min(1370,Math.sqrt(distSq(base,destination)))
+      const origin={x:d.x+Math.sin(h)*approach,y:destination.y+172,z:d.z-Math.cos(h)*approach}
       this.drops.push({...origin,id:++this.supply,squad:g.id,side:g.side,remaining,
         heading:bearing(origin,destination),from:portal?'portal':deck?'deck':'ronne',
         origin,destination,point,born:now,eta:now+seconds})
@@ -279,64 +364,93 @@ export class Battle extends Tactics implements BattleView {
     if(joined)this.cue('rally',q,a.side,'none',nobody,nobody,1,0,q.id)
   }
 
-  /** Prefer an under-supported objective one hop from friendly supply.
-   * A defended sector can call reinforcements instead of losing every
-   * column to an uncontested opposite shore. No use of the score gap. */
+  /** A player can mark a whole campaign route. The next open link, not
+   * the distant end marker, receives the weight of the moving reserves. */
+  priority(side:Side){
+    const d=this.directive
+    return d&&d.side===side&&d.until>this.time?this.lines.next(side,d.goal):undefined
+  }
+
+  orderedRelay(side:Side){
+    const d=this.directive
+    if(!d||d.side!==side||d.until<=this.time||d.road===undefined)return
+    return this.crossings.find(q=>q.key===d.road)
+  }
+
+  /** Move mobile columns off a secured objective and down an actual road.
+   * Count living squads and committed flights, so one breach draws several
+   * columns while there are still reserves to protect the other approaches. */
   private objective(g:Group,origin?:number){
-    const side=g.side,other=enemy(side)
-    let best=-Infinity,from=origin??home(side)[g.id%5],point=from
+    const side=g.side,other=enemy(side),marked=this.priority(side)
+    let best=-Infinity,from=origin??headquarters(side),point=from
     for(const a of this.points){
-      if(origin!==undefined?origin!==a.id:a.owner!==side)continue
+      if(!linked(a,side)||origin!==undefined&&origin!==a.id)continue
       for(const id of a.links){
-        const b=this.points[id],held=b.owner===side
+        const b=this.points[id],held=linked(b,side)
+        if(!openTo(b,side)||b.base&&b!==marked)continue
         const danger=b[other]>0
-        if(held&&!danger&&!b.links.some(i=>this.points[i].owner!==side))continue
-        let inbound=0
-        for(const v of this.squads){
-          if(v===g||v.side!==side||v.point!==id||!v.alive&&v.order!=='reserve')continue
-          const wing=this.formations[v.id]?.wing
-          if(wing!=='road'&&wing!=='reserve')inbound++
+        if(held&&!danger&&b!==marked&&!border(b)){
+          // A rear column may have two or three friendly links to travel.
+          // Only go forwards, never oscillate between two quiet posts.
+          if(origin===undefined)continue
+          const toLine=(at:number)=>Math.min(...this.points.map(q=>q===marked||border(q)?
+            this.land.towards(at,q.id).distance:Infinity))
+          if(toLine(id)>=toLine(a.id))continue
         }
+        let inbound=0,via=0
+        for(const v of this.squads){
+          if(v===g||v.side!==side||v.point!==id||!v.alive&&v.readyAt!==Number.MAX_SAFE_INTEGER)continue
+          if(this.rallies.has(v.id)&&distSq(v,b)>280**2)continue
+          inbound+=v.alive?Math.min(1,v.alive*.36):1
+          if(v.from===a.id)via++
+        }
+        const {cut,restore}=this.lines.stakes(b,side)
         const length=this.land.path(a.id,id).at(-1)!.s
-        const priority=(held?0:b.owner==='neutral'?3.2:2.55)+(danger&&held?3.8:0)+
-          Math.min(1.3,b[other]*.27)-inbound*1.35-length*.00035+this.random()*.82
+        const road=this.bridges.between(a.id,id)
+        const leverage=road&&road.owner!=='neutral'?road.owner===side?2:-2.2:0
+        const decisive=!this.score.winner&&id===this.score.control?.point
+        const priority=leverage+(decisive?this.score.control!.side===side?1.9:4:0)+(held?danger?4.7:border(b)?1.8:0:b.owner==='neutral'?4.4:3.85)+
+          (b===marked?4.3:0)+(this.offensive?.point===id?1.52:0)+Math.min(4,cut*.85+restore*1.72)+
+          Math.min(2,b[other]*.27)-inbound*.8-via*.22-length*.00026+this.random()*.95
         if(priority>best){best=priority;from=a.id;point=id}
       }
-    }
-    if(point===from&&origin===undefined){
-      const homeSector=this.points.find(b=>b.owner===side)
-      if(homeSector)from=point=homeSector.id
-      else point=this.points[from].links[0]
     }
     return {from,point,priority:best}
   }
 
   private send(g:Group){
-    const plan=this.formations[g.id]
-    const patrol=plan?.wing==='road'
-    let {from,point}=patrol?plan:this.objective(g)
-    if(!patrol&&(!g.mobile||from===point)){
-      const safe=this.points.filter(p=>p.owner===g.side)
+    let {from,point}=this.objective(g)
+    if(!g.mobile||from===point){
       let best=-Infinity
-      for(const p of safe){
-        const strength=p[enemy(g.side)]-p[g.side]+this.random()+p.links.filter(n=>this.points[n].owner!==g.side).length
+      for(const p of this.points){
+        if(!linked(p,g.side))continue
+        const strength=Math.min(5,p[enemy(g.side)])-p[g.side]*.62+this.random()+(border(p)?2.4:0)
         if(strength>best){best=strength;from=point=p.id}
       }
+      // A threatened garrison is reinforced from its own side of the
+      // perimeter, never by creating defenders on top of the attackers.
+      const source=this.points[point].links.find(i=>linked(this.points[i],g.side))
+      if(source!==undefined&&border(this.points[point]))from=source
     }
     g.previous=-1;g.from=from;g.point=point;g.order='reserve';g.readyAt=Number.MAX_SAFE_INTEGER
     const p=this.points[point]
     const road=from!==point?this.land.path(from,point):undefined
-    const remaining=!road?0:patrol?Math.min(road.at(-1)!.s-18,plan.distance+16+this.random()*54):
-      Math.min(road.at(-1)!.s*.76,plan?128+this.random()*104:430+this.random()*480)
+    const armour=g.transport>=0
+    const relay=this.bridges.between(from,point)
+    const held=relay?.owner===g.side?relay:undefined
+    const block=relay?.owner===enemy(g.side)?relay:undefined
+    const remaining=!road?0:block?road.at(-1)!.s-Math.max(44,project(road,block.x,block.z,0,Infinity).s-172):
+      Math.min(road.at(-1)!.s*.76,
+      armour?335+this.random()*229:p.radius+65+this.random()*118)
     const s=road?road.at(-1)!.s-remaining:0
     const location=road?this.land.lane(road,s,'tank'):p
     const destination={x:location.x,y:this.land.island.height(location.x,location.z),z:location.z}
     const portal=g.side==='alien'
     const ship=!portal&&(p.z<4500||this.points[3].owner!=='human')
-    const source=portal?this.points[p.z<5600?10:11]:ship?carrier:airfield.pad
-    const origin={x:source.x,z:source.z,y:portal?168:ship?deckHeight:10}
+    const source=held?held.stage[g.side]:portal?this.points[10]:ship?carrier:airfield.pad
+    const origin={x:source.x,z:source.z,y:held?held.y+123:portal?168:ship?deckHeight:10}
     const heading=bearing(origin,destination)
-    const duration=4.8+Math.sqrt(distSq(origin,destination))/(plan?245:160)
+    const duration=4.8+Math.sqrt(distSq(origin,destination))/(held?238:armour?218:255)
     this.drops.push({...origin,remaining,id:++this.supply,squad:g.id,side:g.side,from:portal?'portal':ship?'deck':'ronne',
       origin,destination,heading,point,born:this.time,eta:this.time+duration})
   }
@@ -358,8 +472,17 @@ export class Battle extends Tactics implements BattleView {
   private transit(){
     for(let i=this.drops.length-1;i>=0;i--){
       const d=this.drops[i],g=this.squads[d.squad]
-      if(this.time>=d.eta){
+      const lost=!openTo(this.points[d.point],d.side)||g.from!==g.point&&!linked(this.points[g.from],d.side)||
+        d.launch!==undefined&&!linked(this.points[d.launch],d.side)
+      if(lost||this.time>=d.eta){
         this.drops.splice(i,1)
+        if(lost){
+          // The depot fell during the flight. Its reserve crew returns
+          // to the queue instead of materialising behind the new line.
+          g.readyAt=this.time+5
+          if(this.command?.squad===g.id)this.command=undefined
+          continue
+        }
         this.deploy(g,d.remaining,this.formations[g.id]?.wing==='reserve'?d.destination:undefined,d.sweep)
         continue
       }
@@ -395,9 +518,11 @@ export class Battle extends Tactics implements BattleView {
     return this.drops.find(d=>d.side===p.side&&d.eta-this.time<=9&&distSq(d.destination,p)<92**2)
   }
 
+  inRange(side:Side,at:Pick<XYZ,'x'|'z'>){return openTo(district(this.points,at),side)}
+
   get backup(){
     const p=this.player
-    if(!p||p.hp<=0||p.ride!=='foot'||p.airborne||this.squadLift||
+    if(!p||p.hp<=0||p.ride!=='foot'||p.airborne||this.squadLift||!this.inRange(p.side,p)||
         this.land.island.height(p.x,p.z)<=this.land.island.waterline(p.x,p.z)||
         this.units.some(u=>u.squad>=0&&u.side===p.side&&alive(u)&&distSq(u,p)<=105**2))return
     if(this.approaching(p))return 'join'
@@ -409,17 +534,25 @@ export class Battle extends Tactics implements BattleView {
    * the current trip or require several hops. No actor is moved here. */
   order(pointId?:number){
     const p=this.player
-    if(!p||p.hp<=0||pointId!==undefined&&!this.points[pointId])return
-    let best=Infinity,unit:Actor|undefined
-    for(const a of this.units){
-      if(a.squad<0||!alive(a)||a.side!==p.side)continue
-      const d=distSq(p,a)
-      if(d<best){best=d;unit=a}
+    this.lines.refresh()
+    if(!p||p.hp<=0)return
+    const relay=this.crossings.find(q=>q.id===pointId)
+    if(relay){
+      pointId=relay.source[enemy(p.side)]
+      if(this.points[pointId].base)pointId=relay.source[p.side]
     }
+    if(pointId!==undefined&&!this.lines.next(p.side,pointId))return
+    const target=pointId===undefined?undefined:this.lines.next(p.side,pointId)
+    this.directive=target&&pointId!==undefined?{
+      side:p.side,goal:pointId,until:this.time+270,assault:!linked(this.points[pointId],p.side),
+      ...(relay?{road:relay.key}:{})
+    }:undefined
+    const {unit,best}=detachment(this,p.side,p,relay??target)
+    if(this.directive)this.reinforceOrder(this.directive)
     // Regrouping with a patrol several towns away would outlast the
     // order. If isolated on land, meet a real inbound squad or request
     // one available reserve flight. The landing is fixed once committed.
-    if(pointId===undefined&&p.ride==='foot'&&!p.airborne&&best>105**2&&
+    if(pointId===undefined&&p.ride==='foot'&&!p.airborne&&best>105**2&&this.inRange(p.side,p)&&
         this.land.island.height(p.x,p.z)>this.land.island.waterline(p.x,p.z)){
       const flight=this.approaching(p)
       let patrol=flight?this.squads[flight.squad]:undefined
@@ -434,9 +567,9 @@ export class Battle extends Tactics implements BattleView {
         return patrol
       }
     }
-    if(!unit||pointId===undefined&&p.ride==='foot'&&!p.airborne&&best>145**2)return
+    if(!unit||pointId===undefined&&p.ride==='foot'&&!p.airborne&&best>145**2){this.command=undefined;return}
     const squad=this.squads[unit.squad]
-    const point=pointId===undefined?undefined:this.points[pointId]
+    const point=target
     // A foot patrol can spend longer crossing one winding road than an
     // armoured column spends crossing half the island. Base the order on
     // road distance and the squad's actual transport, not straight-line range.
@@ -444,24 +577,101 @@ export class Battle extends Tactics implements BattleView {
     if(point){
       const transport=this.units[squad.transport]
       const riding=transport?.squad===squad.id&&transport.hp>0
-      const start=unit
-      const distanceFrom=(id:number)=>Math.sqrt(distSq(start,this.points[id]))+
-        this.land.towards(id,point.id).distance
-      const route=Math.min(distanceFrom(squad.from),distanceFrom(squad.point))
-      seconds=86+route/(riding?11:3.85)
+      seconds=this.orderDuration(squad,unit,point,relay,riding)
     }
-    this.command={squad:squad.id,point:point?.id??-1,side:p.side,until:this.time+seconds,
+    if(this.directive)this.directive.until=Math.max(this.directive.until,this.time+seconds)
+    this.command={squad:squad.id,goal:pointId,road:relay?.key,point:point?.id??-1,side:p.side,until:this.time+seconds,
       mode:!point?'assist':point.owner===p.side?'guard':'advance'}
     this.direct(squad,this.command)
     return squad
   }
 
+  get reliefFlight(){
+    const id=this.directive?.flight
+    return id?this.drops.find(f=>f.id===id):undefined
+  }
+  private reinforceOrder(d:Directive){
+    const {side}=d
+    if(this.time<this.nextColumn[side])return
+    const post=this.priority(side)
+    if(!post||post.id===d.sent)return
+    this.nextColumn[side]=this.time+4
+    const plan=approach(this,side,post,this.orderedRelay(side),this.player)
+    // Keep at least two uncommitted patrols for the local road fights.
+    if(!plan||this.reserves.filter(q=>q.side===side&&!q.alive&&q.readyAt<=this.time).length<3)return
+    if(!this.airPatrol(plan))return
+    const flight=this.drops.at(-1)!
+    flight.launch=plan.source;flight.origin=plan.origin
+    flight.x=plan.origin.x;flight.y=plan.origin.y;flight.z=plan.origin.z
+    flight.heading=bearing(plan.origin,plan.destination)
+    d.sent=post.id;d.flight=flight.id
+    this.nextColumn[side]=this.time+48
+  }
+
+  private handingOver(d:Directive){
+    const {side}=d
+    if(this.command||d.until<=this.time+7||d.replaceAt&&this.time<d.replaceAt)return
+    if(d.replaceAt===undefined){d.replaceAt=this.time+6;return}
+    const q=this.priority(side),relay=this.orderedRelay(side)
+    const target=relay??q
+    if(!q||!target||target.owner===side&&!target.contested)return
+    d.replaceAt=this.time+3
+    const {unit}=detachment(this,side,target,target)
+    if(!unit||distSq(target,unit)>610**2)return
+    const g=this.squads[unit.squad]
+    delete d.replaceAt
+    this.command={squad:g.id,goal:d.goal,point:q.id,road:d.road,side,until:d.until,mode:'advance'}
+    this.direct(g,this.command)
+  }
+
+  private orderDuration(squad:Group,at:XYZ,point:BattlePoint,relay:Crossing|undefined,riding:boolean){
+    if(distSq(at,relay??point)<142**2)return 90
+    const id=relay?.source[squad.side]??point.id
+    const distanceFrom=(from:number)=>Math.sqrt(distSq(at,this.points[from]))+
+      (this.lines.leg(squad.side,from,id)??this.land.towards(from,id)).distance
+    const extra=relay?project(this.land.path(id,relay.source[enemy(squad.side)]),relay.x,relay.z,0,Infinity).s:0
+    return 86+(Math.min(distanceFrom(squad.from),distanceFrom(squad.point))+extra)/(riding?11:3.85)
+  }
+
   private direct(g:Group,q:BattleCommand){
     const p=this.player
     this.rallies.delete(g.id)
-    let waypoint=q.point
     const vehicle=this.units[g.transport]
     const anchor=vehicle&&vehicle.squad===g.id&&vehicle.hp>0?vehicle:g
+    if(q.point>=0){
+      const target=this.lines.next(q.side,q.goal??q.point)
+      if(!target){this.command=undefined;return}
+      if(target.id!==q.point){
+        q.point=target.id
+        q.until=Math.max(q.until,this.time+this.orderDuration(g,anchor,target,undefined,anchor===vehicle))
+        if(this.directive)this.directive.until=Math.max(this.directive.until,q.until)
+      }
+    }
+    let waypoint=q.point
+    if(q.road!==undefined){
+      const road=this.crossings.find(v=>v.key===q.road)
+      const stronghold=road&&this.points[road.source[enemy(q.side)]].base
+      if(!road||!stronghold&&road.owner===q.side&&!road.contested)q.road=undefined
+      else{
+        const near=road.source[q.side],far=road.source[enemy(q.side)]
+        if(distSq(anchor,road)<142**2){
+          this.rallies.set(g.id,{x:road.x,y:road.y,z:road.z,owner:g.side,radius:road.radius,contested:road.contested})
+          g.boardAt=0;g.order=q.mode=road.owner===q.side?'guard':'advance'
+          if(anchor===vehicle)this.unload(vehicle)
+          if(stronghold&&q.mode==='guard')q.until=Math.min(q.until,this.time+75)
+          return
+        }
+        // Approach on the specified road, even when the far end is
+        // protected. At the transmitter the column dismounts and holds.
+        if(g.from===near&&g.point===far){g.order=q.mode='advance';return}
+        if(g.point===near&&(g.from===far||g.from===near||distSq(anchor,this.points[near])<(this.points[near].radius+20)**2)){
+          this.dispatch(g,far,g.from===far)
+          g.order=q.mode='advance'
+          return
+        }
+        waypoint=near
+      }
+    }
     if(waypoint<0&&p){
       if(distSq(anchor,p)<142**2){
         g.order='assist';g.escort=true;g.boardAt=0
@@ -478,23 +688,47 @@ export class Battle extends Tactics implements BattleView {
     const goal=this.points[g.point],here=distSq(anchor,goal)<(goal.radius+20)**2
     if(g.point!==waypoint){
       if(here||g.from===g.point){
-        this.dispatch(g,this.land.towards(g.point,waypoint).next)
+        const corridor=this.lines.leg(g.side,g.point,waypoint)
+        this.dispatch(g,corridor?.next??this.land.towards(g.point,waypoint).next)
       }else if(g.boardAt<=this.time){
-        const via=this.land.towards(g.point,waypoint).distance
-        const direct=this.land.towards(g.from,waypoint).distance
+        const via=this.lines.leg(g.side,g.point,waypoint)
+        const direct=this.lines.leg(g.side,g.from,waypoint)
         const road=this.land.path(g.from,g.point)
         const s=project(road,anchor.x,anchor.z,0,Infinity).s
-        if(s+direct+30<road.at(-1)!.s-s+via)this.dispatch(g,g.from,true)
+        if(direct&&(!via||s+direct.distance+30<road.at(-1)!.s-s+via.distance))this.dispatch(g,g.from,true)
       }
     }
     if(q.point>=0){
-      q.mode=this.points[q.point].owner===q.side?'guard':'advance'
-      if(q.point===goal.id&&here)q.until=Math.min(q.until,this.time+75)
+      q.mode=q.road===undefined&&this.points[q.point].owner===q.side?'guard':'advance'
+      if(q.road===undefined&&q.point===goal.id&&here&&linked(goal,g.side))q.until=Math.min(q.until,this.time+75)
     }
     g.order=q.mode
   }
 
+  /** End an offensive order only after a linked hold. If the route is
+   * severed on the last second the squad must reopen it and hold again. */
+  private currentOrder(){
+    if(this.directive&&this.directive.until<=this.time)this.directive=undefined
+    const d=this.directive
+    if(d?.assault){
+      const post=this.points[d.goal]
+      if(!linked(post,d.side))delete d.heldSince
+      else if(d.heldSince===undefined)d.heldSince=this.time
+      else if(this.time-d.heldSince>=12){
+        this.cue('secured',post,d.side,'none',nobody,nobody,1,0,post.id)
+        this.command=this.directive=undefined
+        return
+      }
+    }
+    if(d?.road!==undefined){
+      const q=this.orderedRelay(d.side)
+      if(!q||q.owner===d.side&&!q.contested&&!this.points[q.source[enemy(d.side)]].base)delete d.road
+    }
+    return d
+  }
+
   private assign(){
+    const d=this.currentOrder()
     let escort:Group|undefined,nearest=98**2
     const p=this.player
     if(this.command&&(this.command.until<=this.time||p&&p.side!==this.command.side||
@@ -527,8 +761,22 @@ export class Battle extends Tactics implements BattleView {
       if(this.command?.squad===g.id){this.direct(g,this.command);continue}
       const d=p?distSq(g,p):Infinity
       if(!this.command&&p&&p.side===g.side&&p.hp>0&&!p.airborne&&d<nearest){escort=g;nearest=d}
-      if(this.rallies.has(g.id)){g.order='patrol';continue}
+      if(this.rallies.has(g.id)){
+        if(this.formations[g.id]?.wing==='reserve'){g.order='patrol';continue}
+        this.rallies.delete(g.id)
+      }
       const goal=this.points[g.point]
+      // A column overtaken by a severed line can turn around and fight
+      // for its last supply stop. Leave local defenders and firefights alone.
+      if(goal.base===enemy(g.side)&&g.from!==g.point){this.dispatch(g,g.from,true);continue}
+      if(g.mobile&&g.from!==g.point&&!openTo(goal,g.side)&&goal.owner!==g.side&&
+          openTo(this.points[g.from],g.side)&&!g.members.some(i=>{
+            const u=this.units[i]
+            return alive(u)&&(u.target!==nobody||this.time-Math.max(u.hitAt,u.lastShot)<4)
+          })){
+        this.dispatch(g,g.from,true)
+        continue
+      }
       const present=distSq(g,goal)<(goal.radius+20)**2
       if(!present||goal.owner!==g.side||goal[enemy(g.side)]){
         g.arrived=0;g.order='advance'
@@ -536,16 +784,16 @@ export class Battle extends Tactics implements BattleView {
       }
       if(!g.arrived)g.arrived=this.time
       g.order=g.mobile?'patrol':'guard'
-      const vehicle=this.units[g.transport]
-      if(escort===g||!g.mobile||!this.formations[g.id]&&(!vehicle||vehicle.hp<=0||vehicle.squad!==g.id)||g.reconsider>this.time||
+      if(escort===g||!g.mobile||!linked(goal,g.side)||g.reconsider>this.time||
           this.time-g.arrived<11||g.escort)continue
       g.reconsider=this.time+13+this.random()*11
       const destination=this.objective(g,g.point)
-      if(destination.point===g.point||destination.priority<-.72)continue
+      if(destination.point===g.point||destination.priority<-4.6&&this.points[destination.point].owner===g.side)continue
       this.dispatch(g,destination.point)
     }
-    if(escort){escort.escort=true;escort.order='assist'}
-    if(p&&p.hp>0&&p.ride&&!p.airborne&&p.ride!=='jet'&&p.ride!=='fighter'&&
+    if(d){this.reinforceOrder(d);this.handingOver(d)}
+    if(escort&&!this.command){escort.escort=true;escort.order='assist'}
+    if(this.squads.length&&p&&p.hp>0&&p.ride&&!p.airborne&&p.ride!=='jet'&&p.ride!=='fighter'&&
         this.time>=this.nextResponse&&this.land.island.height(p.x,p.z)>this.land.island.waterline(p.x,p.z))
       this.reinforce(p)
   }
@@ -565,7 +813,7 @@ export class Battle extends Tactics implements BattleView {
     // a soldier in a firefight or a patrol contesting a flag.
     for(const g of this.reserves){
       if(!g.alive||this.command?.squad===g.id||
-          p&&distSq(p,g)<780**2||this.points.some(q=>(q.contested||q.id===this.offensive?.point)&&distSq(q,g)<165**2))continue
+          p&&distSq(p,g)<780**2||this.crossings.some(q=>distSq(g,q)<158**2)||this.points.some(q=>(q.contested||q.id===this.offensive?.point)&&distSq(q,g)<165**2))continue
       if(g.members.some(id=>{
         const u=this.units[id]
         return u.hp>0&&(u.target!==nobody||p&&distSq(p,u)<744**2||
@@ -586,11 +834,17 @@ export class Battle extends Tactics implements BattleView {
     // beyond the perimeter. Walking toward the aircraft stays protected.
     const radial=stand?(p.x-stand.x)*(p.vx??0)+(p.z-stand.z)*(p.vz??0):0
     const apron=!!stand&&(distSq(stand,p)<58**2||radial<4*Math.sqrt(distSq(stand,p)))
+    const region=district(this.points,p)
+    // A secure district has its own patrols. An enemy pursuit needs a
+    // real approach, and raids deep into hostile territory get no escorts.
+    this.nextResponse=this.time+2.4
+    if(linked(region,p.side)&&!border(region))return
     const jobs=response(this.land,this.net,p,this.units,this.drops,this.time,this.random,apron)
     if(!jobs)return
     let dispatched=false
     for(const job of jobs){
-      if(stand&&job.side!==p.side&&distSq(stand,job.destination)<152**2)continue
+      if(!openTo(region,job.side)||stand&&job.side!==p.side&&distSq(stand,job.destination)<152**2)continue
+      if(job.side!==region.owner&&region.owner!=='neutral'&&distSq(job.destination,region)<(region.radius+45)**2)continue
       if(this.airPatrol(job))dispatched=true
     }
     if(dispatched){
@@ -602,8 +856,8 @@ export class Battle extends Tactics implements BattleView {
   private airPatrol({side,destination,approach,seconds,sweep}:Intercept){
     const g=this.reserves.find(q=>q.side===side&&!q.alive&&q.readyAt<=this.time)
     if(!g)return
-    let nearest=this.points[0]
-    for(const q of this.points)if(distSq(q,destination)<distSq(nearest,destination))nearest=q
+    const nearest=district(this.points,destination)
+    if(!openTo(nearest,side)||sweep&&(!this.inRange(side,sweep)||distSq(destination,sweep)>115**2))return
     g.previous=-1;g.from=g.point=nearest.id;g.order='reserve';g.readyAt=Number.MAX_SAFE_INTEGER
     const origin={x:destination.x-Math.sin(approach)*1030,z:destination.z+Math.cos(approach)*1030,
       y:destination.y+172}
@@ -622,22 +876,41 @@ export class Battle extends Tactics implements BattleView {
       this.squads[u.squad].point===p.id&&distSq(p,u)<=(p.radius+42)**2
   }
 
-  /** A guard post stays available even if its defenders have fallen.
-   * For an assault we need live boots or a crew assigned to this point. */
+  /** An active friendly launch site or a real assault on a linked neutral
+   * sector. A lone straggler can never open a spawn on a hostile flag. */
   canSpawn(side:Side,pointId:number){
+    this.lines.refresh()
     const p=this.points[pointId]
-    return !!p&&(p.owner===side||this.units.some(u=>this.onPoint(side,u,p)))
+    if(!p){
+      const cross=this.crossings.find(q=>q.id===pointId)
+      return !!cross&&this.bridges.ready(cross,side,this.units)
+    }
+    if(!openTo(p,side))return false
+    if(p.owner!=='neutral')return linked(p,side)
+    let weight=0
+    for(const u of this.units)if(this.onPoint(side,u,p)){
+      weight+=u.vehicle?2:1
+      if(weight>=2)return true
+    }
+    return false
   }
 
   /** The deployment panel and the live insertion use one decision. */
   front(side:Side,pointId?:number){
+    this.lines.refresh()
+    if(pointId===undefined){
+      const order=this.priority(side)
+      if(order)pointId=insertion(this,side,order)
+    }
     const wanted=pointId===undefined?undefined:this.points[pointId]
-    const explicit=wanted&&this.canSpawn(side,wanted.id)?wanted:undefined
-    let best=-Infinity,ally:Actor|undefined
+    const launch=wanted?this.lines.route(side,wanted.id)[0]:undefined
+    const legal=this.points.map(p=>this.canSpawn(side,p.id))
+    const explicit=wanted&&legal[wanted.id]?wanted:launch!==undefined?this.points[launch]:undefined
+    let best=-Infinity,ally:Actor|undefined,post:BattlePoint|undefined
     for(const u of this.units){
       if(!alive(u)||u.side!==side||u.state==='parked'||u.squad<0)continue
-      const g=this.squads[u.squad],goal=this.points[g.point]
-      if(explicit&&(explicit.owner===side?distSq(explicit,u)>explicit.radius**2:!this.onPoint(side,u,explicit)))continue
+      const goal=explicit??district(this.points,u)
+      if(!legal[goal.id]||(goal.owner===side?distSq(goal,u)>(goal.radius+(explicit?0:74))**2:!this.onPoint(side,u,goal)))continue
       let hostile=Infinity,contacts=0,close=0,firing=0
       for(const other of this.units)if(other.side!==side&&alive(other)&&other.state!=='parked'){
         const sq=distSq(u,other)
@@ -646,36 +919,53 @@ export class Battle extends Tactics implements BattleView {
         hostile=Math.min(hostile,sq)
       }
       const range=Math.min(10000,Math.sqrt(hostile)),d=Math.sqrt(distSq(u,goal))
-      let score=(range>36&&range<160?4:range<25?-5:0)-Math.abs(range-92)*.004+
-        (goal.owner!==side?1:0)+(goal.id===6?.18:0)-d*.006
+      let score=(range>36&&range<160?4:range<25?-.8:0)-Math.abs(range-92)*.008+
+        (goal.owner!==side?1:0)+(border(goal)?.55:0)+(goal.id===6?.18:0)-d*.006
       if(!explicit){
         // The fresh island has no firing history. Later deployments
         // favour a live exchange over a column still marching to town.
         // Wait for real contact before prioritising a declared offensive.
-        if(!this.time)score+=Math.min(10,contacts)*.08
+        if(!this.time){
+          // Rotate the opening fight with the campaign seed. Never
+          // privilege an empty flank or a deployment under an enemy gun.
+          const lane=5+Math.abs(this.seed%3)
+          score+=Math.min(10,contacts)*.08+(goal.id===lane&&contacts>=3&&range>32?2.45:0)
+        }
         else{
           score+=Math.min(11,close)*.18+Math.min(7,firing)*.28+
             (this.time-u.lastShot<4?.65:0)+(goal.contested?.54:0)-
             (goal.owner!==side&&d>goal.radius+42?1.2:0)-(range>115?2:0)
+          if(!this.score.winner&&this.score.control?.point===goal.id&&d<158&&contacts>=3)score+=3
           if(this.offensive?.point===goal.id&&d<160&&contacts>=3)
             score+=this.time>=this.offensive.eta?4.5:2.4
         }
       }
-      if(score>best){ally=u;best=score}
+      if(score>best){ally=u;post=goal;best=score}
     }
-    const goal=explicit??(ally?this.points[this.squads[ally.squad].point]:this.points.find(p=>p.owner===side))
-      ??this.points[side==='human'?3:10]
-    return {goal,ally,explicit}
+    let relay:Crossing|undefined
+    if(!explicit)for(const q of this.crossings){
+      if(!this.bridges.ready(q,side,this.units))continue
+      if(q.id===pointId){relay=q;break}
+      let hostiles=0
+      for(const u of this.units)if(u.side!==side&&alive(u)&&u.state!=='parked'&&distSq(q,u)<140**2)hostiles++
+      const score=hostiles?3.7+.23*Math.min(hostiles,9):-2.5
+      if(score>best){best=score;relay=q}
+    }
+    if(relay)return {goal:relay,ally:undefined,explicit:undefined,relay}
+    const goal=explicit??post
+      ??this.points.find(p=>legal[p.id]&&border(p))??this.points[headquarters(side)]
+    return {goal,ally,explicit,relay}
   }
 
   /** Recheck a foothold when leaving the map. A stale selection falls back
    * to the current front rather than opening a back door behind the enemy. */
   spawn(side:Side,pointId?:number):BattleSpawn{
-    const {goal,explicit,ally}=this.front(side,pointId)
-    const assault=goal.owner!==side&&(!!explicit||!ally)
-    const base=ally??goal
-    const direction=ally?bearing(goal,ally):side==='human'?-Math.PI*.5:Math.PI*.5
-    let spawn={x:base.x,y:base.y,z:base.z,heading:direction+Math.PI,point:goal.id},grade=-Infinity
+    const {goal,ally,relay}=this.front(side,pointId)
+    const assault=goal.owner!==side||!!relay
+    const base=relay?.stage[side]??ally??goal
+    const direction=ally||relay?bearing(goal,base):side==='human'?-Math.PI*.5:Math.PI*.5
+    const point=relay?relay.source[side]:goal.id
+    let spawn:BattleSpawn={x:base.x,y:base.y,z:base.z,heading:direction+Math.PI,point},grade=-Infinity
     let secure=false
     for(let i=0;i<36;i++){
       // Try near the squad first. If it is surrounded or deep on a flag,
@@ -683,7 +973,7 @@ export class Battle extends Tactics implements BattleView {
       if(i===16&&secure)break
       const p=i<16?this.land.stand(base,7+2.6*(i%5),direction+i*2.4,.65,0):
         this.land.stand(goal,goal.radius+9+(i%3)*7,direction+(i-16)*2.4,.65,0)
-      if(!this.land.open(p.x,p.z,.63))continue
+      if(!this.land.open(p.x,p.z,.63)||relay&&district(this.points,p).id!==point)continue
       let clear=85,space=8
       for(const a of this.units)if(alive(a)){
         const d=Math.sqrt(distSq(a,p))
@@ -694,7 +984,8 @@ export class Battle extends Tactics implements BattleView {
       // Prefer a clear shoulder just outside the active capture area,
       // with safety and the presence of allies taking precedence.
       const margin=Math.sqrt(distSq(p,goal))-goal.radius
-      const approach=goal.owner!==side&&margin>4
+      const approach=assault&&margin>4
+      if(assault&&!approach)continue
       const safe=clear>=26&&space>.75
       const bonus=approach?(this.land.island.shoulder(p.x,p.z)>0?2.1:2)-Math.min(11,Math.max(0,margin-9)*.48):0
       // Leave space for a first step and a readable view of the street.
@@ -709,12 +1000,13 @@ export class Battle extends Tactics implements BattleView {
         }
       }
       const ranking=Math.min(space,3)*5+clear*.28-Math.sqrt(distSq(p,base))*(i<16?.1:.27)+bonus-confined-blocked
-        -(safe?0:100)-(assault&&!approach?60:0)
+        -(safe?0:100)
       if(ranking>grade){
-        secure=safe&&(!assault||approach)
-        grade=ranking;spawn={...p,heading:bearing(p,goal),point:goal.id}
+        secure=safe
+        grade=ranking;spawn={...p,heading:bearing(p,goal),point}
       }
     }
+    if(relay)spawn.crossing=relay.id
     return spawn
   }
 
@@ -771,45 +1063,56 @@ export class Battle extends Tactics implements BattleView {
     this.shots.forEach((round,slot)=>{if(round.live)shots.push({slot,round})})
     return structuredClone({version:1,cycle:this.cycle,fraction:this.fraction,serial:this.serial,
       supply:this.supply,sequence:this.sequence.seed,mounted:this.mounted?.id??-1,score:this.score,
-      command:this.command,units:this.units,squads:this.squads,drops:this.drops,shots,
-      nextAttack:this.nextAttack,offensive:this.offensive,lastPoint:this.lastPoint,
-      nextResponse:this.nextResponse,nextRally:this.nextRally,heard:this.heard,
-      rallies:Array.from(this.rallies,([squad,{x,y,z}])=>({squad,site:{x,y,z}})),
-      points:this.points.map(({owner,capture,contested,human,alien})=>({owner,capture,contested,human,alien}))})
+      command:this.command,directive:this.directive,units:this.units,squads:this.squads,drops:this.drops,shots,
+      crossings:this.bridges.snapshot(),nextAttack:this.nextAttack,offensive:this.offensive,lastPoint:this.lastPoint,
+      nextResponse:this.nextResponse,nextRally:this.nextRally,nextColumn:this.nextColumn,heard:this.heard,
+      rallies:Array.from(this.rallies,([squad,{x,y,z}])=>({squad,site:{x,y,z}}))
+        .filter(({squad})=>squad>=founders||squad===this.command?.squad&&this.command.road!==undefined),
+      points:this.points.map(({owner,capture,contested,human,alien,changedAt})=>({owner,capture,contested,human,alien,changedAt}))})
   }
   restore(data:unknown){
     const old=(data as BattleSave)?.squads?.length
     if(old===founders||old===this.squads.length-extraPatrols*2){
       const size=old===founders?originalUnits:this.squads[old].members[0]
-      if(!validRecord(data,this.points,this.squads.slice(0,old),this.units,size,this.shots,this.score))return false
+      if(!validRecord(data,this.points,this.squads.slice(0,old),this.units,size,this.shots))return false
       const fresh=new Battle(this.land.island,this.net,this.land.obstacles,this.seed)
       data=expand(data,fresh.snapshot(),size)
     }
-    if(!validRecord(data,this.points,this.squads,this.units,this.initialCount,this.shots,this.score))return false
+    if(!validRecord(data,this.points,this.squads,this.units,this.initialCount,this.shots))return false
     const a=structuredClone(data)
     this.cycle=a.cycle;this.fraction=a.fraction;this.time=this.cycle*tick
     this.serial=a.serial;this.supply=a.supply;this.sequence.seed=a.sequence
     this.score.human=a.score.human;this.score.alien=a.score.alien;this.score.winner=a.score.winner
+    this.score.limit=a.score.limit
+    if(a.score.control)this.score.control=a.score.control
+    else delete this.score.control
     this.command=a.command
+    this.directive=a.directive
     this.nextAttack=a.nextAttack??this.time+20
     this.offensive=a.offensive
     this.lastPoint=a.lastPoint??-1
     this.nextResponse=a.nextResponse??this.time+3
     this.nextRally=a.nextRally??{human:0,alien:0}
+    this.nextColumn=a.nextColumn??{human:0,alien:0}
     this.heard=a.heard
     this.rallies.clear()
     for(const {squad,site} of a.rallies??[]){
       const g=this.squads[squad]
-      const radius=this.formations[squad].wing==='reserve'?35:45
+      const radius=this.formations[squad]?.wing==='reserve'||a.command?.squad===squad&&a.command.road!==undefined?35:45
       this.rallies.set(squad,{...site,owner:g.side,radius,contested:false})
     }
     a.points.forEach((p,i)=>{
       const post=this.points[i]
       post.owner=p.owner;post.capture=p.capture;post.contested=p.contested
-      post.human=p.human;post.alien=p.alien
+      post.human=p.human;post.alien=p.alien;post.changedAt=p.changedAt??0
     })
+    this.lines.refresh()
+    this.bridges.restore(a.crossings??[],this.time)
     this.units.length=a.units.length
-    a.units.forEach((u,i)=>{if(this.units[i])Object.assign(this.units[i],u);else this.units[i]=u})
+    a.units.forEach((u,i)=>{
+      u.watch??=watch()
+      if(this.units[i])Object.assign(this.units[i],u);else this.units[i]=u
+    })
     a.squads.forEach((g,i)=>Object.assign(this.squads[i],g))
     this.drops.length=0;this.drops.push(...a.drops)
     for(const s of this.shots)s.live=false
@@ -823,6 +1126,7 @@ export class Battle extends Tactics implements BattleView {
     // A redeployment binds a new team before the first live tick. Its
     // map and checkpoint must not inherit orders from the opposite side.
     if(this.command&&this.command.side!==player.side)this.command=undefined
+    if(this.directive?.side!==player.side)this.directive=undefined
     const a=this.offensive
     if(a?.contributor&&a.contributor!==player.side){
       a.contributor=undefined;a.effort=0

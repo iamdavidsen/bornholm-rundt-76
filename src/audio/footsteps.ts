@@ -115,7 +115,7 @@ export class Footsteps {
     this.next=at+.155
     this.right=!this.right
     const pitch=(.883+.153*sat(speed/6)+.102*this.random())*tone
-    const level=(.138+.174*sat(speed/7))*(1-.56*crouch)*(.91+.14*this.random())
+    const level=(.088+.103*sat(speed/7))*(1-.56*crouch)*(.91+.14*this.random())
     this.audio.play(at,this.sound(frame,p,this.right),level,pitch,this.right?.156:-.156,0,'near')
   }
 
@@ -151,6 +151,7 @@ interface Track extends XYZ {id:number; passed:boolean}
 export class NearMiss {
   private tracks=new WeakMap<BattleShot,Track>()
   private next=0
+  focus=0
   constructor(private audio:Arsenal){}
   frame(at:number,frame:CombatAudioFrame,ear:Ear){
     let best=0,level=0,pan=0,sweep=0
@@ -175,15 +176,17 @@ export class NearMiss {
       // Several lanes may cross the listener on one frame. A recycling
       // slot belonging to an ally must not hide an incoming near miss.
       const friendly=s.side===frame.player.side
-      const volume=(.174+.258*(1-ease(miss.distance/3.3)))*(friendly?.55:1)
+      const volume=(.174+.329*(1-ease(miss.distance/3.3)))*(friendly?.48:1)
       const weight=volume+(friendly?0:.126)
       if(weight<=best)continue
-      pass=s;best=weight;level=volume;pan=.79*miss.side;sweep=.44*miss.across
+      pass=s;best=weight;level=volume;pan=.79*miss.side;sweep=.67*miss.across
     }
     if(!pass)return
     this.next=at+.094
+    if(pass.side!==frame.player.side)this.focus=at+.13+.37*level
     const energy=pass.kind==='drone'||pass.kind==='hunter'||pass.kind==='brute'||pass.kind==='skimmer'
-    this.audio.play(at,energy?'streak':'pass',level,.867+.337*(pass.id*.618%1),
+    const shell=pass.kind==='tank'||pass.kind==='skimmer'||pass.kind==='heavy'
+    this.audio.play(at,energy?'streak':'pass',level,(shell?.635:.867)+.337*(pass.id*.618%1),
       clamp(pan-sweep,-.95,.95),0,'near',false,pan+sweep)
   }
 }

@@ -92,7 +92,7 @@ test('sprinting past a side street can draw a patrol ahead while active pursuit 
   assert.equal(dispatch(),undefined)
 })
 
-test('every Bornholm sector opens within reach of both forces, with reserves still in transit or held',()=>{
+test('the opening concentrates both armies at three fronts and keeps the rear districts secure',()=>{
   for(const seed of [76,77,78]){
     const b=make(seed)
     assert.equal(b.squads.length,134)
@@ -102,8 +102,13 @@ test('every Bornholm sector opens within reach of both forces, with reserves sti
     for(const g of reserve)assert.ok(g.members.every(i=>b.units[i].hp===0&&b.units[i].died<0))
     for(const q of b.points){
       const pop=activity(b,q)
-      assert.ok(pop.human&&pop.alien,q.name)
-      if(q.owner==='neutral')assert.equal(q.human+q.alien,0)
+      if(q.owner==='neutral'){
+        assert.ok(pop.human>=10&&pop.alien>=10,q.name)
+        assert.equal(q.human+q.alien,0)
+      }else{
+        assert.ok(pop[q.owner]>=8)
+        assert.equal(pop[q.owner==='human'?'alien':'human'],0,q.name)
+      }
     }
     for(const a of b.units){
       if(!alive(a))continue
@@ -178,7 +183,13 @@ test('field checkpoints retain deployed patrols when the standby roster grows',(
 
 function route(id:string,side:Side,speed:number,seed:number){
   const b=make(seed)
-  const line=id==='inland'?net.navigate(b.points[0],b.points[12]):events.find(e=>e.id===id)!.line
+  // Drive inland from a newly won northern sector, and along a beach
+  // where the Guard has taken Aakirkeby. The road is within reach of both
+  // forces. An unopposed drive in the rear is covered separately below.
+  const forward=b.points[id==='inland'?5:7]
+  forward.owner=id==='inland'?'alien':'human'
+  forward.capture=id==='inland'?-1:1
+  const line=id==='inland'?net.navigate(b.points[4],b.points[5]):events.find(e=>e.id===id)!.line
   const p:BattlePlayer={x:0,z:0,y:0,heading:0,side,ride:'car',hp:280}
   let inRange=0,combat=0,total=0
   let dry=0,maxDry=0,arrivals=0
@@ -217,7 +228,7 @@ function route(id:string,side:Side,speed:number,seed:number){
 
 test('road and beach drives meet live opposition and see shuttles arrive',()=>{
   route('inland','human',28,76)
-  route('tide','alien',19,77)
+  route('tide','human',19,77)
 })
 
 test('a live counterattack, its inbound transports and orders survive a checkpoint together',()=>{
@@ -301,7 +312,7 @@ test('an isolated regroup calls one actual lift and keeps its assigned squad thr
   for(const side of sides){
     const b=make(76)
     const loop=events.find(e=>e.id==='rundt')!.line
-    const site=loop.find(q=>!b.units.some(u=>alive(u)&&distSq(q,u)<333**2))!
+    const site=loop.find(q=>b.inRange(side,q)&&!b.units.some(u=>alive(u)&&distSq(q,u)<333**2))!
     const p:BattlePlayer={x:site.x,y:island.height(site.x,site.z),z:site.z,heading:sample(loop,site.s).heading,side,
       invulnerable:true,hp:100,ride:'foot'}
     b.update(0,p)
@@ -369,6 +380,7 @@ test('relief credit is earned inside the flag or by fighting, never for being pa
     const p:BattlePlayer={x:q.x+(how==='zone'?0:q.radius+18),y:q.y,z:q.z,heading:0,
       ride:'foot',side:'human',hp:100,invulnerable:true}
     p.y=island.height(p.x,p.z)
+    b.points[5].owner='alien';b.points[5].capture=-1
     b.offensive={point:q.id,side:'alien',born:0,eta:.25,held:0,until:2.5}
     b.update(0,p)
     if(how==='hit'||how==='switched'){
@@ -390,14 +402,25 @@ test('relief credit is earned inside the flag or by fighting, never for being pa
 test('a siege sends an actual second wave and resumes with the same lanes and reserves',()=>{
   const b=make()
   const p:BattlePlayer={...b.spawn('human'),hp:100,side:'human',ride:'foot',invulnerable:true}
-  b.update(20.5,p)
-  const a=b.offensive!
+  // Exercise an actual siege with space for relief. Larger assaults
+  // deliberately skip this wave when over 36 soldiers are already engaged.
+  const q=b.points[5]
+  q.owner='human';q.capture=1
+  for(const g of b.squads)if(g.alive){
+    g.readyAt=Number.MAX_SAFE_INTEGER
+    for(const id of g.members){b.units[id].hp=0;b.units[id].state='dead'}
+  }
+  for(const side of sides){
+    const u=b.units.find(a=>!a.vehicle&&a.side===side&&b.squads[a.squad].order!=='reserve')!
+    Object.assign(u,{x:q.x+(side==='human'?32:-32),y:q.y,z:q.z,carrier:-2,hp:u.maxHp,state:'moving',nextShot:10})
+  }
+  const a=b.offensive={side:'alien',point:q.id,born:0,eta:.35,held:0,until:55,plan:'siege',supportAt:.85}
   assert.equal(a.plan,'siege')
   assert.ok(a.supportAt)
   b.update(a.supportAt-b.time+.5,p)
   assert.equal(b.offensive?.waves,1)
   assert.ok(b.events.some(e=>e.kind==='rally'))
-  const flights=b.drops.filter(d=>d.sweep&&d.point===a.point)
+  const flights=b.drops.filter(d=>d.sweep&&d.point===a.point&&distSq(d.sweep,q)<90**2)
   assert.equal(flights.length,2)
   assert.notEqual(flights[0].side,flights[1].side)
   assert.ok(distSq(flights[0].destination,flights[1].destination)>32**2)

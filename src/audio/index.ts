@@ -2,6 +2,7 @@ import type { Side } from '../front/battleTypes'
 import type { FrontCue, FrontPhase, FrontScore } from './score'
 import type { CombatAudioFrame } from '../front/combatAudio'
 import type { CombatMix } from './combat'
+import type { AlarmHistory } from './alarms'
 import { IslandRadio } from './radio'
 import { Quays, type TownSurvey } from './harbour'
 import { Intercom, loadPace, type PacePhrase } from './intercom'
@@ -73,6 +74,7 @@ export class GameAudio {
   private fetchingCombat?: Promise<void>
   private retryCombat = 0
   private spent = new WeakMap<CombatAudioFrame['battle']['events'], number>()
+  private alarms:AlarmHistory=new WeakMap()
   private flightTrim = 1
   private flightRate = 1
   private wingCut = false
@@ -231,7 +233,7 @@ export class GameAudio {
     if(!this.combatCode)return
     if(!this.combatMix||this.combatMix.discontinuity(frame)){
       this.clear()
-      this.combatMix=new this.combatCode.CombatMix(stage,latest<previous?-1:previous,open)
+      this.combatMix=new this.combatCode.CombatMix(stage,latest<previous?-1:previous,open,this.alarms)
     }
     const now=ctx.currentTime,score=this.combatMix
     const car=frame.player.ride==='car'?frame.car:undefined
@@ -241,7 +243,7 @@ export class GameAudio {
       this.venues?.clear(now)
     }
     const ear=score.frame(now,frame,this.combatBank,this.mix?.banks,this.wing?.bank,this.roadside.street,this.field,
-      this.scorePhase==='off'&&!this.score?undefined:this.score??null)
+      this.scorePhase==='off'&&!this.score?undefined:this.score??null,this.squad?.speaking)
     if(!car){
       this.radio.mix(0,now<score.focus?1:0,now<score.focus)
       if(this.quays&&this.mix)this.quays.frame(now,stage.world,this.mix.banks,ear,frame)
@@ -457,7 +459,8 @@ export class GameAudio {
         const {vx,vy,vz}=air.aircraft[0]
         listener={...listener,vx,vy,vz}
       }
-      this.wing.frame(ctx.currentTime, air, listener, micHeading(listener,heading), cockpit || !!listener.cockpit, trim, this.flightRate)
+      this.wing.frame(ctx.currentTime, air, listener, micHeading(listener,heading), cockpit || !!listener.cockpit,
+        trim*(this.combatMix?.skyLevel??1),this.flightRate,!!this.combatMix)
     }
     if (!this.wing?.bank && podiumAge===undefined && air.mode && !this.fetchingWing && ctx.currentTime >= this.retryWing) {
       void this.requestFlight(ctx, stage, 30)

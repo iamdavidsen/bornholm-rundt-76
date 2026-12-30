@@ -101,7 +101,7 @@ function hints(i:Ink,v:View,age:number,full:boolean){
   // Point to ammunition the player still carries.
   if(c.onFoot&&w.ready&&!w.mag.reserve&&!w.mag.loaded){
     const slot=w.belt.findIndex(m=>m.loaded>0||m.reserve>0)
-    if(slot<0)hint('Resupply at a friendly sector','','',gold)
+    if(slot<0)hint('Resupply at a linked sector','','',gold)
     else{
       const next=slot===(w.slot+1)%w.belt.length
       const label=touch?(next?'Tap Swap':'Tap Swap twice'):'Switch to '+arms[p.side][w.belt[slot].weapon]
@@ -197,7 +197,7 @@ function hints(i:Ink,v:View,age:number,full:boolean){
       return
     }
   }
-  if(c.onFoot&&!near&&c.order&&distSq(p,c.order)>377**2){
+  if(c.onFoot&&!near&&c.waypoint&&distSq(p,c.waypoint)>377**2){
     let d=c.road.hasCar?distSq(c.car,p):Infinity,name=title.car
     for(const u of c.war.units){
       if(!u.vehicle||u.hp<=0||u.state==='mounted'||u.side!==p.side&&u.state!=='parked')continue
@@ -205,7 +205,10 @@ function hints(i:Ink,v:View,age:number,full:boolean){
       if(sq<d){d=sq;name=c.name(u.id)}
     }
     if(d<61**2||d<120**2&&c.deliveryWait>0)hint(name+'   /   '+distance(Math.sqrt(d))+' away','','',gold)
-    else if(!c.deliveryWait&&age%22<11&&!p.airborne&&!p.swim)hint(touch?'Wheel icon · Vehicle drop':'Call a vehicle','B','→',i.team)
+    else if(!c.deliveryWait&&age%22<11&&!p.airborne&&!p.swim){
+      if(!c.war.inRange(p.side,p))hint(touch?'Map · No supply route':'No supply route   /   Orders','M','VIEW',gold)
+      else if(!c.deliveryIssue('car'))hint(touch?'Wheel icon · Vehicle drop':'Call a vehicle','B','→',i.team)
+    }
     else if(age>18&&age%28<4&&!touch)hint('Redeploy from pause','P','MENU')
   }
 }
@@ -253,8 +256,8 @@ function alerts(i:Ink,v:View,message:string){
   else if(sky&&air.pullUp)alert('PULL UP',warning)
   else if(sky&&air.returning)alert('Returning to Bornholm',gold)
   else if(c.road.water>.36&&!c.onFoot&&!sky)alert('Flooding   /   Exit',warning,i.key('E','Y'))
-  else if(c.time-c.lastRank<2.8)alert('Promoted   /   '+c.level,gold)
-  else if(c.time-c.captionAt<2.55&&c.caption)alert(c.caption,paper)
+  else if(c.promoted)alert('Promoted   /   '+c.level,gold)
+  else if(c.announcement)alert(c.announcement,paper)
   else if(message)alert(message,paper)
   else if(c.p.swim)alert('Swimming',mist)
 }

@@ -164,6 +164,12 @@ test('Talon hover can strafe clear of woodland and land without a gate or an air
   let shifted=false,descended=false
   for(let i=0;i<30/dt&&p.living;i++){
     a.grenade=i===Math.round(1/dt)
+    if(a.grenade){
+      // The portal now faces the live front. Use a fixed treeline for
+      // the hover test so a clear launch lane cannot skip the side cue.
+      const f=air.pilot!
+      f.x=4673;f.z=4716;f.heading=-2.275;f.moving(0,0)
+    }
     a.side=r.hint==='Clear land left'?-1:r.hint==='Clear land right'?1:0
     a.counter=air.danger>0&&!air.flare
     if(a.side)shifted=true

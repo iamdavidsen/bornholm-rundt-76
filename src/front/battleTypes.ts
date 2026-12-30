@@ -36,9 +36,23 @@ export interface BattleUnit extends BattlePose {
 export interface BattlePoint extends XYZ {
   id:number;label:string;name:string;radius:number;links:number[]
   owner:Side|'neutral'
+  /** Derived from the occupied roads back to a permanent headquarters. */
+  base?:Side
+  supplied?:boolean
+  attackable?:{human:boolean,alien:boolean}
+  changedAt?:number
+  captureRate?:number
   /** Signed control from -1 alien to +1 human. Loss at zero, capture at an end. */
   capture:number;contested:boolean
   human:number;alien:number
+}
+/** A temporary forward radio post at the boundary of opposing sectors.
+ * id is its map slot. key is a stable identifier for the actual road. */
+export interface Crossing extends BattlePoint {
+  key:number;heading:number;born:number
+  source:Record<Side,number>
+  next:Record<Side,number>
+  stage:Record<Side,BattlePose>
 }
 export interface BattleSquad extends XYZ {
   id:number;name:string;side:Side;order:Order
@@ -88,24 +102,34 @@ export interface Offensive {
   supportAt?:number
   waves?:number
 }
+/** A marked campaign goal persists across the loss of a fireteam. */
+export interface Directive {
+  side:Side;goal:number;until:number;road?:number
+  /** One relief flight per step. Replacements take time to assume command. */
+  sent?:number;flight?:number;replaceAt?:number;assault?:boolean;heldSince?:number
+}
 export interface BattleCommand {
+  /** Final destination of a multi-sector campaign order. point is the next link. */
+  goal?:number;road?:number
   squad:number;point:number;side:Side;mode:'assist'|'advance'|'guard';until:number
 }
-export interface BattleSpawn extends BattlePose {point:number}
+export interface BattleSpawn extends BattlePose {point:number;crossing?:number}
 export interface BattleScore {
   human:number;alien:number;limit:number;winner?:Side
+  control?:{side:Side;since:number;point:number}
 }
 export interface BattleShot extends XYZ {
   /** Recycled projectile slot. id changes on each ignition. */
   id:number;live:boolean;kind:UnitKind;side:Side;source:number;target:number
   born:number;origin:XYZ;vx:number;vy:number;vz:number
 }
-export type BattleEventKind='fire'|'reload'|'impact'|'hit'|'kill'|'explosion'|'capture'|'neutral'|'reinforce'|'victory'|'attack'|'defence'|'breakthrough'|'stalemate'|'rally'
+export type BattleEventKind='fire'|'reload'|'impact'|'hit'|'kill'|'explosion'|'capture'|'neutral'|'reinforce'|'victory'|'attack'|'defence'|'breakthrough'|'stalemate'|'rally'|'relay'|'secured'|'control'|'broken'
 /** Recent events sorted by monotonically increasing id. Missing actor ids
  * are -2, missing point id is -1. AI weapon names match UnitKind. */
 export interface BattleEvent extends XYZ {
   id:number;time:number;kind:BattleEventKind;side:Side;weapon:string
   source:number;target:number;point:number;damage:number;size:number
+  cut?:number;restored?:number
   material?:BattleMaterial
   /** Intended end of a fire event, before collision with moving actors. */
   end?:XYZ

@@ -8,6 +8,8 @@ import { earHeight, soundSpeed, travel } from './acoustics'
 import { Armour, OpenAir, seatChange, inside, gliding, canopy, retract, recoveryCue } from './armour'
 import { Arsenal, Reflections, blast, report, shadow, spatial, type Clip, type Ear, type FieldLane } from './arsenal'
 import { Footsteps, NearMiss } from './footsteps'
+import { Horizon } from './horizon'
+import type { AlarmHistory } from './alarms'
 import type { Reflectors, Street } from './street'
 import { gain, move, type Banks, type Stage } from './voices'
 
@@ -149,6 +151,14 @@ class Hands {
 
   feedback(at:number,e:BattleEvent,f:CombatAudioFrame,ear:Ear,score?:FrontScore|null,precision=false) {
     const allies=e.side===f.player.side
+    if(e.kind==='relay'){
+      const d=Math.max(1,travel(e,ear))
+      if(d>288)return
+      const {side}=spatial(e,ear,d)
+      const level=(e.source===-1?.31:.21)*(1-ease((d-188)/100))/(1+(d/131)**1.35)
+      this.audio.play(at+d/soundSpeed,allies?'take':'lose',level,allies?1.157:.91,side,2480,'feedback')
+      return
+    }
     if(score!==undefined&&(e.kind==='capture'||e.kind==='neutral'||e.kind==='victory')){
       // A post is lost the moment it becomes neutral. Do not ring a
       // second time when the other side subsequently finishes taking it.
@@ -224,6 +234,7 @@ export class CombatMix {
   private hands:Hands
   private steps:Footsteps
   private misses:NearMiss
+  private horizon:Horizon
   private returns:Reflections
   private open?:OpenAir
   private rand=random(72671)
@@ -244,10 +255,11 @@ export class CombatMix {
   private nextFar=0
   private first=true
   private history?:BattleEvent[]
+  skyLevel=1
   get inCar(){return this.currentRide==='car'}
   get focus(){return this.hands.focus}
 
-  constructor(private stage:Stage,private eventId=-1,private gliding=false) {
+  constructor(private stage:Stage,private eventId=-1,private gliding=false,history?:AlarmHistory) {
     this.exterior=gain(stage.motor,1)
     this.audio=new Arsenal(stage,this.exterior)
     // Variation at the shoulder stays independent of the number of bots.
@@ -255,6 +267,7 @@ export class CombatMix {
     this.armour=new Armour(stage,this.exterior)
     this.steps=new Footsteps(this.audio)
     this.misses=new NearMiss(this.audio)
+    this.horizon=new Horizon(this.audio,history)
     this.returns=new Reflections(this.audio)
   }
 
@@ -278,14 +291,15 @@ export class CombatMix {
       // Lower new reports under a sustained barrage. Preserve their
       // direction and avoid compressing the player's own transients.
       const trim=danger?.641:opposed?.49:.366
-      level=trim*g.level*(1-.39*this.audio.pressure)/(1+(d/reach)**1.39)
+      const body=g.reach>20?(danger?.198:.146)*ease((d-53)/117)/(1+d/442):0
+      level=g.level*(1-.39*this.audio.pressure)*(trim/(1+(d/reach)**1.39)+body)
       if(at<this.hands.focus)level*=danger?.839:.706
       pitch*=g.pitch
     }else if(e.kind==='explosion'){
       if(at<(lane==='incoming'?this.nextClose:this.nextBlast))return
       const wave=blast(e.size,e.id%2)
       clip=wave.clip
-      level=wave.level/(1+(d/wave.reach)**1.5)
+      level=wave.level*(1/(1+(d/wave.reach)**1.5)+.124*ease((d-69)/168))
       pitch*=wave.pitch
     }else if(e.kind==='reload'){
       clip=energy(e.weapon)?'signal':'charge'
@@ -310,6 +324,7 @@ export class CombatMix {
     if(e.kind==='explosion'&&level>.1){
       this.nextBlast=at+.052
       if(lane==='incoming')this.nextClose=this.nextBlast
+      if(d<52&&e.size>=2.7)this.horizon.concussion(at)
     }
     if(e.kind==='hit'||e.kind==='impact')this.nextImpact=at+.036
   }
@@ -324,6 +339,7 @@ export class CombatMix {
       this.eventId=e.id
       // Ignore history at a fresh spawn, after unmuting, or on resuming.
       if(time-e.time>(this.first?.061:.29))continue
+      if(e.kind==='reinforce')this.horizon.arrival(e)
       if(e.source===-1&&(e.kind==='fire'||e.kind==='reload')){
         if(e.kind==='fire'){
           this.hands.attack(at,e,f,score?.warning(at))
@@ -344,6 +360,7 @@ export class CombatMix {
       if(e.target===-1&&(e.kind==='hit'||e.kind==='impact'))continue
       const limit=e.kind==='explosion'?Math.min(725,116+e.size*131):e.kind==='fire'?455:e.kind==='reload'?44:57
       const d=Math.max(1,travel(e,ear))
+      if((e.kind==='fire'||e.kind==='explosion')&&this.horizon.collect(e,d))continue
       if(d>=limit)continue
       const weight=priority(e,d,e.side!==f.player.side)
       if(this.queue.length<72){
@@ -381,7 +398,8 @@ export class CombatMix {
     this.first=false
   }
 
-  frame(at:number,f:CombatAudioFrame,front?:AudioBuffer,banks?:Banks,wing?:AudioBuffer,street?:Street,field?:Reflectors,score?:FrontScore|null) {
+  frame(at:number,f:CombatAudioFrame,front?:AudioBuffer,banks?:Banks,wing?:AudioBuffer,street?:Street,
+      field?:Reflectors,score?:FrontScore|null,speaking=false) {
     const ear=listener(f), dt=this.elapsed<0?0:f.battle.time-this.elapsed
     this.audio.bank=front
     this.audio.chassis=banks?.[0]
@@ -419,8 +437,9 @@ export class CombatMix {
     // of the armour. Exterior fire and engines follow the same shelter.
     const closed=inside(f)
     move(this.exterior.gain,closed?(ride==='car'?.794:ride==='tank'?.576:.653):1,at,.062)
+    let room=Number(f.town??0)
     if(!this.inCar||!f.car){
-      const room=street?.read(ear,ear.heading)??Number(f.town??0)
+      room=street?.read(ear,ear.heading)??room
       this.stage.view(at,closed?'cockpit':'chase',room,street?.side)
       if(banks&&!this.open)this.open=new OpenAir(banks,this.stage.world,at)
       if(at>=this.airAfter){
@@ -446,6 +465,12 @@ export class CombatMix {
     this.misses.frame(at,f,ear)
     this.steps.frame(at,f,ear,dt,field)
     this.armour.frame(at,f,ear,front,wing,field)
+    const priority=speaking||at<this.hands.focus||at<this.misses.focus||!!score?.warning(at)||!!f.danger
+    this.horizon.frame(at,f,ear,priority,field)
+    // A sheltered rear station and a forward position may have just
+    // as many aircraft overhead. Keep their engines below ground calls.
+    const flying=glide||ride==='jet'||ride==='fighter'
+    this.skyLevel=flying?1:(.46+.33*this.horizon.front)*(1-.31*sat(room))*(priority?.64:1)
     this.elapsed=f.battle.time
     this.history=f.battle.events
     return ear
@@ -454,6 +479,7 @@ export class CombatMix {
   clear(at:number){
     this.open?.clear(at)
     this.armour.clear(at)
+    this.horizon.clear(at)
     this.audio.cancel(at,'all')
     this.queue.length=0
   }

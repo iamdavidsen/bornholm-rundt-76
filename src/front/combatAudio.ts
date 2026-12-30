@@ -17,9 +17,10 @@ export interface CombatAction {
  * Use .combat(null) on leaving. Pause, mute and radio stay on GameAudio.
  * No object needs to persist except the simulation's own battle view. */
 export interface CombatAudioFrame extends Listening {
-  battle: Pick<BattleView,'time'|'units'|'shots'|'events'|'extra'|'mounted'> & Partial<Pick<BattleView,'score'>>
+  battle: Pick<BattleView,'time'|'units'|'shots'|'events'|'extra'|'mounted'> &
+    Partial<Pick<BattleView,'score'|'points'|'offensive'>>
   player: BattlePlayer
-  island: Pick<Island,'height'|'surface'>
+  island: Pick<Island,'height'|'surface'> & Partial<Pick<Island,'land'>>
   /** Selected weapon, including mounted guns. */
   weapon?: string
   /** Engine power from 0 to 1. Speed supplies a fallback. */

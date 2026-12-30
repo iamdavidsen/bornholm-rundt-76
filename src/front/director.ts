@@ -10,6 +10,7 @@ import {Theatre} from './theatre'
 import {Briefing} from './briefing'
 import {Campaign,initialPlan,onCarrier,type Deployment} from './gameplay'
 import {Dispatch} from './dispatch'
+import {mobilise} from './fieldworks'
 import {keepScenery} from './shock'
 import {inventory,type Cargo} from './delivery'
 import {Journal,startSky,squadModes} from './journal'
@@ -21,6 +22,8 @@ import {Survey,available} from './chart'
 import {briefing,strategy,help,breakroom,options,supply,flights,type View} from './panels'
 import {act,ticks} from './insignia'
 import {Visor} from './hud'
+import {BattleReview} from './review'
+import {campaignLimit,battleLimit,longWar} from './victory'
 import {touchControls} from './touch'
 
 const cycle=<T>(a:readonly T[],v:T,step=1)=>a[mod(a.indexOf(v)+step,a.length)]
@@ -34,6 +37,8 @@ export class FrontMode implements View {
   private journal=new Journal()
   readonly prefs=this.journal.prefs
   private survey:Survey
+  private review:BattleReview
+  private prior:'pause'|'results'='pause'
   private calls:Dispatch
   private screen=document.createElement('section')
   private sheets=document.createElement('div')
@@ -46,6 +51,7 @@ export class FrontMode implements View {
   private generation=0
   private deckRequest=0
   private undoScenery?:()=>void
+  private standDown?:()=>void
   private desk=false
   private prepareAfter=Infinity
   private showing=false
@@ -80,6 +86,7 @@ export class FrontMode implements View {
     this.screen.append(this.canvas,this.sheets)
     document.body.append(this.screen)
     this.survey=new Survey(g.atlas)
+    this.review=new BattleReview(this.survey)
     this.calls=new Dispatch(g.audio)
     this.visor=new Visor(this.canvas,this.survey)
     this.controls=new BattleControls(g.stage.renderer.domElement,k=>this.key(k),()=>this.wake(),n=>{
@@ -140,6 +147,7 @@ export class FrontMode implements View {
     // An airfield deployment should never appear to float over open water
     // while the ship is still downloading. Keep mainland play independent.
     void this.g.airshow.flotilla.prepareDeck().catch(()=>{})
+    this.standDown??=mobilise(this.g.island,this.g.net,this.g.stage.obstacles)
     this.c=this.campaign(this.journal.seed??76)
     this.sky=this.journal.resume(this.c)??startSky()
     this.plan=this.c.plan
@@ -185,6 +193,7 @@ export class FrontMode implements View {
     }
     this.undoScenery?.()
     this.undoScenery=undefined
+    this.standDown?.();this.standDown=undefined
     this.leave()
   }
   private wake(){
@@ -210,6 +219,7 @@ export class FrontMode implements View {
   private set(p:Phase){
     const was=this.phase
     this.phase=p
+    if(was==='history'&&p!=='history')this.review.close()
     this.expanded=false
     this.accumulator=0
     this.newFrame=true
@@ -241,7 +251,7 @@ export class FrontMode implements View {
     const orders=this.phase==='map'
     const side=orders?this.c.p.side:this.plan.side
     const front=!orders&&this.focus<0&&!onCarrier(this.plan)&&(!flying(this.plan.ride)||this.plan.entry==='front')
-    this.survey.map(node,this.c,side,front?this.c.war.front(side).goal.id:this.focus,orders,onCarrier(this.plan))
+    this.survey.map(node,this.c,side,front?this.c.war.front(side).goal.id:this.focus,orders,onCarrier(this.plan),front)
   }
   private paint(){
     this.deckRequest++
@@ -257,6 +267,7 @@ export class FrontMode implements View {
       return
     }
     const p=this.phase
+    if(p==='history'){this.review.show(this.sheets);return}
     const scroll=['.iw-intro','.iw-guide','.iw-desk','.iw-detail','.iw-respite'].map(q=>
       ({q,top:this.sheets.querySelector(q)?.scrollTop??0}))
     this.sheets.innerHTML=p==='loading'?loading(this.warning):p in panel?panel[p as keyof typeof panel](this):''
@@ -296,10 +307,13 @@ export class FrontMode implements View {
       this.action('cargo-'+cycle(inventory[this.c.p.side],this.cargo,delta))
       return
     }
+    if(p==='history'&&(nav&&!vertical||k==='next'||k==='previous')){
+      this.action(delta<0?'earlier':'later');return
+    }
     if(p==='deploy'||p==='map'){
       if(nav&&!vertical){
         this.focusItem=''
-        const posts=this.c.war.points.map(q=>q.id)
+        const posts=[...this.c.war.points,...this.c.war.crossings].map(q=>q.id)
         posts.unshift(-1)
         const id=cycle(posts,this.focus,delta)
         this.action(id<0?'auto':'post-'+id)
@@ -321,7 +335,7 @@ export class FrontMode implements View {
       }
     }
     if(p==='help'&&nav&&!vertical){
-      this.action('help-'+cycle(['foot','ground','sky'],this.help,delta))
+      this.action('help-'+cycle(['front','foot','ground','sky'],this.help,delta))
       return
     }
     if(nav){
@@ -347,6 +361,7 @@ export class FrontMode implements View {
   private back(){
     const p=this.phase
     if(this.expanded){this.action('atlas');return}
+    if(p==='history'){this.set(this.prior);return}
     if(p==='help'||p==='settings'){this.set(this.from);return}
     if(p==='pause'||p==='map'||p==='supply'){this.set('play');return}
     if(p==='play'){this.set('pause');return}
@@ -375,6 +390,7 @@ export class FrontMode implements View {
     if(this.anew)return this.back()
     this.before={c:this.c,sky:this.sky}
     this.c=this.campaign((this.c.seed+1)%2147483647)
+    this.c.war.score.limit=this.before.c.war.score.limit
     this.anew=true
     this.focus=-1
     this.sky=startSky()
@@ -410,7 +426,7 @@ export class FrontMode implements View {
   private selection():Deployment|undefined{
     const p=this.plan
     const remote=onCarrier(p)||flying(p.ride)&&p.entry&&p.entry!=='front'
-    const post=remote?undefined:this.c.war.points[this.focus]
+    const post=remote?undefined:this.c.war.post(this.focus)
     if(post&&!available(this.c,p.side,post))return
     return {...p,point:post?.id}
   }
@@ -452,7 +468,7 @@ export class FrontMode implements View {
   private deploy(){
     const p=this.selection()
     if(!p){
-      this.warning='Choose an allied foothold or use the front line.'
+      this.warning='Choose a supplied post or a neutral sector with a squad.'
       this.paint()
       return
     }
@@ -585,9 +601,20 @@ export class FrontMode implements View {
     if(id==='menu'||id==='cancel'||id==='back'||id===p&&(id==='settings'||id==='map')||p==='help'&&id==='tips'){
       this.back();return
     }
+    if(p==='history'){
+      if(id==='history')this.back()
+      else this.review.action(id)
+      return
+    }
+    if(id==='history'&&(p==='pause'||p==='results')){
+      this.prior=p
+      this.review.open(c)
+      this.set('history')
+      return
+    }
     if(id==='settings'||id==='tips'){
       if(p!=='help'&&p!=='settings')this.from=p
-      this.help=flying(c.p.ride)?'sky':c.onFoot?'foot':'ground'
+      this.help=this.from==='brief'||this.from==='deploy'||this.from==='map'?'front':flying(c.p.ride)?'sky':c.onFoot?'foot':'ground'
       this.set(id==='tips'?'help':'settings')
       return
     }
@@ -597,7 +624,7 @@ export class FrontMode implements View {
       return
     }
     if(id==='map'&&(p==='play'||p==='pause')){
-      this.focus=c.order?.id??-1
+      this.focus=c.waypoint?.id??-1
       this.set('map')
       return
     }
@@ -611,21 +638,33 @@ export class FrontMode implements View {
       return
     }
     if((p==='results'||p==='brief')&&id==='new'){this.restart();return}
+    if((p==='map'||p==='deploy')&&(id==='pivot'||id==='duration')){
+      const h=c.war.score.control
+      if(h&&!c.war.score.winner&&c.war.points[h.point])this.action('post-'+h.point)
+      return
+    }
     if(p==='map'&&id==='command'){
+      if(c.war.post(this.focus)?.base===enemy(c.p.side)){
+        this.warning='Headquarters cannot be captured. Choose an approach.'
+        this.paint()
+        return
+      }
       c.command(this.focus<0?undefined:this.focus)
       this.set('play')
       return
     }
     if((p==='map'||p==='deploy')&&(id.startsWith('post-')||id==='auto')){
       const index=id==='auto'?-1:Number(id.slice(5))
-      this.focus=this.c.war.points[index]?index:-1
+      this.focus=this.c.war.post(index)?index:-1
       if(p==='deploy'&&(flying(plan.ride)||onCarrier(plan)))plan.entry='front'
       this.warning=''
       this.paint()
       return
     }
     if(p==='brief'||p==='deploy'){
-      if(id==='team')this.side(enemy(plan.side))
+      if(id==='duration'&&p==='brief'&&!c.started){
+        c.war.score.limit=longWar(c.war.score)?battleLimit:campaignLimit
+      }else if(id==='team')this.side(enemy(plan.side))
       else if(id.startsWith('side-'))this.side(id==='side-human'?'human':'alien')
       else if(p==='brief'&&id==='choose'){
         // A saved results screen has already shown its winner. Entering
@@ -693,6 +732,7 @@ export class FrontMode implements View {
     if(device!==this.pad&&!this.playing)this.paint()
     const redraw=this.resize
     this.resize=false
+    if(this.phase==='history'){this.review.frame(dt,redraw);return}
     if(this.phase==='supply'&&this.desk){
       this.room!.vehicle(c.p.side,this.cargo,dt)
       return

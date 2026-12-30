@@ -96,6 +96,69 @@ test('Contested columns appear across the extended flight horizon, move on battl
   draw(26,5300)
   assert.equal(ash.visible,false)
 })
+test('Recognition flares follow a capture over the skyline, survive a camera cut and burn out',t=>{
+  const {draw,light,war,fire,vapour}=view(t)
+  const q:BattlePoint={x:0,y:0,z:-1310,radius:66,id:0,links:[],contested:false,
+    alien:0,human:4,owner:'human',label:'F',name:'Rø',capture:1,changedAt:12,supplied:true}
+  war.points.push(q)
+  const stars=()=>vertices(light).flatMap(([,y],i)=>{
+    const ink=light.geometry.getAttribute('ink')
+    return y>73&&i%4===0?[ink.getY(i)-ink.getX(i)]:[]
+  })
+  draw(17,3400)
+  const before=vertices(light)
+  assert.ok(stars().filter(g=>g>1).length>=2)
+  assert.ok(vertices(vapour).some(([,y])=>y>90))
+  fire.clear()
+  draw(17,3400)
+  assert.deepEqual(vertices(light),before)
+  q.owner='alien';q.capture=-1;q.human=0;q.alien=4
+  draw(17,3400)
+  assert.ok(stars().filter(g=>g< -1).length>=2)
+  draw(17,320)
+  assert.equal(light.visible,false)
+  draw(37,3400)
+  // The vapour batch can still hold the smouldering contact burns.
+  assert.ok(!stars().length&&vertices(vapour).every(([,y])=>y<5))
+})
+test('Quiet isolated districts signal in amber until the last cloud disperses after relief',t=>{
+  const {draw,ash,light,war}=view(t)
+  const q:BattlePoint={x:0,y:0,z:-327,radius:64,id:0,links:[],contested:false,
+    alien:0,human:3,owner:'human',label:'B',name:'Hasle',capture:1,supplied:true}
+  war.points.push(q)
+  draw(1)
+  assert.ok(!ash.visible&&!light.visible)
+  q.supplied=false
+  draw(2);draw(15)
+  assert.ok(ash.visible&&!light.visible)
+  const ink=ash.geometry.getAttribute('ink')
+  assert.ok(vertices(ash).every(([,y],i)=>y<90&&ink.getX(i)>ink.getY(i)*3))
+  q.supplied=true
+  draw(16);draw(21)
+  assert.ok(ash.visible&&vertices(ash).every(([,y])=>y>9))
+  draw(30)
+  assert.equal(ash.visible,false)
+  q.owner='neutral';q.supplied=false
+  draw(31);draw(46)
+  assert.equal(ash.visible,false)
+})
+test('A brief incursion cancels its pending distress flare and a sustained assault launches one',t=>{
+  const {draw,light,war}=view(t)
+  const q:BattlePoint={x:0,y:0,z:-530,radius:61,id:0,links:[],contested:true,
+    alien:1,human:3,owner:'human',label:'B',name:'Hasle',capture:1,supplied:true}
+  war.points.push(q)
+  const high=()=>vertices(light).flatMap(([,y],i)=>y>60?[i]:[])
+  draw(1)
+  q.alien=0;q.contested=false
+  draw(1.6);draw(5)
+  assert.deepEqual(high(),[])
+  q.alien=4;q.contested=true
+  draw(6);draw(11)
+  const ink=light.geometry.getAttribute('ink')
+  assert.ok(high().some(i=>ink.getX(i)>ink.getY(i)*3&&ink.getY(i)>ink.getZ(i)*3))
+  draw(26)
+  assert.deepEqual(high(),[])
+})
 test('Burning armour leaves a low hull through slot reuse, then loses flame, scrap and ash',t=>{
   const {war,fire,draw,ash,hull,plates,light}=view(t)
   const tank=member(0,'tank','human',0)
@@ -221,6 +284,47 @@ test('Simultaneous detonations exhaust fixed geometry pools without growing the 
   }
   war.events.length=0
   draw(50)
+  // The smoke and flame have dissipated. Cold, persistent damage remains
+  // until the terrain has weathered, using the original geometry pools.
+  assert.ok(!ash.visible&&!light.visible&&!vapour.visible)
+  assert.ok(fire.group.getObjectByName('Island War • scorched verges and broken tarmac')!.visible)
+  draw(390)
   assert.ok(fire.group.children.every((o,i)=>o===objects[i]&&!o.visible))
   assert.equal(fire.group.children.length,objects.length)
+})
+
+test('A distant explosion leaves one ground scar, with no marks from water, deck or air',t=>{
+  const {draw,war,camera,fire}=view(t)
+  const ground=fire.group.getObjectByName('Island War • scorched verges and broken tarmac') as Mesh
+  const blast:BattleEvent={id:1,side:'human',weapon:'tank',kind:'explosion',size:4.7,
+    x:2300,y:.1,z:-23,time:0,source:0,target:-2,point:-1,damage:0}
+  war.events.push(blast,{...blast,id:2,x:2300.3},{...blast,id:3,x:2313,y:7},
+    {...blast,id:4,x:2289,material:'deck'},{...blast,id:5,x:2311,material:'water'})
+  draw(.2)
+  assert.ok(!ground.visible)
+  camera.position.x=2300
+  camera.updateMatrixWorld()
+  draw(42)
+  assert.ok(ground.visible)
+  assert.equal(ground.geometry.drawRange.count,4*4*6)
+  assert.ok(vertices(ground).every(([x,y])=>Math.abs(x-2300)<8&&Math.abs(y-.025)<1e-5))
+  draw(239)
+  assert.ok(!ground.visible)
+})
+
+test('An active supply front smoulders after capture, then clears on battle time',t=>{
+  const {draw,war,ash,fire}=view(t)
+  const ground=fire.group.getObjectByName('Island War • scorched verges and broken tarmac') as Mesh
+  const point:BattlePoint={x:0,y:0,z:-135,radius:36,id:0,links:[],contested:false,alien:0,human:0,
+    owner:'neutral',label:'A',name:'A',capture:0,attackable:{human:true,alien:true}}
+  war.points.push(point)
+  draw(.3)
+  assert.ok(ash.visible&&ground.visible)
+  point.owner='human';point.attackable!.alien=false;point.changedAt=2
+  draw(2.4);draw(7);draw(11);draw(16);draw(20);draw(24);draw(29);draw(33)
+  assert.ok(ash.visible)
+  draw(105)
+  assert.ok(!ash.visible&&ground.visible)
+  draw(230)
+  assert.ok(!ash.visible&&!ground.visible)
 })

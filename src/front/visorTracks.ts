@@ -5,9 +5,11 @@ import type {Campaign} from './gameplay'
 import type {Survey} from './chart'
 import type {Descent} from './visorLanding'
 import {crest,enemy,flying,range,title} from './sides'
-import {kit,mid} from './armature'
+import {kit,mid,sign} from './armature'
+import {openTo} from './lines'
 import {distance,clock} from './insignia'
 import {mission} from './intelligence'
+import {countdown} from './victory'
 import {type Ink,paper,white,ink,gold,mist,pane,line,shadow,top,
   abs,min,max,sin,atan2,hypot,floor,round} from './visorInk'
 
@@ -15,7 +17,7 @@ const compassPoints=['N','NE','E','SE','S','SW','W','NW']
 const heading=(q:XYZ,p:XYZ)=>atan2(q.x-p.x,p.z-q.z)
 const visible=(c:Campaign,q:BattlePoint)=>q===c.order||q===c.objective
 const steer=(c:Campaign)=>c.objective&&!flying(c.p.ride)&&!c.p.airborne&&
-    (c.objective.owner!==c.p.side||c.objective.contested)?c.objective:c.order
+    (c.objective.owner!==c.p.side||c.objective.contested||c.objective.supplied===false)?c.objective:c.waypoint
 
 /** Each side always retains its colour. The player's number is on the
  * left and carries a second underline, including after a team change. */
@@ -46,7 +48,7 @@ export function scores(i:Ink,c:Campaign){
     }else{
       const k=n-d*delta-24+min(4,points.length)*8
       i.text(points,k,y+h*.511,24,col,900,'right',false,68)
-      i.text('/ '+score.limit,k+6,y+h*.55,12.1,mist,700,'left',false,47)
+      i.text('+'+c.war.lines.income(s)+' / s',k+6,y+h*.55,12.1,mist,700,'left',false,47)
     }
     if(!tight){
       const a=x-d*(mini?14:20)
@@ -76,13 +78,18 @@ export function scores(i:Ink,c:Campaign){
   }
   for(const q of points){
     const x=cx+(q.id-6)*slot,y0=y+h*.47
-    const active=visible(c,q),col=crest[q.owner]
+    const lost=q.owner!=='neutral'&&q.supplied===false
+    const active=visible(c,q),col=lost?'#b0a097':crest[q.owner]
     if(!tight){
       if(active)i.box(x-slot*.45,y0-10,slot*.9,20,col)
       i.text(q.label,x,y0+1,mini?11:13,active?ink:col,800)
     }
     const bar=active&&tight?10:3.3
     i.box(x-slot*.39,tight?y0+.6:y+h-7,slot*.78,bar,col)
+    if(lost){
+      i.box(x-slot*.135,tight?y0:y+h-7,slot*.27,bar+1,pane)
+      if(!tight)i.box(x-slot*.42,y0-1,slot*.84,1.4,gold)
+    }else if(q.base)i.box(x-slot*.33,y+2,slot*.66,1.75,col)
     if(active&&tight)i.text(q.label,x,y0-8,11.3,col,800)
     if(c.war.offensive?.point===q.id)i.box(x-slot*.42,y+h,slot*.84,3.8,gold)
     if(q.contested){
@@ -92,7 +99,16 @@ export function scores(i:Ink,c:Campaign){
     }
   }
   g.restore()
-  return y+h
+  const hold=score.control
+  if(!hold||score.winner)return y+h
+  const leader=hold.side===side,point=points[hold.point]
+  const target=point?'  ·  '+(leader?'HOLD ':'PUSH ')+point.label:''
+  const remaining=clock(countdown(score,c.time))
+  const text=(leader?'WIN IN ':'DEFEAT IN ')+remaining+target
+  const height=mini?18:22,box=min(span,tight?177:240)
+  i.box(cx-box/2,y+h+2,box,height,pane,2)
+  i.text(text,cx,y+h+2+height*.51,mini?11:13,leader?i.team:gold,850,'center',false,box-9)
+  return y+h+height+2
 }
 
 function compass(i:Ink,c:Campaign,y:number){
@@ -101,7 +117,7 @@ function compass(i:Ink,c:Campaign,y:number){
   const at=round(px/5)*5,mark=Math.round(px+360)%360
   const width=min(404,w*.457)
   const scale=width/130
-  const aim=c.order
+  const aim=c.waypoint
   const dest=aim?angle(heading(aim,c.p)-lens.heading):undefined
   const font=width>330?12.4:11
   const y0=y+(short?14:20)
@@ -135,6 +151,9 @@ function compass(i:Ink,c:Campaign,y:number){
 
 function disposition(c:Campaign,q:BattlePoint){
   const side=c.p.side,here=c.objective===q&&!c.p.airborne
+  if(q.base)return q.owner===side?'HEADQUARTERS':'HQ LOCKED'
+  if(q.owner===side&&q.supplied===false)return 'CUT OFF'
+  if(!openTo(q,side))return 'NO LINK'
   if(flying(c.p.ride))return q.owner===side?'COVER':'SUPPORT'
   if(here){
     if(q.contested)return 'CONTESTED'
@@ -150,9 +169,17 @@ function disposition(c:Campaign,q:BattlePoint){
 function objective(i:Ink,c:Campaign,q:BattlePoint,y:number,hints:boolean){
   const {g,cx,w,touch,slim,short,left,team,edge}=i
   const here=c.objective===q&&!flying(c.p.ride)&&!c.p.airborne
-  const action=disposition(c,q),col=q.contested&&here?gold:team
+  const locked=q.base||!openTo(q,c.p.side)
+  const next=locked&&!q.base?c.war.lines.next(c.p.side,q.id):undefined
+  const road='source' in q
+  const action=disposition(c,q),col=(q.contested||locked)&&here?gold:team
+  const rate=sign(c.p.side)*(q.captureRate??0)
+  const remaining=q.owner===enemy(c.p.side)?Math.abs(q.capture):1-sign(c.p.side)*q.capture
+  const clockHint=rate>.001&&remaining>.001?Math.ceil(remaining/rate)+' s':''
   const d=distance(Math.sqrt(distSq(q,c.p)))
   const squad=c.war.command
+  const directive=c.war.directive
+  const flight=c.war.reliefFlight
   const follow=squad&&squad.side===c.p.side&&squad.until>c.time?c.war.squads[squad.squad]:undefined
   const tiny=touch||slim||short
   const push=mission(c.war,c.p.side)
@@ -175,23 +202,38 @@ function objective(i:Ink,c:Campaign,q:BattlePoint,y:number,hints:boolean){
     i.ring(x+35,center,19.5,tone,1.7)
     i.text(q.label,x+35,center+.5,20,tone,800)
     const align=width-80
-    const intent=action+'    /    '+(here?'IN SECTOR':d)
+    const intent=action+'    /    '+(here?next?'TAKE '+next.label:clockHint||'IN SECTOR':d)
     i.text(intent,x+69,b+18,12.7,col,800,'left',false,align)
     i.text(q.name,x+68,b+40,19.6,white,800,'left',false,align)
-    if(follow&&squad){
+    if(directive&&directive.heldSince!==undefined){
+      i.box(x,b+64,width,28,shadow)
+      i.text('Hold '+c.war.points[directive.goal].name,x+13,b+78,13.7,paper,700,'left',false,width-69)
+      i.text(max(1,Math.ceil(directive.heldSince+12-c.time))+'s',x+width-13,b+78,13.1,gold,800,'right')
+    }else if(flight){
+      i.box(x,b+64,width,28,shadow)
+      i.text('Relief inbound  ·  '+(directive?.road!==undefined?'◆':c.war.points[flight.point].label),x+13,b+78,13.4,paper,700,'left',false,width-68)
+      i.text(Math.ceil(flight.eta-c.time)+'s',x+width-13,b+78,13.1,gold,800,'right')
+    }else if(follow&&squad){
       const lift=c.war.squadLift
       const order=lift?'Inbound':squad.mode==='assist'?'Regroup':squad.mode==='advance'?'Advance':'Defend'
-      const tail=squad.point>=0?' '+c.war.points[squad.point].label:''
+      const tail=squad.road!==undefined?' ◆':squad.point>=0?' '+c.war.points[squad.point].label+
+        (squad.goal!==undefined&&squad.goal!==squad.point?' → '+c.war.points[squad.goal].label:''):''
       const status=follow.name+'   ·   '+order+tail
       i.box(x,b+64,width,28,shadow)
       i.text(status,x+13,b+78,13.7,paper,700,'left',false,width-80)
       i.text(clock(Math.ceil((lift?.eta??squad.until)-c.time)),x+width-13,b+78,13.1,gold,800,'right')
+    }else if(directive){
+      i.box(x,b+64,width,28,shadow)
+      i.text('Reforming   ·   '+c.war.points[directive.goal].name,x+13,b+78,13.3,paper,700,'left',false,width-26)
+    }else if(!push&&road){
+      i.box(x,b+64,width,28,shadow)
+      i.text('Secure for forward reinforcements',x+13,b+78,12.75,gold,750,'left',false,width-26)
     }else if(!push&&hints&&!c.inFight&&c.onFoot&&!c.p.glide&&!c.spot&&c.quickPost===q){
       const label=q.owner===c.p.side?'Call defenders':'Send squad'
       i.prompt(label,x+width*.5,b+80,width,13.5,i.key('Q','RB'),gold)
     }
     if(push){
-      const offset=b+(follow?94:64)
+      const offset=b+(follow||directive?94:64)
       const phase=push.overtime?'OVERTIME':push.hold?'CONTROL':push.inbound?
         push.plan==='armour'?'ARMOUR':push.plan==='siege'?'SIEGE':push.plan==='flank'?'FLANK':'INBOUND':'ASSAULT'
       const text=push.action.toUpperCase()+' '+push.q.label+'    /    '+phase
@@ -205,6 +247,13 @@ function objective(i:Ink,c:Campaign,q:BattlePoint,y:number,hints:boolean){
   if(!here||i.lens.scope>.36)return
   const at=tiny?y+(short?68:84):y+69
   const width=clamp(w*.186,149,264),a=cx-width*.5
+  if(locked){
+    if(q.base===c.p.side)return
+    const note=next?'TAKE '+next.label+' · '+next.name:'ENEMY HQ  /  LOCKED'
+    i.box(a-8,at-13,width+16,29,pane,2.6)
+    i.text(note,cx,at+1.6,13,gold,800,'center',false,width)
+    return
+  }
   const heat=q.contested||q.owner!==c.p.side||abs(q.capture)<.999
   if(!heat)return
   g.save()
@@ -290,6 +339,20 @@ function radar(i:Ink,c:Campaign,survey:Survey,descent:Descent,markers:boolean,ba
     }
   }
   if(!tiny){
+    const region=c.district
+    const age=c.time-c.crossedAt
+    if(region&&!signal&&lens.aimAlpha<.28&&!c.p.glide&&age<5.4&&age>.12){
+      const what=region.owner==='neutral'?'NEUTRAL':region.owner!==c.p.side?'HOSTILE':
+        !region.supplied?'CUT OFF':region.contested?'CONTESTED':'FRIENDLY'
+      const span=radius*2.15,tint=crest[region.owner]
+      const at=y-radius-37
+      g.save()
+      g.globalAlpha=sat((5.4-age)*2)*sat((age-.12)*4.7)
+      i.box(x-span*.5,at-20,span,39,shadow,2)
+      i.text(what,x,at-9,10.1,tint,800)
+      i.text(region.label+' · '+region.name,x,at+7,13.4,white,800,'center',false,span-13)
+      g.restore()
+    }
     const label='Squad orders'
     i.prompt(label,x,y+radius+29,218,13.6,i.key('M','VIEW'),paper)
   }
@@ -420,7 +483,8 @@ export class Tracks {
     const track=c.ball.tracker.id
     this.count=0
     g.save()
-    if(c.order)this.waypoint(i,c,c.order)
+    const waypoint=c.waypoint
+    if(waypoint)this.waypoint(i,c,waypoint)
     const spot=c.spot
     if(spot&&spot.target!==track&&i.project(spot,.9)){
       const {x,y}=i

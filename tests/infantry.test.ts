@@ -276,3 +276,70 @@ test('A drop ends on a roof without revolving in place or balancing on a treetop
   draw(2.5)
   assert.equal(fallRoot(c,new Vector3()).y,0)
 })
+
+test('Temporal skinning follows the same operative when rows reorder and rejects interrupted lives',()=>{
+  const rig=new Infantry(flat,readFootModels(data),new Texture(),true)
+  const camera=new PerspectiveCamera(65,1.81,.06,1100)
+  camera.position.set(0,1.6,4)
+  const a=actor('rifle',40),b=actor('rifle',41)
+  const pose={time:1,units:[a,b]}
+  const draw=()=>{
+    pose.time+=1/60
+    rig.update(pose,camera,4)
+    const active=rig['rigs'].get('rifle')!.batches.filter(v=>v.geo.instanceCount)
+    const indices:number[]=[]
+    for(const batch of active)for(let i=0;i<batch.geo.instanceCount;i++){
+      const index=batch.actors.getX(i)
+      indices[index]=batch.prior!.getX(i)
+    }
+    return indices
+  }
+  assert.deepEqual(draw(),[0,1])
+  const prior=rig['rows'].slice(0,2*POSE_WIDTH*4)
+  a.x+=.12;b.z-=.12
+  pose.units.reverse()
+  assert.deepEqual(draw(),[129,128])
+  assert.deepEqual(rig['rows'].slice(128*POSE_WIDTH*4,130*POSE_WIDTH*4),prior)
+  b.epoch++
+  assert.deepEqual(draw(),[0,129])
+  a.x+=2.1
+  assert.deepEqual(draw(),[128,1])
+  a.z=-12
+  draw()
+  camera.position.z=12
+  assert.deepEqual(draw(),[128,1])
+  a.state='aboard'
+  draw()
+  a.state='moving'
+  assert.deepEqual(draw(),[128,1])
+  pose.time-=.4
+  assert.deepEqual(draw(),[0,1])
+  rig.clear()
+  assert.deepEqual(draw(),[0,1])
+  rig.dispose()
+})
+
+test('Compatibility rendering only uploads current joints',()=>{
+  const rig=new Infantry(flat,readFootModels(data),new Texture(),false)
+  const camera=new PerspectiveCamera(65,1.81,.06,1100)
+  camera.position.set(0,1.6,4)
+  rig.update({time:1,units:[actor('hunter')]},camera,4)
+  assert.equal(rig['rows'].length,128*POSE_WIDTH*4)
+  for(const entry of rig['rigs'].values())for(const batch of entry.batches){
+    assert.equal(batch.geo.getAttribute('priorPose'),undefined)
+  }
+  rig.dispose()
+})
+
+test('A transfer in the same life plants boots at the new location without a transition stride',()=>{
+  const rig=new FootRig(flat),fresh=new FootRig(flat)
+  const shape=readFootModels(data).find(v=>v.shape.name==='rifle')!.shape
+  const rows=new Float32Array(POSE_WIDTH*4),expected=new Float32Array(POSE_WIDTH*4)
+  const tip=new Vector3(),u=actor('rifle')
+  u.vx=5;u.state='moving'
+  rig.pose(rows,0,u,shape,3,tip)
+  u.x=23;u.z=16;u.vx=0;u.state='aiming'
+  rig.pose(rows,0,u,shape,3+1/60,tip)
+  fresh.pose(expected,0,u,shape,3+1/60,tip)
+  assert.deepEqual(rows,expected)
+})

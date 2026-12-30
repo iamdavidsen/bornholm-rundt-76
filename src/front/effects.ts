@@ -7,7 +7,7 @@ import type {SkyFrame} from '../world/conditions'
 import type {Infantry} from './infantry'
 import type {GunRig} from './gunrig'
 import type {Campaign} from './gameplay'
-import type {BattleEvent,Side} from './battleTypes'
+import type {BattleEvent,BattlePoint,Side} from './battleTypes'
 import type {Munition} from './ballistics'
 import {range} from './sides'
 import {SurfaceWake} from './surfaceWake'
@@ -19,8 +19,13 @@ type Tint=readonly[number,number,number]
 const pulse=[3.35,.27,1.43] as const
 const brass=[3.13,1.36,.37] as const
 const fire=[3.53,.712,.117] as const
+const coal=[2.19,.389,.072] as const
 const hot=[3.67,3.54,2.64] as const
 const beam=[.364,2.41,1.84] as const
+const guard=[.009,2.31,1.37] as const,choir=[3.04,.031,.891] as const
+const distress=[3.47,.815,.073] as const
+const jade=[.069,.842,.614] as const,rose=[1.31,.119,.342] as const
+const ochre=[1.17,.515,.092] as const
 const earth=[.37,.289,.147] as const
 const soot=[.049,.055,.064] as const
 const fog=[.75,.812,.84] as const
@@ -94,6 +99,7 @@ export class Crossfire {
   private last=0
   private bursts:BattleEvent[]=[]
   private scars:BattleEvent[]=[]
+  private alarms:number[]=[]
   private trails=Array.from({length:6},()=>({serial:-1,stamp:-10,head:new T.Vector3(),track:new Wake(42)}))
   constructor(private squad:Infantry,private gun:GunRig,finish?:T.Material){
     this.field=new BattleSmoke(this.group,finish)
@@ -106,7 +112,7 @@ export class Crossfire {
     this.light.clear();this.smoke.clear()
     this.wake.clear();this.field.clear()
     for(const s of this.trails){s.stamp=-10;s.serial=-1;s.track.clear()}
-    this.bursts.length=this.scars.length=0
+    this.bursts.length=this.scars.length=this.alarms.length=0
     this.last=0;this.best=0
   }
   /** The launch cloud belongs to the world, not the current steering
@@ -187,6 +193,87 @@ export class Crossfire {
     if(len<.00001)return
     const {x,y,z}=axis.multiplyScalar(1/len)
     batch.strip(17,from.x,from.y,from.z,to.x,to.y,to.z,x*b,y*b,z*b,x*w,y*w,z*w,t,k,a,end)
+  }
+  /** One amber distress rocket over a town under attack. When it changes
+   * hands, a staggered pair in the new colours climbs above the smoke.
+   * Evaluate the arc in world space so the burst survives camera cuts. */
+  private flare(p:BattlePoint,age:number,branch:number,sky:SkyFrame){
+    const life=branch?17:10
+    if(age<0||age>life+5)return
+    const seed=p.id*2.39+branch*1.41
+    const dx=sin(seed),dz=cos(seed),apex=branch?119+branch*12:91
+    const colour=branch?p.owner==='human'?guard:choir:distress
+    const smoke=branch?p.owner==='human'?jade:rose:ochre
+    const arc=(out:T.Vector3,t:number,lag:number)=>{
+      const climb=min(t/2.95,1),hang=max(0,t-2.95),swing=hang*.95+seed
+      const span=climb*24+hang*.61+sin(swing)*climb
+      const drift=this.wind*(climb+hang*1.37+lag*1.87)
+      return out.set(p.x+dx*span+drift,p.y+5.88+apex*climb*(2-climb)-hang*3.47+lag*1.26,
+        p.z+dz*span-drift*.438)
+    }
+    arc(center,min(age,life),0)
+    const d=this.range(center,134)
+    if(!d)return
+    const visible=ease((this.fog-d)/(.37*this.fog))*ease((d-4)/32)*(1-.36*sky.mist)
+    if(visible<.006)return
+    const hotPhase=ease((age-1.95)*1.48)
+    const strength=visible*ease(age*3.4)*ease((life-age)*.55)*this.energy
+    if(strength>.006){
+      const spark=strength*(.92+.081*sin(age*34+seed)+.057*sin(age*19))
+      const size=(.81+min(d*.0074,21))*(.53+.47*hotPhase)
+      this.glow(center,size*3.11,colour,spark*.82)
+      this.glow(center,size,colour,spark*2.9)
+      this.glow(center,size*.382,hot,spark*.89)
+      if(this.tier>0){
+        this.glow(center,size*4.25,colour,spark*.33,size*.179)
+        arc(tail,max(0,age-.168),0)
+        this.line(this.light,tail,center,size*.029,size*.21,colour,spark*2.4,.13,1)
+      }
+    }
+    // The smoke first traces the launch and then curls upward past the
+    // descending star. Sample a fixed clock, including after burnout.
+    const step=this.tier<2?.388:.223
+    const newest=min(life,age),frame=Math.floor(newest/step)
+    let last=0,a=0
+    for(let i=0;i<=24;i++){
+      const t=i?(frame+1-i)*step:newest
+      const lag=age-t
+      if(lag>5||t<0)break
+      arc(tip,t,lag)
+      tip.x+=lag*.636*sin(seed+t*2.19)
+      tip.z+=lag*.457*cos(seed+t*2.87)
+      const size=(1.03+lag*1.61+min(d*.0015,2.51))*(.751+.249*ease(t-2))
+      const clear=this.eye.distanceToSquared(tip)>size*size*16
+      const strength=visible*ease((5-lag)*.367)*ease(t*1.87)*ease((life-t)*.51)
+      const tint=t<1.55?fog:smoke
+      if(clear&&last){
+        const k=this.day+.416*ease((2-lag)*.5)
+        this.line(this.smoke,tail,tip,last*.63,size*.63,tint,k,a*.387,strength*.387)
+        if((this.tier>1||(frame+1-i)%2===0)&&lag>.01&&t>1.92)
+          this.bill(this.smoke,16,tip,size,size*1.16,tint,k,strength*.43*ease(lag*2)*ease(t-1.92),
+            seed+t*4.17+lag*.314)
+      }
+      tail.copy(tip);last=clear?size:0;a=strength
+    }
+  }
+  private signals(c:Campaign,sky:SkyFrame){
+    for(const p of c.war.points??[]){
+      const age=p.changedAt?this.time-p.changedAt:1e4
+      const attacked=p.contested||(p.owner==='human'?p.alien>0:p.owner==='alien'&&p.human>0)
+      let alarm=this.alarms[p.id]??-1e4
+      if(age<24){
+        if(p.owner==='neutral')alarm=p.changedAt!
+        else{
+          if(alarm>this.time)alarm=-1e4
+          this.flare(p,age,-1,sky)
+          this.flare(p,age-.73,1,sky)
+        }
+      }else if(attacked&&this.time-alarm>33+p.id*.68){
+        alarm=this.time+1.24+p.id*1.37%3.1
+      }else if(!attacked&&this.time<alarm)alarm=-1e4
+      this.alarms[p.id]=alarm
+      this.flare(p,this.time-alarm,0,sky)
+    }
   }
   private tracer(start:XYZ,end:XYZ,s:Side,strength:number,age:number,round=false,exhaust=false,personal=false){
     const d=this.range(end,round?74:32)
@@ -370,10 +457,38 @@ export class Crossfire {
   private fires(){
     for(const f of this.field.fronts){
       const t=this.time-f.start
-      const hot=ease(t*.43)*ease((f.end-this.time+2.7)*.34)
+      const hot=ease(t*.43)*ease((f.end-this.time+2.7)*.34)*f.heat
       if(hot<=0)continue
-      const d=this.range(f,18)
-      if(d)this.flames(f,d,t,f.seed,.447,.973,fire,hot*ease((this.fog-d)/(this.fog*.51)))
+      const d=this.range(f,38)
+      if(!d)continue
+      const power=hot*ease((this.fog-d)/(this.fog*.57))
+      const flare=f.size*(.74+.26*hot)
+      this.flames(f,d,t,f.seed,.446,1.477*flare,coal,power*.854)
+      // The moving crown stays above a broken bed of separate flames.
+      // It gives the seat of a distant fire a warm, beating core.
+      const pulse=power*(.81+.123*sin(t*4.76+f.seed)+.067*cos(t*12.448))
+      center.set(f.x+this.wind*.62,f.y+4.11*flare,f.z-.38*this.wind)
+      this.glow(center,(9.27+d*.011)*flare,coal,pulse*.165,8.86*flare+d*.014)
+      if(this.tier<1||d>375)continue
+      const strength=power*ease((375-d)/124)
+      for(let j=0;j<4;j++){
+        const k=f.seed+j*1.521
+        const r=(.829+.233*cos(k*8.83))*flare
+        const h=r*(2.61+.814*sin(k*2+t*3.59)+.41*cos(10.21*t-k))
+        this.field.flame(f.x+1.39*cos(k)+this.wind*.28,f.y+.064,f.z+1.311*sin(k)-this.wind*.12,r,h,
+          -.181+sin(k+t)*.249,k+t*(18.7+j*1.234),coal,strength*.726)
+      }
+      if(this.tier<2||d>146)continue
+      for(let j=0;j<18;j++){
+        const f0=f.seed+j*13.47
+        const a=(t/(1.42+.81*sin(j+f.seed))+j*.618)%1
+        const h=7.6+5.4*sin(f0*3.342)
+        const gust=this.wind+.79*sin(f0+6.11*a)
+        tip.set(f.x+1.81*cos(f0)+a*gust*2,f.y+.47+h*a,f.z+1.49*sin(f0)-a*gust*.81)
+        tail.set(tip.x-.042*gust,tip.y-.018*h,tip.z+.02*gust)
+        const glow=power*sin(Math.PI*a)*ease((146-d)/46),r=.012+d*.00084
+        this.line(this.light,tail,tip,r*.391,r,j%2?brass:fire,1.93,glow*.21,glow)
+      }
     }
     // Secondary fire, heated engine parts and lifted cinders persist
     // beyond the short detonation, including across a redeployment cut.
@@ -585,7 +700,8 @@ export class Crossfire {
     }
     this.bursts.length=j
     this.fires()
-    this.field.draw()
+    this.signals(c,sky)
+    this.field.draw(c,camera)
     this.wake.update(c,camera,sky,tier,this.day)
     this.light.draw();this.smoke.draw()
   }

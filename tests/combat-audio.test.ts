@@ -7,7 +7,11 @@ import {blast, passing, report, shadow, spatial} from '../src/audio/arsenal'
 import {descent, gliding, inside} from '../src/audio/armour'
 import {stepFor, plant} from '../src/audio/footsteps'
 import {frontBank,frontHz} from '../src/audio/frontBank'
-import type {BattleEvent, BattleUnit} from '../src/front/battleTypes'
+import {FlightMix} from '../src/audio/flight'
+import {flightBank,flightHz} from '../src/audio/flightBank'
+import {Airspace} from '../src/race/airspace'
+import type {Stage} from '../src/audio/voices'
+import type {BattleEvent, BattleUnit, BattlePoint} from '../src/front/battleTypes'
 import type {CombatAudioFrame} from '../src/front/combatAudio'
 import {tube} from '../src/front/handling'
 
@@ -16,15 +20,21 @@ const centre={x:0,y:1.56,z:0}
 const unit=(kind:BattleUnit['kind'],id=0)=>({...centre,kind,id,hp:100,epoch:1,
   crouch:0,gait:0,side:'alien',state:'moving',vehicle:['tank','skimmer','aa'].includes(kind)} as BattleUnit)
 
-interface Start {name:string, at:number, stop:number, side:number, loop:boolean, level:number, pitch:number}
-function setup() {
+interface Start {name:string, at:number, stop:number, side:number, tail?:number, loop:boolean, level:number, pitch:number}
+function setup(points?:BattlePoint[]) {
   const started:Start[]=[]
-  const param=()=>({value:0,setTargetAtTime(){}})
+  const param=()=>({value:0,target:undefined as number|undefined,setTargetAtTime(v:number){this.target=v}})
+  const tones:{frequency:ReturnType<typeof param>,end:number}[]=[]
   let side=param()
   const ctx={
     state:'running',currentTime:0,
     createGain:()=>({context:ctx,gain:param(),connect(){}}),
-    createOscillator:()=>({frequency:param(),connect(){},start(){},stop(){}}),
+    createOscillator:()=>{
+      const tone={frequency:param(),end:Infinity}
+      tones.push(tone)
+      return {...tone,connect(){},start(){},stop(t:number){tone.end=t}}
+    },
+    createDelay:()=>({context:ctx,delayTime:param(),connect(){}}),
     createStereoPanner:()=>({context:ctx,pan:side=param(),connect(){}}),
     createBiquadFilter:()=>({context:ctx,Q:param(),frequency:param(),connect(){}}),
     createBufferSource:()=>{
@@ -33,7 +43,8 @@ function setup() {
       return {playbackRate:param(),loop:false,connect(bus:{gain?:{value:number}}){level=bus.gain?.value??0},
         start(at:number,offset:number) {
           const key=Object.entries(frontBank).find(([,mark])=>mark[0]===Math.round(offset*frontHz))?.[0]
-          recorded={name:key??'engine',at,side:side.value,loop:this.loop,stop:Infinity,level,pitch:this.playbackRate.value}
+          const wake=Math.round(offset*flightHz)===flightBank.wash[0]
+          recorded={name:wake?'wash':key??'engine',at,side:side.value,tail:side.target,loop:this.loop,stop:Infinity,level,pitch:this.playbackRate.value}
           started.push(recorded)
         },stop(t:number){recorded.stop=t}
       }
@@ -44,7 +55,7 @@ function setup() {
   const api=new GameAudio()
   Object.assign(api,{ctx,stage,combatBank:{},combatCode,wing:{bank:{},frame(){},clear(){}}})
   const frame:CombatAudioFrame={
-    battle:{time:0,events:[],units:[],extra:[],shots:[]},
+    battle:{time:0,events:[],units:[],extra:[],shots:[],points},
     player:{...centre,y:0,heading:0,hp:100,side:'human'},
     island:{height:()=>0,surface:()=>'grass'}
   }
@@ -57,7 +68,7 @@ function setup() {
     events.push({...centre,kind,id:events.length+1,time:frame.battle.time,source:-1,
       target:-2,point:-1,weapon:'rifle',side:frame.player.side,size:1,damage:14,...more})
   }
-  return {api,frame,started,add,tick}
+  return {api,frame,started,add,tick,tones,stage}
 }
 
 test('sandbox bank fits a single optional transfer and has safe resampling margins',()=>{
@@ -192,6 +203,204 @@ test('a distant report stays in flight through a mount, a turn and player gunfir
   assert.ok(started.filter(v=>v.loop).every(v=>v.stop<.4))
 })
 
+test('a remote volley keeps the original gaps and arrives from the new bearing after a turn',()=>{
+  const {tick,add,frame,started}=setup()
+  for(const time of [0,.083,.162]){
+    add('fire',{time,x:686,source:8})
+    tick(time)
+  }
+  // The sounds outlive the rolling event history. Close a quarter of
+  // the initial distance, then turn right around before they arrive.
+  frame.battle.events.length=0
+  for(let i=3;i<15;i++){
+    frame.player.x=i/14*171.5
+    tick(i/10)
+  }
+  assert.equal(started.length,0)
+  frame.heading=Math.PI
+  tick(1.49)
+  assert.deepEqual(started.map(s=>Math.round(s.at*1000)),[1500,1583,1662])
+  assert.ok(started.every(s=>s.name.startsWith('rifle')&&s.side<-.75))
+  tick(1.7)
+  assert.equal(started.length,3)
+})
+
+test('wind, rain and ridge screening colour distant reports without changing their travel time',()=>{
+  const shot=(x:number,rain:number,hill:boolean,fps:number)=>{
+    const {tick,add,frame,started}=setup()
+    frame.wind=1;frame.rain=rain
+    if(hill)frame.island.height=(x)=>Math.abs(x)>32?18:0
+    add('fire',{x,source:8})
+    for(let i=0;i<fps*2.2;i++)tick(i/fps)
+    assert.equal(started.length,1)
+    assert.ok(Math.abs(started[0].at-2)<.001)
+    return started[0].level
+  }
+  const carried=shot(-686,0,false,30)
+  assert.ok(carried>shot(686,0,false,60))
+  assert.ok(carried>shot(-686,1,false,120))
+  assert.ok(carried>shot(-686,0,true,60)*1.5)
+})
+
+test('a shot aimed at the listener is still distinct where individual reports turn into volleys',()=>{
+  for(const x of [175,220]){
+    const {tick,add,started}=setup()
+    add('fire',{x,side:'alien',weapon:'hunter',target:-1,source:8})
+    add('fire',{x:-x,side:'alien',weapon:'hunter',source:9})
+    for(let i=0;i<50;i++)tick(i/60)
+    const danger=started.find(s=>s.side>.8),other=started.find(s=>s.side<-.8)
+    assert.ok(danger&&other&&danger.level>other.level*1.14)
+  }
+})
+
+test('an explosion carries for kilometres with a lower, broader return and cancels on pause',()=>{
+  const {tick,add,started,api}=setup()
+  add('explosion',{x:-2058,size:5.4,source:27})
+  for(let j=0;j<60;j++)tick(j/10)
+  assert.equal(started.length,0)
+  tick(6)
+  assert.equal(started.length,2)
+  const [crack,roll]=started
+  assert.ok(crack.name.startsWith('blast')&&roll.name.startsWith('blast'))
+  assert.ok(crack.side<-.6&&roll.side<0&&roll.side>crack.side)
+  assert.ok(roll.at-crack.at>.2&&roll.pitch<crack.pitch&&roll.level<crack.level)
+  api.setPaused(true)
+  assert.ok(roll.stop<roll.at)
+})
+
+test('only heavy detonations reach the far coast, long after the battle event has expired',()=>{
+  const {tick,add,started,frame}=setup()
+  add('fire',{x:4459,source:8})
+  add('explosion',{x:4459,size:3.1,source:8})
+  add('explosion',{x:4459,size:5,source:9})
+  tick(0)
+  frame.battle.events.length=0
+  for(let i=1;i<130;i++)tick(i/10)
+  assert.equal(started.length,0)
+  tick(13)
+  assert.equal(started.length,2)
+  assert.ok(started.every(s=>s.name.startsWith('blast')&&s.side>0))
+  assert.ok(Math.abs(started[0].at-13)<.001)
+})
+
+const post=():BattlePoint=>({
+  x:80,y:0,z:0,id:0,label:'A',name:'Town',radius:65,links:[],capture:1,owner:'human',
+  human:3,alien:0,contested:false,supplied:true,attackable:{human:true,alien:true}
+})
+
+test('a contested town winds up one pair of horns, a forest remains quiet and mute stops both',()=>{
+  for(const land of ['forest','town'] as const){
+    const {api,tick,frame,tones}=setup([{...post(),alien:4,contested:true}])
+    frame.island.land=()=>land
+    for(let i=0;i<15;i++)tick(i/10)
+    assert.equal(tones.length,0)
+    for(let i=15;i<46;i++)tick(i/10)
+    if(land==='forest'){assert.equal(tones.length,0);continue}
+    assert.equal(tones.length,2)
+    const [a,b]=tones.map(t=>t.frequency.target??0)
+    assert.ok(a>390&&b>a*1.17&&b<a*1.25)
+    api.setMuted(true)
+    assert.ok(tones.every(t=>t.end<4.7))
+    api.setMuted(false)
+    for(let i=46;i<120;i++)tick(i/10)
+    assert.equal(tones.length,2,'unmuting does not restart a siren')
+  }
+})
+
+test('a rear garrison checks in only with troops and supply, below the raid pitch',()=>{
+  const q=post()
+  const {tick,frame,tones}=setup([q])
+  q.attackable={human:true,alien:false}
+  frame.island.land=()=>'town'
+  q.human=0
+  for(let i=0;i<30;i++)tick(i/10)
+  assert.equal(tones.length,0)
+  q.human=2
+  q.supplied=false
+  for(let i=30;i<60;i++)tick(i/10)
+  assert.equal(tones.length,0)
+  q.supplied=true
+  for(let i=60;i<98;i++)tick(i/10)
+  assert.equal(tones.length,2)
+  assert.ok((tones[0].frequency.target??Infinity)<310)
+  for(let i=98;i<140;i++)tick(i/10)
+  assert.ok(tones.every(t=>t.end<14))
+  q.attackable.alien=true
+  q.contested=true;q.alien=2
+  for(let i=140;i<170;i++)tick(i/10)
+  assert.equal(tones.length,4,'a recent station call must not suppress a new raid warning')
+})
+
+test('a local supply cut and repair sound once at the mast, a change of owner does not duplicate them',()=>{
+  const q=post()
+  const {tick,started}=setup([q])
+  tick(0)
+  q.supplied=false
+  tick(.4);tick(.8)
+  q.supplied=true
+  tick(1.2);tick(1.6)
+  q.owner='neutral';q.supplied=false
+  tick(2)
+  assert.deepEqual(started.map(s=>s.name),Array(4).fill('signal'))
+  assert.ok(started.every(s=>s.side>.8))
+  assert.ok(started[0].pitch>started[1].pitch&&started[2].pitch<started[3].pitch)
+})
+
+test('road relay signals follow the winning side and the road itself, with no island-wide alert',()=>{
+  const {tick,add,started,frame}=setup()
+  frame.player.side='alien'
+  add('relay',{side:'alien',x:-68.6})
+  add('relay',{side:'human',source:-2,x:68.6})
+  add('relay',{side:'alien',source:-2,x:615})
+  tick(0)
+  assert.deepEqual(started.map(s=>s.name),['take','lose'])
+  assert.ok(started[0].side<-.8&&started[1].side>.8&&started[0].level>started[1].level)
+  assert.ok(Math.abs(started[0].at-.2)<1e-5)
+})
+
+test('a crossing at 105 metres sweeps the wake in battle only, following the camera axes',()=>{
+  const pass=(heading:number,battle:boolean)=>{
+    const {stage,started}=setup(),air=new Airspace({height:()=>0})
+    const mix=new FlightMix(stage as unknown as Stage,{} as AudioBuffer)
+    air.mode=2
+    const f=air.aircraft[0]
+    f.start('combat',0);f.moving(157,Math.PI/2)
+    f.y=105;f.z=0
+    for(let i=0;i<205;i++){
+      air.time=i/60
+      f.x=(air.time-1.6)*157
+      mix.frame(air.time,air,ear,heading,false,1,1,battle)
+    }
+    mix.clear(4)
+    return started.filter(s=>s.name==='wash')
+  }
+  assert.equal(pass(0,false).length,0)
+  const right=pass(0,true),left=pass(Math.PI,true)
+  assert.equal(right.length,1);assert.equal(left.length,1)
+  assert.ok(right[0].side<-.4&&(right[0].tail??0)>.4)
+  assert.ok(left[0].side>.4&&(left[0].tail??0)<-.4)
+})
+
+test('aircraft leave space for the squad radio on foot while a pilot keeps the full warning mix',()=>{
+  const q=post(),{tick,api,frame}=setup([q])
+  const squad={speaking:false,clear(){}},levels:number[]=[]
+  const wing={bank:{},frame(...args:number[]){levels.push(args[5])},clear(){}}
+  Object.assign(api,{squad,wing})
+  frame.air=new Airspace({height:()=>0})
+  tick(0)
+  squad.speaking=true
+  tick(.1)
+  squad.speaking=false
+  frame.player.airborne=true
+  tick(.2)
+  frame.player.ride='jet'
+  squad.speaking=true
+  tick(.3)
+  assert.ok(levels[1]<levels[0])
+  assert.equal(levels[2],levels[0],'a jump must not switch to the flight mix')
+  assert.equal(levels[3],1)
+})
+
 test('the six pulse coils do not immediately repeat and aircraft use their own reports',()=>{
   const {frame,add,tick,started}=setup()
   for(let n=0;n<41;n++){
@@ -289,8 +498,11 @@ test('a full propagation queue keeps nearby threats, a dropship blast and a sing
       add('explosion',{source:12001,weapon:'cannon',size:5.7,x:-17.15})
     }
     if(first)threat()
-    for(let i=0;i<498;i++)
-      add('fire',{source:i,x:211+i%60})
+    for(let i=0;i<498;i++){
+      // Fill the immediate propagation queue with reports below 204 m
+      // and the independent horizon with more remote formations.
+      add('fire',{source:i,x:i%2?124+i%60:211+i*3})
+    }
     if(!first)threat()
     // The target may already have left the battle's extra actor list.
     add('hit',{weapon:'launcher',target:12001,x:-17.15})

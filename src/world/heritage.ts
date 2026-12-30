@@ -7,6 +7,7 @@ import type {Flora} from './flora'
 import type {Stratum} from './geology'
 import type {Towns} from './towns'
 import {fieldClearings} from './clearings'
+import {enclose} from './enclosures'
 import {PITCH,STRIDE,type Island} from './terrain'
 import plans from './heritagePlans.json'
 
@@ -172,6 +173,10 @@ export function makeHeritage(island:Island,net:Network,towns:Towns,solid:Obstacl
   for(const p of heritageSites){
     clear(p,towns,solid,flora,geology)
     grade(p,island,reserved)
+    // Inside faces of the perimeter walls in the local plan. Both
+    // church gates are fixed, including their narrow ironwork collider.
+    if(p.name==='nyker')enclose(solid,p,[-19.81,-22.54,23.41,17.4])
+    if(p.name==='aakirke')enclose(solid,p,[-26.48,-16.24,25.54,20.79])
     const world=(u:number,v:number)=>heritagePoint(p,u,v)
     const plan=plans[p.name]
     const rng=random(p.x*5087+p.z)

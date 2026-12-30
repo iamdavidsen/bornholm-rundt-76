@@ -1,5 +1,3 @@
-import {distSq,type XYZ} from '../math'
-import {sample} from '../race/line'
 import type {Sectors} from './sectors'
 import type {Side,UnitKind,VehicleKind} from './battleTypes'
 import {enemy} from './armature'
@@ -11,7 +9,6 @@ export interface Column {
   from:number
   point:number
   distance:number
-  anchor?:XYZ
   roster:UnitKind[]
 }
 export const founders=30
@@ -30,6 +27,14 @@ const force=(side:Side,n:number,vehicle?:VehicleKind):UnitKind[]=>{
 export function columns(land:Sectors,seed:number){
   const out:Column[]=[]
   const points=land.points
+  // Each attack has a road back to its own territory. The same formation
+  // indices and hulls survive across the older, dispersed campaign saves.
+  const avenues={
+    human:[[0,5],[2,6],[3,7],[4,5],[4,6],[3,7]],
+    alien:[[8,5],[9,6],[11,7],[9,5],[10,6],[12,7]]
+  }
+  const route=(side:Side,i:number)=>avenues[side][Math.abs(i+(seed|0))%6]
+  const index={human:0,alien:0}
   for(const p of points){
     const owner=p.owner
     if(owner==='neutral'){
@@ -39,40 +44,39 @@ export function columns(land:Sectors,seed:number){
       }
     }else{
       out.push({wing:'defenders',side:owner,from:p.id,point:p.id,distance:0,roster:force(owner,5)})
-      // Even the original home sectors have an exposed flank. Alternate
-      // the approach between campaigns, never the number of people.
-      const side=enemy(owner),from=p.links[Math.abs((seed|0)+p.id)%p.links.length]
-      out.push({wing:'assault',side,from,point:p.id,distance:153+p.id%3*26,roster:force(side,5)})
+      const side=enemy(owner),i=index[side]++
+      const [from,point]=route(side,i)
+      out.push({wing:'assault',side,from,point,distance:159+i*12,roster:force(side,5)})
     }
   }
 
-  // The graph shares stretches between several sectors. Stagger the road
-  // battles onto the least covered stretch of each actual lane, away from
-  // town squares and the other columns. Short links get the first choice.
-  const fronts:XYZ[]=points.slice()
+  // One outgoing column on each friendly trunk road. The rest form a
+  // sequence of echelons behind the lead vehicles along the three axes.
+  // Never seed two hostile patrols together in an uncontested rear area.
   const links=points.flatMap(p=>p.links.filter(q=>q>p.id).map(q=>({
     a:p.id,b:q,length:land.path(p.id,q).at(-1)!.s
   }))).sort((a,b)=>a.length-b.length||a.a-b.a||a.b-b.b)
+  const deployed={human:0,alien:0}
+  const frontier=(id:number)=>points[id].links.filter(i=>points[i].owner==='neutral').length
   for(const [index,{a,b,length}] of links.entries()){
-    const line=land.path(a,b)
-    let choice=length*.5,best=-Infinity
-    for(let i=0;i<13;i++){
-      const s=length*(.20+i*.05)
-      const p=sample(line,s),d=Math.min(...fronts.map(q=>distSq(p,q)))
-      const score=Math.sqrt(d)-Math.abs(s-length*.5)*.084
-      if(score>best){choice=s;best=score}
-    }
-    const {x,z}=sample(line,choice)
-    const anchor={x,z,y:land.island.height(x,z)}
-    fronts.push(anchor)
     for(const side of ['human','alien'] as const){
-      const forward=(points[b].owner!=='human'&&points[a].owner!=='alien')===(side==='human')
-      const from=forward?a:b,point=forward?b:a
       const armour=index%4===0
       const lead=armour?side==='human'?'tank':'skimmer':undefined
-      const margin=Math.min(118,49+index%4*22)
-      const distance=Math.min(length-24,(forward?length-choice:choice)+margin)
-      out.push({wing:'road',side,from,point,distance,anchor,roster:force(side,5,lead)})
+      const trunk=points[a].owner===side&&points[b].owner===side
+      const i=deployed[side]
+      let from:number,point:number,distance:number
+      if(trunk){
+        const outward=frontier(a)<frontier(b)||frontier(a)===frontier(b)&&index%2
+        from=outward?a:b;point=outward?b:a
+        distance=length*(.32+.08*(index%5))
+      }else{
+        deployed[side]++
+        const [start,end]=route(side,i)
+        from=start;point=end
+        const reach=land.path(from,point).at(-1)!.s
+        distance=Math.min(reach*.85,armour?685+i*16:263+Math.floor(i/6)*205+i*6)
+      }
+      out.push({wing:'road',side,from,point,distance,roster:force(side,5,lead)})
     }
   }
   const patrols=(n:number)=>{

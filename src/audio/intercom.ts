@@ -27,6 +27,7 @@ export class Intercom {
   private active?: { out:GainNode, words:AudioBufferSourceNode[], end:number }
 
   constructor(private readonly stage:Stage, private readonly bank:AudioBuffer) {}
+  get speaking(){return !!this.active&&this.stage.ui.context.currentTime<this.active.end}
 
   speak(phrase:PacePhrase, next:PacePhrase|undefined, level:number) {
     const profile=mix[level]

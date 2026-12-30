@@ -117,11 +117,36 @@ function panel(){
   geo.computeVertexNormals()
   return geo
 }
+
+/** Shattered sleepers, a torn exhaust, scorched wheel rims and the
+ * remains of a load bed. The fragments lie below walking cover. */
+function debris(){
+  const b=new Forge(.667)
+  for(let i=0;i<11;i++){
+    const x=1.09*cos(i*7.603),z=1.41*sin(i*7.603)
+    const tilt=.241*sin(i*4.136)
+    b.box([x,.137,z],[.894+.372*cos(i*5.79),.147,.207],
+      i%3?soot:scale,0,[tilt,i*1.613,tilt])
+  }
+  for(const s of [-1,1]){
+    b.box([s*.861,.212,0],[.147,.248,2.788],scale,0,[s*.044,s*.169,.26*s])
+    b.rod([s*.77,.26,-.96],[s*.73,.34,.92],.118,oxidised,.124,7)
+    for(let i=0;i<5;i++){
+      const z=1.128-.566*i
+      b.box([.083,s*.024+.308,z],[1.614,.121,.394],i%3?soot:steel,0,[.48*s,.019*i,.067*s])
+      b.box([.017,.362,z],[.513,.051,.109],coal,0,[.574*s,.143,.1*s])
+    }
+    b.ring([s*1.191,.164,.61*s],.393,.114,rubber,[1.477,.68,s*.32],13)
+    b.rod([s*1.19,.06,.579*s],[1.246*s,.24,.619*s],.288,steel,.31,12)
+  }
+  return b.geometry()
+}
 export class Salvage {
   private mesh=new T.InstancedMesh(panel(),new T.MeshStandardNodeMaterial({
     roughness:.74,metalness:.326,vertexColors:true}),slots)
   private transform=new T.Object3D()
   private bodies:T.InstancedMesh[]=[]
+  private remains?:T.InstancedMesh
   private color=new T.Color()
   private eye=new T.Vector3()
   private ahead=new T.Vector3()
@@ -137,6 +162,14 @@ export class Salvage {
     m.instanceMatrix.setUsage(T.StreamDrawUsage)
     m.instanceColor!.setUsage(T.StreamDrawUsage)
     parent.add(m)
+    if(finish){
+      const burn=this.remains=new T.InstancedMesh(debris(),finish,26)
+      burn.name='Island War • abandoned loads'
+      burn.visible=burn.frustumCulled=burn.matrixAutoUpdate=false
+      burn.receiveShadow=true
+      burn.instanceMatrix.setUsage(T.StreamDrawUsage)
+      parent.add(burn)
+    }
     if(finish)for(const alien of [false,true]){
       const shell=new T.InstancedMesh(remains(alien),finish,24)
       shell.name=alien?'Island War • grounded skimmers':'Island War • broken motor pool'
@@ -151,6 +184,22 @@ export class Salvage {
   clear(){
     this.mesh.count=0;this.mesh.visible=false
     for(const m of this.bodies){m.count=0;m.visible=false}
+    if(this.remains){this.remains.count=0;this.remains.visible=false}
+  }
+  load(f:XYZ&{seed:number;end:number;start:number},time:number){
+    const m=this.remains
+    if(!m||m.count===m.instanceMatrix.count||f.end<0||time>f.end+128)return
+    const d=sqrt(distSq(f,this.eye)+(f.y-this.eye.y)**2)
+    if(d>179)return
+    const size=ease((179-d)/52)*ease((f.end+128-time)/28)*ease(time-f.start)
+    const x=f.x,z=f.z,g=this.island
+    const pitch=Math.atan((g.height(x,z-.7)-g.height(x,z+.7))/1.4)
+    const roll=Math.atan((g.height(x+.7,z)-g.height(x-.7,z))/1.4)
+    const o=this.transform
+    o.rotation.set(pitch,f.seed,roll,'ZXY')
+    o.position.set(x,f.y-.123,z)
+    o.scale.set(size,size,size);o.updateMatrix()
+    m.setMatrixAt(m.count++,o.matrix)
   }
   begin(c:Campaign,camera:T.PerspectiveCamera,tier:number){
     this.clear()
@@ -183,6 +232,19 @@ export class Salvage {
       const r=scale*(.128+.069*cos(seed*1.73))*ease((2.42-age)*2.12)
       this.plate(e.x+span*speed*cos(seed),y,e.z+span*speed*sin(seed),r,.55*r,1.71*r,
         seed+age*12.3,seed*.877+age*13,seed-age*6.79,scales[i%4])
+    }
+  }
+  shrapnel(p:XYZ&{seed:number;size:number},alpha:number){
+    const d=distSq(p,this.eye)+(p.y-this.eye.y)**2
+    if(d>87**2||this.mesh.count>=slots*.73)return
+    const fade=alpha*ease((87-sqrt(d))/24)
+    if(fade<.03)return
+    for(let i=0;i<5;i++){
+      const a=i*2.39+p.seed*6.341,r=p.size*(.43+.263*cos(a*3.434))
+      const x=p.x+cos(a)*r,z=p.z+sin(a)*r
+      const w=fade*(.088+.066*cos(a*1.94))
+      const y=this.island.height(x,z)
+      if(Math.abs(y-p.y)<1.02)this.plate(x,y+.017,z,w,.37*w,w*1.411,.07*sin(a),a*7.38,.13*cos(a),scales[i%4])
     }
   }
   /** Fragments follow the struck face's normal and arc back down.
@@ -243,6 +305,13 @@ export class Salvage {
     }
   }
   draw(){
+    const load=this.remains
+    if(load&&load.count){
+      load.visible=true
+      load.instanceMatrix.clearUpdateRanges()
+      load.instanceMatrix.addUpdateRange(0,load.count*16)
+      load.instanceMatrix.needsUpdate=true
+    }
     for(const m of this.bodies)if(m.count){
       m.visible=true
       m.instanceMatrix.clearUpdateRanges()

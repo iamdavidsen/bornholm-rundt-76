@@ -252,12 +252,15 @@ export function roll(land:Sectors,all:Body[],player:BattlePlayer|undefined,u:Act
 
 /** Short local detours remember a side for long enough to get round a
  * rock, wall or parked vehicle. Avoid jitter from swapping every frame. */
-export function walk(land:Sectors,all:Body[],player:BattlePlayer|undefined,u:Actor,time:number,dt:number,sprint=0){
+export function walk(land:Sectors,all:Body[],player:BattlePlayer|undefined,u:Actor,time:number,dt:number,sprint=0,committed=false){
   const k=kit[u.kind],r=k.radius
   const x=u.toX-u.x,z=u.toZ-u.z,d=Math.sqrt(x*x+z*z)
   const speed=clamp(sprint,k.pace,k.pace*1.52)
-  const moving=u.coverUntil>time&&d<1.05?0:Math.min(speed,d*2.35)
-  const pace=moving*(1-.46*u.crouch)*(u.target!==-2&&d<9?.52:1)
+  // Reach the checked shelter point before braking. Even one metre
+  // short can leave the soldier standing clear of a wall's corner.
+  const shelter=u.coverUntil>time
+  const moving=Math.min(speed,d*(shelter?4.65:2.35))
+  const pace=moving*(1-.46*u.crouch)*(!shelter&&!committed&&u.target!==-2&&d<9?.52:1)
   u.pace+=clamp(pace-u.pace,-dt*14,dt*10)
   if(d<.22||u.pace<.005){u.pace=0;return}
   const divert=u.divertUntil>time
@@ -272,6 +275,9 @@ export function walk(land:Sectors,all:Body[],player:BattlePlayer|undefined,u:Act
     const a=h+side*((i+1)>>1)*TAU/rays
     const sx=Math.sin(a),sz=-Math.cos(a),px=u.x+sx*step,pz=u.z+sz*step
     if(!land.open(px,pz,r)||occupied(all,player,u,px,pz,u.heading))continue
+    // A distant sprint can cover a metre per simulation step. Check
+    // the middle too, especially across a thin gate or a building corner.
+    if(step>.5&&!land.open((u.x+px)*.5,(u.z+pz)*.5,r))continue
     if(i>0){
       const look=Math.max(step,.92-u.blocked)
       if(!land.open(u.x+sx*look,u.z+sz*look,r))continue

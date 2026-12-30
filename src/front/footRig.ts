@@ -12,8 +12,15 @@ export interface Anatomy{
   upper:number; lower:number; width:number;forward:number;right:number;up:number
   dip:number;step:number;ankle:number
 }
-type Motion={
-  time:number,epoch:number,speed:number,carry:number,dt:number
+type Root=Pick<BattleUnit,'x'|'y'|'z'|'epoch'>
+/** Both the planted boot and its image history start over on a jump
+ * between sites, a paused clock, or a fresh life in the same slot. */
+export function continuousPose(a:Root,u:Root,dt:number){
+  return dt>0&&dt<.157&&a.epoch===u.epoch&&
+    (u.x-a.x)**2+(u.y-a.y)**2+(u.z-a.z)**2<(.29+dt*22)**2
+}
+type Motion=Root&{
+  time:number,speed:number,carry:number,dt:number
   left:T.Vector2,right:T.Vector2
 }
 const sides=[-1,1]
@@ -111,11 +118,12 @@ export class FootRig{
   private approach(u:BattleUnit,t:number,low:number,speed:number){
     let a=this.motion.get(u)
     if(!a){
-      a={time:t,epoch:u.epoch,speed,carry:low,dt:0,left:new T.Vector2(),right:new T.Vector2()}
+      a={time:t,epoch:u.epoch,speed,carry:low,dt:0,x:u.x,y:u.y,z:u.z,left:new T.Vector2(),right:new T.Vector2()}
       this.motion.set(u,a)
     }
     const dt=t-a.time
-    a.dt=dt>0&&dt<.157&&a.epoch===u.epoch?dt:0
+    a.dt=continuousPose(a,u,dt)?dt:0
+    a.x=u.x;a.y=u.y;a.z=u.z
     a.time=t;a.epoch=u.epoch
     a.speed=a.dt?a.speed+clamp(speed-a.speed,-dt*20,dt*20):speed
     a.carry=a.dt?a.carry+clamp(low-a.carry,-dt*11,dt*4.4):low

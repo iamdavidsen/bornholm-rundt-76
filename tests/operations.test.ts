@@ -270,7 +270,7 @@ test('empty Q brings help here even if a town is on the skyline, while the map c
     const c=newBattle()
     c.deploy({side,ride:'foot',point:6,kit:'line'})
     const p=c.p
-    const far=c.war.points[side==='human'?10:0]
+    const far=c.war.points[side==='human'?12:0]
     assert.ok(distSq(p,far)>2000**2)
     p.heading=p.aimHeading=Math.atan2(far.x-p.x,p.z-far.z)
     p.aimPitch=.18
@@ -280,7 +280,8 @@ test('empty Q brings help here even if a town is on the skyline, while the map c
     assert.notEqual(c.order?.id,far.id)
     assert.ok(c.nextCommand>0)
     assert.ok(c.command(far.id),'a deliberate map order can replace a quick call while paused')
-    assert.equal(c.war.command?.point,far.id)
+    assert.equal(c.war.command?.goal,far.id)
+    assert.equal(c.war.command?.point,side==='human'?7:5)
     assert.equal(c.war.command?.mode,'advance')
   }
 })

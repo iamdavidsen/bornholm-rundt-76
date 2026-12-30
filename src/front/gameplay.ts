@@ -4,6 +4,8 @@ import type {Island} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
 import {Car,FIXED_DT} from '../drive/physics'
 import {Battle} from './battle'
+import {BattleHistory} from './history'
+import {district,linked,openTo} from './lines'
 import {LastShot} from './lastShot'
 import {level,opposition} from './opposition'
 import {Airbridge,transportId,transportName} from './airbridge'
@@ -12,7 +14,7 @@ import {approachSeconds,cargoIssue,deliverySite,occupied,turnaround,type Deliver
 import {sample} from '../race/line'
 import {AirSupport} from './support'
 import type {BattleEvent,BattlePoint,BattlePose,BattleUnit,Ride,Side,UnitKind} from './battleTypes'
-import {armour,flying,fronts,look,range,title,type Kit,type Orders} from './sides'
+import {armour,enemy,flying,fronts,look,range,title,type Kit,type Orders} from './sides'
 import {Ballistics,spotContact,target,type Weapon} from './ballistics'
 import {Arsenal,Turret,arms} from './arsenal'
 import {Operator} from './operator'
@@ -37,6 +39,7 @@ export const initialPlan=():Deployment=>({side:'human',kit:'line',ride:'foot'})
 export interface Award {text:string;points:number;time:number;count:number}
 export interface Package extends XYZ {id:number;born:number;med:boolean}
 export interface Spot extends XYZ {target:number;epoch:number;end:number;name:string}
+const captionDuration=2.55
 export const unitNames:Record<UnitKind,string>={
   rifle:'Ranger',heavy:'Vanguard',drone:'Scout',hunter:'Hunter',brute:'Sentinel',
   tank:title.tank,aa:title.aa,skimmer:title.skimmer
@@ -62,6 +65,7 @@ export class Campaign {
   private seats=new Map<number,{epoch:number,time:number,gun:Turret}>()
   private seatReady=0
   readonly war:Battle
+  readonly history:BattleHistory
   readonly road:Transport
   readonly support:AirSupport
   readonly air:Sortie
@@ -80,6 +84,9 @@ export class Campaign {
   private nextSupply=0
   private nextOrder=0
   private followingCommand=false
+  private insertionRoad?:number
+  district?:BattlePoint
+  crossedAt=-20
   private critical=-10
   private flashId=-1
   private battleStarted=false
@@ -103,6 +110,7 @@ export class Campaign {
   damageCause=''
   caption=''
   captionAt=-10
+  private orderAt=-10
   landing?:Touchdown
   objective?:BattlePoint
   order?:BattlePoint
@@ -115,6 +123,7 @@ export class Campaign {
   constructor(readonly island:Island,readonly roads:Network,readonly walls:Obstacles,
     readonly car:Car=new Car(),readonly seed=76){
     this.war=new Battle(island,roads,walls,seed)
+    this.history=new BattleHistory(this.war)
     this.air=new Sortie(island)
     this.apron=new Apron(this.air,this.war,walls)
     this.support=new AirSupport(this.war,this.air)
@@ -137,7 +146,7 @@ export class Campaign {
     }
     return {version:1,seed:this.seed,plan:this.plan,totals:structuredClone(this.totals),
       nextDelivery:{...this.nextDelivery},nextSupport:this.support.checkpoint(),
-      victorySeen:this.victorySeen,battle:save}
+      victorySeen:this.victorySeen,battle:save,history:this.history.snapshot()}
   }
   restore(data:unknown){
     if(this.started)return false
@@ -157,6 +166,7 @@ export class Campaign {
       }))return false
     }
     if(!this.war.restore(a.battle))return false
+    this.history.restore(a.history)
     for(const t of ['human','alien'] as const){
       for(const k of Object.keys(stats()) as (keyof ReturnType<typeof stats>)[])this.totals[t][k]=a.totals[t][k]
     }
@@ -216,7 +226,21 @@ export class Campaign {
     const u=this.war.units[id]
     return u?unitNames[u.kind]:'Unknown'
   }
-  say(text:string){this.caption=text;this.captionAt=this.time}
+  /** Answer direct actions immediately. A nearby assault merits the
+   * full banner too, but yields to a new route. Automatic pickups and
+   * distant reports can arrive on the same tick as either of them. */
+  say(text:string,kind:'action'|'order'|'report'|'routine'='action'){
+    if((kind==='routine'||kind==='report')&&this.time-this.orderAt<captionDuration)return
+    if(kind==='order'||kind==='report')this.orderAt=this.time
+    this.caption=text;this.captionAt=this.time
+  }
+  get announcement(){return this.time-this.captionAt<captionDuration?this.caption:''}
+  get promoted(){
+    // A promotion earned at the flag follows the next objective.
+    if(this.lastRank<this.orderAt)return false
+    const show=Math.max(this.lastRank,this.orderAt+captionDuration)
+    return this.time>=show&&this.time-show<2.8
+  }
   private award(text:string,points:number){
     const rank=this.rank
     this.stats.points+=points
@@ -238,7 +262,7 @@ export class Campaign {
     const ride=selected.includes(plan.ride)?plan.ride:'foot'
     const spawn=war.spawn(side,plan.point)
     this.team=side
-    this.lastDeploy={...plan,ride}
+    this.lastDeploy={...plan,ride,point:plan.point===undefined?undefined:spawn.point}
     this.battleStarted=true
     this.lives++
     p.deploy(side,plan.kit,spawn)
@@ -255,25 +279,32 @@ export class Campaign {
     this.lastShot.clear()
     this.nextSupply=this.nextScan=this.nextOrder=this.nextLanding=0
     this.landing=this.dispatch=undefined
-    this.lastKill=this.lastHit=this.lastSupply=this.lastRank=this.lastCapture=this.critical=this.captionAt=-10
+    this.lastKill=this.lastHit=this.lastSupply=this.lastRank=this.lastCapture=this.critical=this.captionAt=this.orderAt=-10
     this.died=-10
     this.healing=0
     this.eventId=war.events.at(-1)?.id??0
     this.firstPerson=false
     const goal=war.points[spawn.point]
-    const interest=this.frontFor(p,goal)
+    const crossing=war.crossings.find(q=>q.id===spawn.crossing)
+    this.insertionRoad=crossing?.key
+    this.district=undefined
+    this.crossedAt=-20
+    const interest=crossing?war.points[crossing.source[enemy(side)]]:this.frontFor({...goal,side},goal)
     // Choosing another active post sends the player there. The squad can
     // finish its earlier mission independently. An automatic deployment
     // still follows that mission, including after loading a checkpoint.
-    const local=plan.point===goal.id&&interest===goal
+    const local=plan.point!==undefined
     const assignment=war.command
-    this.followingCommand=!!assignment&&assignment.point>=0&&(!local||assignment.point===goal.id)
-    this.order=interest
-    const toward=this.facing(spawn,interest)
+    const priority=war.priority(side)
+    const samePost=crossing?crossing===war.orderedRelay(side):
+      (goal.owner!==side||goal.contested)&&(priority?.id??assignment?.point)===goal.id
+    this.followingCommand=!!(priority||assignment&&assignment.point>=0)&&(!local||samePost)
+    this.order=this.followingCommand&&priority?priority:interest.base&&interest.base!==side?this.frontFor(p,goal):interest
+    const toward=this.facing(spawn,crossing??this.order)
     const face=ride==='foot'&&!plan.airdrop?this.approach(spawn,toward):toward
     spawn.heading=p.heading=p.aimHeading=face
     if(flying(ride)){
-      air.deploy(p,spawn,plan.entry??(side==='alien'?'portal':'front'))
+      air.deploy(p,spawn,plan.entry??(side==='alien'?'portal':'front'),war)
     }else{
       air.release()
       if(ride==='car'||armour(ride)){
@@ -281,7 +312,7 @@ export class Campaign {
         if(at){
           if(ride==='car'){road.park(at,side);road.boardCar(p)}
           else{
-            const heading=this.facing(at,interest)
+            const heading=this.facing(at,crossing??this.order)
             const u=war.spawnVehicle(ride,side,at)
             // Start looking down the same gap the tracks are in. The
             // turret can rotate independently as soon as the player aims.
@@ -298,7 +329,7 @@ export class Campaign {
         const bay=road.bay(war,spawn,'car',side,true,path)
         if(bay)road.park(bay,side)
         this.stageArmour(spawn,path)
-        if(plan.airdrop&&ride==='foot')p.drop(this.island,face)
+        if(plan.airdrop&&ride==='foot')p.drop(this.island,face,war)
       }
       if(air.mode!==2||this.lives===1)air.reset(p,2)
       else air.stepSky(war,p,0)
@@ -320,6 +351,7 @@ export class Campaign {
     const {p}=this
     if(!this.alive||!this.onFoot||p.airborne||p.swim||p.glide)return 'Request a drop while standing on land'
     if(onDeck(p.x,p.z))return 'Flight deck reserved for aircraft'
+    if(!this.war.inRange(p.side,p))return 'No supply route • reconnect to headquarters'
     if(this.dispatch&&this.time<this.dispatch.eta)return 'Transport already inbound'
     if(this.deliveryWait>0)return 'Next vehicle in '+Math.ceil(this.deliveryWait)+' s'
     return cargoIssue(this.road,p,p.side,kind)
@@ -330,6 +362,7 @@ export class Campaign {
     if(error)return error
     const at=deliverySite(road,war,p,kind)
     if(!at)return 'No clear drop zone ahead. Face a road or open ground.'
+    if(!war.inRange(p.side,at))return 'Landing zone beyond the supply line'
     this.dispatch={...at,id:++this.serial,side:p.side,kind,born:this.time,eta:this.time+approachSeconds,landed:false,resolved:false}
     this.say(title[kind]+' inbound')
     return ''
@@ -340,6 +373,10 @@ export class Campaign {
     if(this.time>=d.eta+4){this.dispatch=undefined;return}
     if(!d.resolved&&this.time>=d.eta){
       d.resolved=true
+      if(!war.inRange(d.side,d)){
+        this.say('Transport recalled • supply line lost')
+        return
+      }
       if(!p.living||p.ride!=='foot'||occupied(d,d.kind,road,war,p)){
         this.say('Drop waved off • landing zone blocked')
         return
@@ -380,13 +417,19 @@ export class Campaign {
     return angle(best)
   }
   private facing(spawn:BattlePose,goal:BattlePoint){
-    let h=Math.atan2(goal.x-spawn.x,spawn.z-goal.z),best=145**2
+    const axis=Math.atan2(goal.x-spawn.x,spawn.z-goal.z)
+    const forward=goal.owner==='neutral'||'source' in goal
+    let h=axis,best=145**2
     for(const u of this.war.units){
       if(u.side===this.p.side||parked(u))continue
       const d=distSq(spawn,u)
       if(d<best){
+        const bearing=Math.atan2(u.x-spawn.x,spawn.z-u.z)
+        // Do not turn a new arrival around to face distant gunfire
+        // behind their own column. An immediate threat still takes priority.
+        if(forward&&d>36**2&&Math.cos(bearing-axis)<.83)continue
         const hit=this.war.trace({x:spawn.x,y:spawn.y+1.6,z:spawn.z},{x:u.x,y:u.y+1.32,z:u.z})
-        if(!hit||hit.target===u.id){h=Math.atan2(u.x-spawn.x,spawn.z-u.z);best=d}
+        if(!hit||hit.target===u.id){h=bearing;best=d}
       }
     }
     // At a wooded approach the direct heading to the point may lead
@@ -397,22 +440,30 @@ export class Campaign {
       const sign=Math.cos(now.heading-h)>=0?1:-1
       const lane=sample(road.road.line,clamp(road.s+sign*24,0,road.road.length))
       const face=Math.atan2(lane.x-spawn.x,spawn.z-lane.z)
-      if(road.distance<15&&Math.cos(face-h)>.41&&distSq(lane,spawn)>12**2)h=angle(h+.89*angle(face-h))
+      if(road.distance<15&&Math.cos(face-h)>.41&&(!forward||Math.cos(face-axis)>.88)&&distSq(lane,spawn)>12**2)h=angle(h+.89*angle(face-h))
     }
     return h
   }
   /** From a rear sector the next fight can be kilometres away. Share the
    * objective selection with the map without moving or spawning the player. */
   frontFor(p:Pick<Operator,'side'|'x'|'z'>,goal?:BattlePoint){
-    if(goal&&(goal.owner!==p.side||goal.contested))return goal
+    const {war}=this
+    if(goal&&goal.id>=war.points.length)goal=undefined
+    if(goal&&!openTo(goal,p.side)){
+      const recover=war.lines.next(p.side,goal.id)
+      if(recover)return recover
+    }
+    if(goal&&!goal.base&&(goal.owner!==p.side||goal.contested))return goal
     const push=this.war.offensive
     if(push){
       const q=this.war.points[push.point]
-      if(distSq(p,q)<550**2)return q
+      if(openTo(q,p.side)&&distSq(p,q)<550**2)return q
     }
-    let best=Infinity,at=goal??this.war.points[6]
+    const near=goal??district(war.points,p)
+    let best=Infinity,at=near
     for(const q of this.war.points){
-      const d=distSq(p,q)*(q.contested?.55:1)
+      if(q.base||!openTo(q,p.side))continue
+      const d=distSq(p,q)*(q.contested?.55:1)*(near.links.includes(q.id)?.52:1)
       if(d<best&&(q.contested||q.owner!==p.side)){best=d;at=q}
     }
     return at
@@ -497,15 +548,49 @@ export class Campaign {
     this.cut++
   }
 
+  /** A road order resolves to the next sector as the column takes the
+   * transmitter. Keep the underlying strategic destination intact. */
+  get waypoint(){
+    const {p,war}=this
+    // Pilots can also cover a selected transmitter. The order ends
+    // there if the opposite end is a permanent enemy headquarters.
+    const marked=this.followingCommand&&war.orderedRelay(p.side)
+    if(marked&&(marked.owner!==p.side||marked.contested||war.points[marked.source[enemy(p.side)]].base))return marked
+    if(!flying(p.ride)){
+      for(const q of war.crossings){
+        if(q.owner===p.side&&!q.contested)continue
+        if(this.insertionRoad===q.key||!this.followingCommand&&distSq(p,q)<170**2)return q
+      }
+    }
+    return this.order
+  }
   private scan(){
     const {p,war}=this
-    this.objective=war.points.find(q=>distSq(p,q)<=q.radius**2&&p.y-q.y<26)
+    const area=district(war.points,p)
+    // The sea outside the coast is not a land sector. A small crossing
+    // margin also keeps a driver on the road from flickering between towns.
+    if(this.island.height(p.x,p.z)<this.island.waterline(p.x,p.z)-.8)this.district=undefined
+    else if(!this.district||this.district!==area&&Math.sqrt(distSq(p,area))+13<Math.sqrt(distSq(p,this.district))){
+      this.district=area;this.crossedAt=this.time
+    }
+    this.objective=war.points.find(q=>distSq(p,q)<=q.radius**2&&p.y-q.y<26)??
+      war.crossings.find(q=>distSq(p,q)<=q.radius**2&&Math.abs(p.y-q.y)<19)
     this.near=this.onFoot&&!p.glide?this.apron.near(p,this.road.closest(p,war)):undefined
+    if(this.insertionRoad!==undefined&&!war.crossings.some(q=>q.key===this.insertionRoad&&
+        (q.owner!==p.side||q.contested)&&(p.glide||distSq(p,q)<310**2)))this.insertionRoad=undefined
     this.contact=bulletin(war,p)
+    const priority=this.followingCommand&&war.priority(p.side)
     const assignment=this.followingCommand&&war.command
-    if(assignment&&assignment.side===p.side&&assignment.point>=0&&assignment.until>this.time)
+    if(priority){
+      // Losing an approach can block an assault without cutting off
+      // any owned sector, so the global cutoff count can still be zero.
+      if(this.order&&priority!==this.order&&!openTo(this.order,p.side))
+        this.say('Supply lost • Retake '+priority.label+' '+priority.name,'order')
+      this.order=priority
+    }
+    else if(assignment&&assignment.side===p.side&&assignment.point>=0&&assignment.until>this.time&&openTo(war.points[assignment.point],p.side))
       this.order=war.points[assignment.point]
-    else if(this.followingCommand||!this.order||this.order.owner===p.side&&!this.order.contested||
+    else if(this.followingCommand||!this.order||!openTo(this.order,p.side)||this.order.owner===p.side&&!this.order.contested||
         war.offensive&&distSq(p,war.points[war.offensive.point])<380**2){
       // Re-evaluate the local fight once when the order times out or the
       // assigned squad falls, even if its old target is still hostile.
@@ -513,6 +598,11 @@ export class Campaign {
       this.order=this.frontFor(p,this.objective)
     }
     this.nextScan=this.time+.104
+  }
+  private cutMessage(point:BattlePoint,attacker:Side){
+    const link=this.war.lines.next(attacker,point.id)
+    return this.p.side!==attacker?point.name+' • Enemy assault cut off':
+      link?'Supply lost • Retake '+link.label+' '+link.name:point.name+' • Supply lost'
   }
   private readEvents(){
     const {p,war}=this
@@ -522,22 +612,40 @@ export class Campaign {
     for(;i<war.events.length;i++){
       const e=war.events[i]
       this.eventId=e.id
+      this.history.record(e)
       if(e.kind==='explosion')shock(war.sight,e,e.size)
+      if(e.kind==='control'&&this.time-this.orderAt>1)this.say(e.side===p.side?
+        'Hold nine sectors for 90s to win':'Break their hold • cut a supply road','order')
+      if(e.kind==='broken'&&this.time-this.orderAt>1)this.say(e.side===p.side?'Hold broken • the island is still in play':
+        'Hold lost • reconnect nine sectors','order')
+      if(e.kind==='secured'&&e.side===p.side)this.say(war.points[e.point].name+' • Objective complete','order')
+      if(e.kind==='relay'){
+        if(e.source===-1)this.award('Forward relay secured',225)
+        const road=war.orderedRelay(p.side)
+        const ordered=road&&distSq(road,e)<1
+        if(ordered||distSq(p,e)<460**2)this.say(e.side!==p.side?'Enemy controls the relay':
+          e.weapon==='column'?'Relay online • armour inbound':'Relay secured',ordered||e.source===-1?'order':'routine')
+      }
       if(e.kind==='attack'){
         const point=war.points[e.point]
         if(distSq(p,point)<700**2||point===this.order)
-          this.say(point.name+(e.side===p.side?' • Assault force inbound':' • Enemy counterattack'))
+          this.say(point.name+(e.side===p.side?' • Assault force inbound':' • Enemy counterattack'),'report')
       }
       if(e.kind==='stalemate'||e.kind==='rally'){
         const point=war.points[e.point]
         if(distSq(p,point)<540**2||point===this.order)
-          this.say(point.name+(e.kind==='stalemate'?' • Assault stalled':' • Reinforcements inbound'))
+          this.say(e.weapon==='cutoff'?this.cutMessage(point,e.side):point.name+(e.kind==='stalemate'?' • Assault stalled':' • Reinforcements inbound'),
+            e.weapon==='cutoff'?'order':'routine')
       }
       if(e.kind==='defence'||e.kind==='breakthrough'){
         const point=war.points[e.point]
         if(e.source===-1)this.award(e.kind==='defence'?'Counterattack repelled':'Breakthrough',400)
-        if(distSq(p,point)<700**2||point===this.order)
-          this.say(point.name+(e.kind==='defence'?' • Line held':' • Line breached'))
+        if(distSq(p,point)<700**2||point===this.order){
+          const held=e.kind==='defence'
+          const result=e.side===p.side?(held?'Line held':'Breakthrough'):(held?'Enemy held the line':'Enemy breakthrough')
+          this.say(e.weapon==='cutoff'?this.cutMessage(point,enemy(e.side)):point.name+' • '+result,
+            e.weapon==='cutoff'?'order':'routine')
+        }
       }
       if(e.kind==='capture'||e.kind==='neutral'){
         const point=war.points[e.point]
@@ -545,9 +653,23 @@ export class Campaign {
           this.lastCapture=e.time
           if(e.kind==='capture'){this.stats.captures++;this.award('Sector secured',300)}
           else this.award('Sector neutralised',100)
-          this.say(point.name+' • '+(e.kind==='capture'?'secured':'neutralised'))
+          if(e.cut)this.award('Supply line cut',150*e.cut)
+          if(e.restored)this.award('Supply restored',150*e.restored)
           this.nextSupply=0
-        }else if(point===this.order||point===this.objective)this.say(point.name+' • '+(e.kind==='neutral'?'neutral':e.side===p.side?'secured':'lost'))
+        }
+        const local=e.source===-1||point===this.order||point===this.objective
+        const next=e.kind==='capture'&&e.side===p.side&&point===this.order&&this.followingCommand&&war.priority(p.side)
+        const n=e.cut||e.restored
+        if(next&&next!==point){
+          const state=e.restored?' reconnected':' secured'
+          this.say(point.name+state+' • Push '+next.label+' '+next.name,'order')
+        }else if(n){
+          const team=(e.side===p.side)===!!e.restored?'Allied':'Enemy'
+          this.say(point.label+' • '+team+' supply '+(e.cut?'cut':'restored')+' · '+n+(n===1?' sector':' sectors'),local?'order':'routine')
+        }else if(local){
+          const result=e.kind==='neutral'?e.source===-1?'neutralised':'neutral':e.side===p.side?'secured':'lost'
+          this.say(point.name+' • '+result,'order')
+        }
       }
       if(e.kind==='impact'&&e.source===-1&&e.size>1.2)this.flashId=e.id
       if(e.kind==='hit'){
@@ -597,11 +719,11 @@ export class Campaign {
   }
   private resupply(dt:number){
     const {p,objective:q,weapons:w}=this
-    const safe=q&&q.owner===p.side&&!q.contested
+    const safe=q&&linked(q,p.side)&&!q.contested
     if(safe&&this.time>=this.nextSupply){
       if(w.supply(false)){
         this.lastSupply=this.time
-        this.say('Ammunition replenished')
+        this.say('Ammunition replenished','routine')
       }
       this.nextSupply=this.time+6.25
     }
@@ -618,8 +740,8 @@ export class Campaign {
       if(pack.med&&p.hp<p.maxHp){
         p.hp=Math.min(p.maxHp,p.hp+43)
         w.actions.push({kind:'pickup',weapon:w.weapon})
-        this.say('First aid')
-      }else if(w.supply(true))this.say('Ammunition recovered')
+        this.say('First aid','routine')
+      }else if(w.supply(true))this.say('Ammunition recovered','routine')
       else continue
       this.lastSupply=this.time
       this.supplies.splice(i,1)
@@ -628,19 +750,33 @@ export class Campaign {
   get healingNow(){return this.time<this.healing}
   command(point?:number){
     if(!this.alive)return false
-    const q=point===undefined?undefined:this.war.points[point]
+    const q=point===undefined?undefined:this.war.post(point)
+    const side=this.p.side
+    if(q?.base&&q.base!==side){this.say('Enemy headquarters • cannot be taken');return false}
     const squad=this.war.order(q?.id)
-    this.followingCommand=!!squad&&!!q
-    this.order=q??this.frontFor(this.p,this.objective)
-    const intent=q?q.owner===this.p.side?'defend ':'advance to ':this.war.squadLift?'reinforcements inbound':'regroup'
-    this.say(squad?squad.name+' • '+intent+(q?.name??''):q?'Marked '+q.name:'No squad in range')
-    this.nextOrder=this.time+(squad?2.45:.43)
-    return !!squad
+    const next=q&&this.war.priority(side)
+    this.insertionRoad=undefined
+    this.followingCommand=!!next
+    this.order=next??this.frontFor(this.p,this.objective)
+    let message=this.war.squadLift?'Reinforcements inbound':'Regroup'
+    if(q&&next){
+      const target='source' in q&&this.waypoint===q?q:next
+      const name='source' in target?target.name:target.label+' '+target.name
+      const onward=next!==q&&!('source' in q)?' → '+q.label:''
+      message=(target.owner===side?'Defend ':'Push ')+name+onward
+    }
+    if(squad)message=squad.name+' • '+message
+    const help=this.war.reliefFlight
+    if(help)message+=' • Relief in '+Math.ceil(help.eta-this.time)+'s'
+    if(!squad&&!next)message=this.war.inRange(side,this.p)?'No squad in range':'No supply route'
+    this.say(message,'order')
+    this.nextOrder=this.time+(squad||next?2.45:.43)
+    return !!(squad||next)
   }
   /** Only the nearby, marked sector can be reinforced by a quick
    * order. A different destination needs a deliberate map selection. */
   get quickPost(){
-    const q=this.order,p=this.p
+    const q=this.waypoint,p=this.p
     if(!q||q===this.objective||p.ads>=.28||distSq(p,q)>=220**2)return
     const at=this.centre,dir=this.aim
     const x=q.x-at.x,y=q.y+4-at.y,z=q.z-at.z

@@ -76,8 +76,20 @@ function garland(){
   return {geometry,material,shadow:false}
 }
 
+const festoonName='Rundt • festoon'
+
+/** Scatter controls individual reads of mesh.visible. Preserve its
+ * normal culling and cover the single shared string-light material. */
+export function coverFestoons(scene:T.Scene){
+  const mesh=scene.getObjectByName(festoonName) as T.InstancedMesh<T.BufferGeometry,T.Material>|undefined
+  if(!mesh)return
+  const material=mesh.material,visible=material.visible
+  material.visible=false
+  return ()=>{material.visible=visible}
+}
+
 export function stringLights(scatter:Scatter){
-  const model=scatter.model('Rundt • festoon',[garland()],136,21,24)
+  const model=scatter.model(festoonName,[garland()],136,21,24)
   for(const [x,y,z,u,v,w] of wires){
     const along=new T.Vector3((u-x)/span,(v-y)/span,(w-z)/span)
     const up=new T.Vector3(0,1,0)

@@ -55,9 +55,10 @@ export function mission(war:BattleView,side:Side){
   const a=war.offensive
   if(!a)return
   const q=war.points[a.point]
+  if(q.attackable&&!q.attackable[a.side])return
   const inbound=war.time<a.eta
-  const hold=q.owner===a.side&&war.time>=a.eta
-  const action=side===a.side?hold?'Secure':'Attack':hold?'Retake':'Defend'
+  const hold=q.owner===a.side&&q.supplied!==false&&!inbound
+  const action=side===a.side?hold?'Secure':'Attack':q.attackable&&!q.attackable[side]?'Reconnect':hold?'Retake':'Defend'
   const seconds=hold?4-a.held:(inbound?a.eta:a.until)-war.time
   const clock=Math.max(1,Math.ceil(seconds))+'s'
   return {q,action,inbound,hold,clock,side:a.side,overtime:hold&&war.time>=a.until,plan:a.plan}

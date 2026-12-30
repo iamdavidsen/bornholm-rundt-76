@@ -8,18 +8,21 @@ import type {Campaign} from './gameplay'
 import type {BattleEvent,BattlePoint,BattleUnit} from './battleTypes'
 import {Salvage} from './salvage'
 import {SurfaceHits} from './impact'
+import {Battlefield} from './battlefield'
 
 const {sin,cos,sqrt,min,max}=Math
 type Tone=readonly [number,number,number]
 const ash=[.105,.105,.113] as const,oil=[.074,.070,.068] as const
 const haze=[.27,.242,.21] as const,soil=[.41,.319,.206] as const
 const chalk=[.46,.443,.403] as const,sea=[.97,1.12,1.21] as const
-const capacity=896
+const highAsh=[.191,.185,.179] as const
+const amber=[1.46,.337,.039] as const
+const capacity=1280
 class Puff {
   x=0;y=0;z=0
   w=0;h=0;roll=0
   tile=0;depth=0
-  alpha=0;power=0;floor=0
+  alpha=0;power=0;floor=0;warmth=0
   tint:Tone=ash
 }
 const backToFront=(a:Puff,b:Puff)=>b.depth-a.depth
@@ -44,7 +47,9 @@ class Billows {
   constructor(parent:T.Group){
     const map=new T.TextureLoader().load('./front/ash.webp')
     map.flipY=false
-    const mat=new T.MeshBasicNodeMaterial()
+    // The survey fog closes at the ground tile budget. Elevated smoke
+    // uses the longer optical path in column() and diffuses into the sky.
+    const mat=new T.MeshBasicNodeMaterial({fog:false})
     const fog=texture(map),lamp=attribute('sunward','vec4'),ink=attribute('ink','vec4')
     const scatter=dot(fog.rgb.sub(.5),lamp.xyz).add(.092).max(0)
     const smoke=ink.rgb.mul(fog.b.mul(.32).add(.11).add(scatter.mul(3.21)))
@@ -67,7 +72,7 @@ class Billows {
     this.day=day
     this.active.length=0
   }
-  add(tile:number,x:number,y:number,z:number,w:number,h:number,angle:number,tint:Tone,alpha:number,power=this.day,fire=false,floor=-1e4){
+  add(tile:number,x:number,y:number,z:number,w:number,h:number,angle:number,tint:Tone,alpha:number,power=this.day,fire=false,floor=-1e4,warmth=0){
     if(alpha<.016||this.active.length>=capacity)return
     const u=x-this.eye.x,v=y-this.eye.y,l=z-this.eye.z
     const depth=u*this.ahead.x+v*this.ahead.y+l*this.ahead.z
@@ -82,7 +87,7 @@ class Billows {
     const p=this.pool[this.active.length]
     this.active.push(p)
     p.x=x;p.y=y;p.z=z;p.depth=depth;p.tile=fire?8+(tile&15):tile&7
-    p.w=w;p.h=h;p.roll=angle;p.tint=tint;p.alpha=density;p.power=power;p.floor=floor
+    p.w=w;p.h=h;p.roll=angle;p.tint=tint;p.alpha=density;p.power=power;p.floor=floor;p.warmth=warmth
   }
   draw(){
     const n=this.active.length,q=this.quads
@@ -95,7 +100,7 @@ class Billows {
       const ax=(u.x*c+v.x*s)*p.w,ay=(u.y*c+v.y*s)*p.w,az=(u.z*c+v.z*s)*p.w
       const bx=(u.x*s-v.x*c)*p.h,by=(u.y*s-v.y*c)*p.h,bz=(u.z*s-v.z*c)*p.h
       const x=p.x,y=p.y,z=p.z,a=((p.tile&3)+.011)*.25,b=((p.tile>>2)+.011)/6
-      const r=p.tint[0]*p.power,g=p.tint[1]*p.power,d=p.tint[2]*p.power
+      const r=p.tint[0]*p.power+p.warmth,g=p.tint[1]*p.power+.26*p.warmth,d=p.tint[2]*p.power+.06*p.warmth
       const j=i*9
       q.vertex(j,x-ax-bx,y-ay-by,z-az-bz,a,b,r,g,d,p.alpha)
       q.vertex(j+9,x+ax-bx,y+ay-by,z+az-bz,a+.2445,b,r,g,d,p.alpha)
@@ -118,6 +123,10 @@ class Billows {
 }
 
 interface Source extends XYZ {seed:number;start:number;end:number;size:number}
+export interface Hotspot extends Source {
+  sector:number;heat:number;outer:boolean
+  isolation?:number;relief?:number
+}
 interface Skirmish extends Source {charged:number;last:number;human:number;alien:number}
 interface Wreck extends Source {unit:number;heading:number;pitch:number;roll:number;alien:boolean}
 interface Damage extends XYZ {at:number;velocity:number;size:number;seed:number}
@@ -131,8 +140,9 @@ export class BattleSmoke {
   private cloud:Billows
   private scrap:Salvage
   private hits:SurfaceHits
+  private ground:Battlefield
   private ahead=new T.Vector3()
-  readonly fronts:Source[]=[]
+  readonly fronts:Hotspot[]=[]
   private roads:Skirmish[]=[]
   readonly wrecks:Wreck[]=[]
   private damaged:Damage[]=Array.from({length:traceCount},()=>({x:0,y:0,z:0,at:-10,velocity:0,size:0,seed:0}))
@@ -145,22 +155,39 @@ export class BattleSmoke {
   private reach=900
   private vertical=0
   private tilt=0
+  private rain=0
+  private veil=1
   constructor(parent:T.Group,finish?:T.Material){
     this.cloud=new Billows(parent)
     this.scrap=new Salvage(parent,finish)
     this.hits=new SurfaceHits(parent)
+    this.ground=new Battlefield(parent)
   }
   clear(){
     this.cloud.quads.commit(0)
     this.scrap.clear()
     this.hits.clear()
+    this.ground.clear()
     this.fronts.length=this.roads.length=this.wrecks.length=this.cursor=0
     this.next=this.service=-1
     for(const p of this.damaged)p.at=-10
   }
-  /** One column remains anchored outside the capture circle's centre.
-   * It flares up only while both teams are present on the approach.
-   * Never seed virtual shots, impact events or units. */
+  /** One or two dry shoulders outside the road. Assign wind and roll
+   * phases per source, so adjacent fires do not move in unison. */
+  private site(c:Campaign,p:BattlePoint,outer:boolean){
+    const seed=p.id*57+(outer?37:23),rng=random(seed)
+    for(let n=0;n<64;n++){
+      const a=rng()*TAU,d=p.radius*((outer?1.18:.316)+rng()*(outer?1.06:.45))
+      const x=p.x+d*cos(a),z=p.z+d*sin(a),y=c.island.height(x,z)
+      if(y<c.island.waterline(x,z)+.47||c.island.shoulder(x,z)<3.47||c.walls.at(x,z,2.52))continue
+      if(Math.abs(y-c.island.height(x+2,z))+Math.abs(y-c.island.height(x,z+2))>.57)continue
+      this.fronts.push({x,y,z,seed,start:-100,end:-100,heat:0,sector:p.id,outer,size:(outer?.612:.941)+.361*rng()})
+      return
+    }
+  }
+  /** The main line burns at the approach to a contested point. Flame
+   * tails off after a capture, leaving smoke visible on a second sortie.
+   * The second column marks an assault or a linked front, never a shot. */
   private front(c:Campaign,p:BattlePoint){
     const r=p.radius
     let humans=0,aliens=0
@@ -169,29 +196,41 @@ export class BattleSmoke {
       if(u.side==='human')humans++;else aliens++
       if(humans&&aliens)break
     }
-    let fire=this.fronts[p.id]
-    if(!fire){
-      const seed=p.id*57+23
-      const rng=random(seed)
-      let x=p.x,y=p.y,z=p.z
-      for(let n=0;n<16;n++){
-        const a=rng()*TAU,d=r*(.198+rng()*.26)
-        const X=p.x+d*cos(a),Z=p.z+d*sin(a),Y=c.island.height(X,Z)
-        if(Y<c.island.waterline(X,Z)+.27||c.island.shoulder(X,Z)<2.8)continue
-        x=X;y=Y;z=Z
-        if(!c.walls.at(x,z,1.4))break
-      }
-      fire=this.fronts[p.id]={x,y,z,seed,start:-100,end:-100,size:.96+.41*rng()}
+    if(this.service<0){
+      this.site(c,p,false)
+      this.site(c,p,true)
     }
-    if(!p.contested&&(!humans||!aliens))return
-    if(fire.end<this.time-14)fire.start=this.service<0?this.time-17:this.time
-    fire.end=this.time+6.1
+    const opposed=p.contested||!!(humans&&aliens)
+    const linked=p.attackable?.human&&p.attackable.alien
+    const push=c.war.offensive
+    const assault=push?.point===p.id&&this.time>=push.eta-3
+    const residual=p.changedAt?ease((86-this.time+p.changedAt)/79):0
+    for(const f of this.fronts)if(f.sector===p.id){
+      // Mark the approach for a relief flight. The outer shoulder is
+      // already checked for open, dry ground away from the carriageway.
+      if(f.outer){
+        if(p.owner!=='neutral'&&p.supplied===false){
+          if(f.isolation===undefined||f.relief!==undefined)
+            f.isolation=this.service<0?this.time-13:this.time
+          f.relief=undefined
+        }else if(f.isolation!==undefined&&f.relief===undefined)f.relief=this.time
+      }
+      const strength=f.outer?assault?1:linked&&opposed?.8:residual*.31:
+        opposed||assault?1:linked?.629:residual*.718
+      if(strength<.051)continue
+      if(f.end<this.time-14){
+        f.start=this.service<0?this.time-19:this.time
+        f.heat=strength
+      }else f.heat+=(strength-f.heat)*.162
+      f.end=this.time+6.1
+    }
   }
   /** Group nearby ground impacts independently of flags or planned
    * routes. A column can follow a moving battle down a road. Lone
    * bullets, unopposed fire and aircraft high overhead cannot start one. */
   observe(c:Campaign,e:BattleEvent){
     if(e.kind!=='explosion'&&e.kind!=='impact'||e.material==='water')return
+    if(e.kind==='explosion')this.ground.scar(c,e)
     if(this.tier>0)this.hits.add(c,e,this.cloud.eye)
     if(e.material==='deck')return
     for(const f of this.fronts)if(f.end>e.time&&distSq(f,e)<116**2)return
@@ -245,10 +284,13 @@ export class BattleSmoke {
   }
   begin(c:Campaign,camera:T.PerspectiveCamera,sky:SkyFrame,reach:number,day:number,tier:number){
     const t=c.time
-    this.time=t;this.wind=.75+sky.wind*3.47;this.tier=tier;this.reach=reach
+    this.time=t;this.wind=.75+sky.wind*3.47;this.tier=tier
+    this.rain=sky.rain
+    this.veil=(.91+sky.cloud*.12+sky.mist*.51)/reach
+    this.reach=min(camera.far-56,reach*(1+.51*(1-sky.mist)))
     this.vertical=Math.atan2(-camera.matrixWorld.elements[1],camera.matrixWorld.elements[5])
     this.tilt=Math.abs(camera.matrixWorld.elements[9])
-    this.cloud.begin(camera,sky,reach,day)
+    this.cloud.begin(camera,sky,this.reach,day)
     this.ahead.setFromMatrixColumn(camera.matrixWorld,2).negate()
     this.scrap.begin(c,camera,tier)
     if(t>=this.service){
@@ -275,14 +317,45 @@ export class BattleSmoke {
     this.cloud.add(index,x,y+height*.71,z,w,height,roll,tint,amount*(1-k)/(1-.742*amount*k),.91,true)
     if(this.tier>1)this.cloud.add(index+1,x,y+height*.71,z,w,height,roll,tint,amount*k,.91,true)
   }
+  /** An isolated rear garrison can lose supply without a shot being
+   * fired in its district. Amber marker smoke is lighter and lower than
+   * the fires on the line. On relief the last puffs drift away. */
+  private marker(p:Hotspot){
+    const end=p.relief??this.time
+    if(p.isolation===undefined||this.time-end>13)return
+    const d=sqrt(near(p,this.cloud.eye))
+    if(d>this.reach)return
+    const visible=ease((this.reach-d)/(.36*this.reach))*Math.exp(-((d*this.veil)**2))*
+      (.19+.81*ease((d-12)/46))*(1-.33*this.rain)
+    if(visible<.026)return
+    const step=this.tier<2?1.14:.66
+    const frame=Math.floor(this.time/step)
+    for(let i=0;i<20;i++){
+      const t=(frame-i)*step,s=this.time-t
+      if(s>13||t<p.isolation)break
+      if(t>end)continue
+      const seed=p.seed+frame-i,roll=sin(seed*4.143)
+      const h=4.96*s,w=2.49+h*(.218+.028*roll)
+      const drift=this.wind*s*(.93+s*.08)
+      const x=p.x+drift+w*.307*sin(s*1.23+p.seed)
+      const y=p.y+.74+h+.117*w*roll
+      const z=p.z-drift*.438+w*.314*sin(s*.864+p.seed*7)+w*.134*roll
+      const a=visible*ease((13-s)/4.3)*ease(s*1.1)*ease((t-p.isolation)*.74)
+      this.cloud.add(seed,x,y,z,w,w*1.29,seed*1.74+s*roll*.21,amber,
+        a*(this.tier<2?.741:.546),this.cloud.day+.18)
+    }
+  }
   private column(p:Source,front:boolean){
     const age=this.time-p.start,tail=this.time-p.end
     if(age<0||tail>14)return
     const d=sqrt(near(p,this.cloud.eye))
     if(d>this.reach+108)return
-    const visible=ease((this.reach+91-d)/(.26*this.reach))
-    const z=p.seed,amp=p.size
-    const count=this.tier<2?10:17
+    const station='heat' in p?p as Hotspot:undefined
+    const visible=ease((this.reach+91-d)/(.32*this.reach))
+    const fog=d*this.veil
+    const strength=station?.heat??1
+    const z=p.seed,amp=p.size*(station?.outer?.91:station?1.14:1)
+    const count=this.tier<2?10:station?23:17
     const road='charged' in p
     const life=front?14:11
     const period=life/count
@@ -293,24 +366,35 @@ export class BattleSmoke {
       const phase=time-index*period
       if(phase>age||phase<tail)continue
       const f=phase/life
-      const strength=visible*ease((age-phase)/(front?2:.73))*ease((phase-tail)/3)*
-        ease((1-f)*2.21)*ease(phase*1.72)
-      if(strength<.02)continue
+      const density=visible*ease((age-phase)/(front?2:.73))*ease((phase-tail)/3)*
+        ease((1-f)*(station?3.02:2.21))*ease(phase*1.72)
+      if(density<.02)continue
       const seed=z+index*17
       const swing=sin(seed*1.56)
-      const lift=front?8.21:4.39
+      const lift=station?11.27:front?8.29:4.39
       const h=phase*lift*amp*(.924+.071*swing)
-      const size=(road?3.47:front?5.58:3.34)+h*(.263+.039*swing)
-      const drift=this.wind*phase*(.88+1.25*f)
+      const size=(road?3.47:front?5.58:3.34)+h*((station?.324:.263)+.039*swing)
+      const drift=this.wind*phase*(.88+(station?2.54:1.25)*f)
       const x=p.x+drift+(.25*size)*sin(phase*1.07+z)+.14*size*swing
       const y=p.y+h+(front?1.38:1.85)
       const b=p.z-drift*.438+.284*size*cos(phase*.55+z)+.178*size*sin(seed*2.7)
       const angle=seed*1.28+phase*.172*sin(seed*.58)
-      const opacity=(road?.47:front?.62:.67)*strength*(this.tier<2?1.19:1)*(road?.48+.52*ease(h*.124):1)
-      this.cloud.add(seed,x,y,b,size,size*(1.08+.121*swing),angle,front?ash:oil,opacity,this.cloud.day*(.75+.48*f))
-      if(this.tier>1&&index%2===0&&d<910){
+      // Fade the base into the hazy ground ahead of the higher crown.
+      // The atmosphere remains transparent when the lens enters the fire.
+      const transmit=Math.exp(-fog*fog*(1.42-.912*ease(h/89)))
+      const opacity=(road?.47:front?.605:.67)*density*transmit*strength*(1-.174*this.rain)*
+        (this.tier<2?1.19:1)*(road?.48+.52*ease(h*.124):station?.713+.287*ease(d/454):1)
+      const warmth=station?ease((23-h)/22)*.119*strength*ease((2.7-tail)/2.7):0
+      this.cloud.add(seed,x,y,b,size,size*(1.08+.121*swing),angle,front?ash:oil,opacity,
+        this.cloud.day*(.75+.48*f),false,-1e4,warmth)
+      if(this.tier>1&&index%2===0&&d<(station?this.reach:910)){
         this.cloud.add(seed+3,x+size*.43,y+.21*size,b-size*.26,size*.83,size*.72,
-          angle*.58+f*.42,haze,opacity*.49*ease((910-d)/194))
+          angle*.58+f*.42,station?highAsh:haze,opacity*.49*(station?1:ease((910-d)/194)))
+      }
+      if(station&&index%3===0&&this.tier>2){
+        const curl=phase*.748+z*2.345
+        this.cloud.add(seed-2,x-size*.55,y+size*.28,b+size*.47,size*.777,size*.59,
+          curl*.56,highAsh,opacity*.51)
       }
     }
   }
@@ -353,7 +437,7 @@ export class BattleSmoke {
         .38*sin(angle)+.47*age,dust,fade*(i?.32:.645),this.cloud.day,false,floor)
     }
   }
-  draw(){
+  draw(c:Campaign,camera:T.PerspectiveCamera){
     for(const p of this.damaged){
       const s=this.time-p.at
       if(s>2.21||s<0)continue
@@ -365,9 +449,14 @@ export class BattleSmoke {
       this.scrap.wreck(w,this.time-w.start)
       this.column(w,false)
     }
-    for(const p of this.fronts)this.column(p,true)
+    for(const p of this.fronts){
+      this.scrap.load(p,this.time)
+      this.column(p,true)
+      if(p.isolation!==undefined)this.marker(p)
+    }
     for(const p of this.roads)if(p.end>0)this.column(p,true)
     this.cloud.draw()
+    this.ground.draw(c,camera,this.cloud.day,this.tier,this.fronts,this.scrap)
     this.hits.draw(this.time,this.cloud.eye,this.ahead,this.cloud.day,this.scrap)
     this.scrap.draw()
   }

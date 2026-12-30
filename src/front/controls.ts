@@ -3,9 +3,9 @@ import {Rumble} from '../rumble'
 import type {Ride} from './battleTypes'
 import {still,type Orders} from './sides'
 
-export type Phase='brief'|'deploy'|'play'|'pause'|'supply'|'map'|'down'|'results'|'help'|'settings'|'loading'|'closed'
+export type Phase='brief'|'deploy'|'play'|'pause'|'supply'|'map'|'down'|'results'|'help'|'settings'|'history'|'loading'|'closed'
 export type FrontAction='menu'|'map'|'stats'|'mute'|'fullscreen'|'back'|'brief'|'up'|'down'|'left'|'right'|
-  'accept'|'team'|'mode'|'loadout'|'respawn'|'weather'|'sun'|'tips'|'settings'|'cancel'|'next'|'previous'|'atlas'|'supply'
+  'accept'|'team'|'mode'|'loadout'|'respawn'|'weather'|'sun'|'tips'|'settings'|'cancel'|'next'|'previous'|'atlas'|'history'|'duration'|'supply'
 const dead=(x:number)=>Math.sign(x)*sat((Math.abs(x)-.15)/.85)
 const curve=(x:number)=>dead(x)*(.37+.63*Math.abs(dead(x)))
 const shortcuts:Record<string,FrontAction>={
@@ -16,7 +16,7 @@ const menu:Record<string,FrontAction>={
   ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
   KeyA:'left',KeyD:'right',KeyW:'up',KeyS:'down',
   KeyT:'team',KeyV:'mode',KeyK:'loadout',KeyR:'respawn',Backspace:'cancel',
-  Enter:'accept',Space:'accept',KeyZ:'atlas',BracketLeft:'previous',BracketRight:'next'
+  Enter:'accept',Space:'accept',KeyZ:'atlas',KeyH:'history',KeyL:'duration',BracketLeft:'previous',BracketRight:'next'
 }
 const actions:Record<string,keyof Orders>={
   KeyR:'reload',KeyG:'grenade',KeyE:'use',KeyQ:'ping',KeyC:'camera',KeyH:'light',

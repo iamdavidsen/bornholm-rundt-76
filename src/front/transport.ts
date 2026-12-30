@@ -13,6 +13,11 @@ import {armour,floorRig,seatHealth,type Orders} from './sides'
 const stop:DriveInput={steer:0,throttle:0,brake:0,handbrake:1}
 const carId=11000
 const normal={x:0,z:0}
+const boardingReach=3.1
+function hullDistance(p:XZ,u:BattlePose,width:number,length:number){
+  const x=p.x-u.x,z=p.z-u.z,c=Math.cos(u.heading),s=Math.sin(u.heading)
+  return Math.hypot(Math.max(0,Math.abs(x*c+z*s)-width*.5),Math.max(0,Math.abs(x*s-z*c)-length*.5))
+}
 const nose=(p:BattlePose,right:number,ahead:number)=>({
   x:p.x+Math.cos(p.heading)*right+Math.sin(p.heading)*ahead,
   z:p.z+Math.sin(p.heading)*right-Math.cos(p.heading)*ahead
@@ -73,6 +78,7 @@ export class Transport {
   bay(war:BattleView,where:BattlePose,kind:VehicleKind|'car',side:Side,beside=false,path?:XZ){
     const rig=kind==='car'?this.car.spec:floorRig[kind]
     const len=rig.length,r=rig.width*.51
+    const spare=beside&&kind==='car'
     const lane=this.roads.nearest(where.x,where.z)
     const route=path?Math.atan2(path.x-where.x,where.z-path.z):0
     // A clear patch at the wheels can still leave the camera in a
@@ -99,13 +105,22 @@ export class Transport {
       const angleCost=Math.abs(angle(close-where.heading))
       if(isRoad&&distance>(beside?17:39))return
       const relative=(x-where.x)*Math.sin(where.heading)-(z-where.z)*Math.cos(where.heading)
-      const blockPlayer=beside&&relative>0&&Math.abs((x-where.x)*Math.cos(where.heading)+(z-where.z)*Math.sin(where.heading))<r+1.79
+      const across=Math.abs((x-where.x)*Math.cos(where.heading)+(z-where.z)*Math.sin(where.heading))
+      const blockPlayer=beside&&relative>0&&across<r+1.79
+      // Test the whole rotated body against the first stride and firing
+      // lane. Leave an unobstructed shoulder even in a tight road bay.
+      if(spare&&relative>-(len*.5+.7)&&across<r*Math.cos(angleCost)+len*.5*Math.sin(angleCost)+1.55)return
       const cost=beside?Math.abs(distance-5)+(blockPlayer?16:0):
         .36*distance+Math.max(0,distance-24)*.56+Math.max(0,relative-9)*.74
-      const rank=(isRoad?(beside?3.9:15):0)-cost-angleCost*2.7
+      const reachable=spare&&distance<8&&Math.abs(where.y-y)<2.6&&hullDistance(where,at,rig.width,len)<boardingReach-.06
+      const rank=(isRoad?(beside?3.9:15):0)-cost-angleCost*2.7+(reachable?14:0)
       if(rank<=top||!this.footprint(at,len,r))return
       if(this.hasCar&&kind!=='car'&&distSq(this.car,at)<(len*.5+2.55)**2)return
       let penalty=0
+      if(reachable){
+        const hit=war.trace({x:where.x,y:where.y+1.6,z:where.z},{x,y:y+1,z})
+        if(hit&&hit.target!==carId)penalty+=14
+      }
       for(const u of war.units){
         if(u.hp<=0||u.state==='aboard'||u.state==='mounted')continue
         const d=distSq(u,at)
@@ -137,6 +152,12 @@ export class Transport {
       const score=rank-penalty-Math.abs(y-this.island.height(forward.x,forward.z))*2-(block?13:0)
       if(score>top){top=score;best=at}
     }
+    // Sample both doors before the road grid. The driver can board at
+    // once, and the car is already pointed down the approach.
+    if(spare)for(const ahead of [1.8,0,-1.8])for(const side of [-1,1]){
+      const q=nose(where,side*(r+2.65),ahead)
+      check(q.x,q.z,where.heading)
+    }
     for(let i=0;i<32;i++){
       const q=sample(lane.road.line,lane.s+Math.ceil(i*.5)*(i%2?1:-1)*3)
       check(q.x,q.z,q.heading,true)
@@ -149,6 +170,12 @@ export class Transport {
       const a=i*2.399963+where.heading
       const d=(beside?4:0)+Math.floor(i/9)*3.2
       check(where.x+Math.sin(a)*d,where.z-Math.cos(a)*d,where.heading)
+    }
+    // A wall or another crew may occupy both door positions. Try a
+    // reachable corner of the car before sending the player up the road.
+    if(spare&&top<9)for(const ahead of [0,3.55,-3.55])for(const offset of [2.2,-2.2,2.9,-2.9]){
+      const q=nose(where,Math.sign(offset)*r+offset,ahead)
+      check(q.x,q.z,where.heading)
     }
     return best
   }
@@ -231,11 +258,9 @@ export class Transport {
     const test=(u:BattlePose,id:number,kind:VehicleKind|'car')=>{
       const rig=kind==='car'?this.car.spec:floorRig[kind]
       if(distSq(p,u)>64||Math.abs(p.y-u.y)>2.7)return
-      const x=p.x-u.x,z=p.z-u.z,c=Math.cos(u.heading),s=Math.sin(u.heading)
-      const margin=Math.hypot(Math.max(0,Math.abs(x*c+z*s)-rig.width*.5),
-        Math.max(0,Math.abs(x*s-z*c)-rig.length*.5))
-      const score=margin-.6*Math.cos(angle(p.aimHeading-Math.atan2(-x,z)))
-      if(margin>3.1||score>=best)return
+      const margin=hullDistance(p,u,rig.width,rig.length)
+      const score=margin-.6*Math.cos(angle(p.aimHeading-Math.atan2(u.x-p.x,p.z-u.z)))
+      if(margin>boardingReach||score>=best)return
       const hit=war.trace(p.eye,{x:u.x,y:u.y+1,z:u.z})
       if(hit&&hit.target!==id)return
       best=score;seat={id,x:u.x,y:u.y,z:u.z,heading:u.heading,kind}

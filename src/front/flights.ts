@@ -4,7 +4,7 @@ import {DEPTH,WIDTH,type Island} from '../world/terrain'
 import {deckHeight} from '../world/flotilla'
 import type {Obstacles} from '../world/obstacles'
 import type {BattleExtra,BattlePose,BattleView} from './battleTypes'
-import type {Operator} from './operator'
+import {alignEntry,type Operator} from './operator'
 import {flying,look,range,type Orders} from './sides'
 import {Recovery,type StandSite} from './recovery'
 import {onDeck} from './deck'
@@ -219,7 +219,7 @@ export class Sortie extends Airspace {
     this.pilot=p.side==='human'?this.interceptor:this.vesper
     return this.pilot
   }
-  private departPilot(p:Operator,front:BattlePose,entry:Entry){
+  private departPilot(p:Operator,front:BattlePose,entry:Entry,war?:Pick<BattleView,'points'>){
     if(this.parkedCraft)this.release()
     this.recovery.reset()
     const blue=p.side==='human',f=this.assignPilot(p,entry),h=front.heading
@@ -231,15 +231,24 @@ export class Sortie extends Airspace {
       this.trim=.26
     }else{
       this.velocity=blue?103:82
-      const at=localPoint(front,h,0,-410,0)
-      at.y=Math.max(altitude(this.island,at.x,at.z),front.y)+137
       // Aim from behind the friendly line. For the Choir the opening
       // frame can instead look straight out through the actual rift.
       const gate=entry==='portal'
       this.reset({...front,vx:0,vz:0,heading:h+Math.PI},2)
-      const g=this.gate
-      if(gate){at.x=g.x;at.y=g.y;at.z=g.z;g.pulse=1}
+      const g=this.gate,at=gate?g:localPoint(front,h,0,-410,0)
+      const adjusted=alignEntry(front,at,p.side,gate?91:12,war)
+      at.y=Math.max(altitude(this.island,at.x,at.z),front.y)+(gate?138:137)
       const yaw=Math.atan2(front.x-at.x,at.z-front.z)
+      if(gate){
+        // Move the entire aperture with the Talon. Recheck its rim over
+        // the new terrain and keep the normal opposite the departure.
+        if(adjusted)g.heading=angle(yaw+Math.PI)
+        for(let j=0;j<8;j++){
+          const a=j*Math.PI/4
+          g.y=Math.max(g.y,altitude(this.island,g.x+Math.sin(a)*87,g.z+Math.cos(a)*87)+132)
+        }
+        g.pulse=1
+      }
       f.start('combat',this.time);f.x=at.x;f.y=at.y;f.z=at.z
       f.moving(this.velocity,yaw,-.084)
       if(gate)this.impact(at,'breach',1)
@@ -251,9 +260,9 @@ export class Sortie extends Airspace {
     p.protect(3.2)
     this.sync(p,f)
   }
-  deploy(p:Operator,pose:BattlePose,entry:Entry){
+  deploy(p:Operator,pose:BattlePose,entry:Entry,war?:Pick<BattleView,'points'>){
     this.departPilot(p,pose,p.side==='human'?entry==='portal'?'front':entry:
-      entry==='portal'?'portal':'front')
+      entry==='portal'?'portal':'front',war)
   }
   /** Transfer a ground hull to the pilot in place. The active squadrons,
    * incoming fire, gate and director clock all survive the boarding. */

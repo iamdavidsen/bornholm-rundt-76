@@ -6,7 +6,7 @@ import {binary} from '../assets'
 import type {Island} from '../world/terrain'
 import type {BattleUnit,BattleView,FootKind} from './battleTypes'
 import {sunDirection,twilight,wetness} from '../render/lighting'
-import {FootRig,POSE_WIDTH,type Anatomy} from './footRig'
+import {FootRig,POSE_WIDTH,continuousPose,type Anatomy} from './footRig'
 import type {Campaign} from './gameplay'
 import {member} from './combat'
 import {fallRoot,fallTurn} from './fall'
@@ -57,28 +57,34 @@ export function readFootModels(data:ArrayBuffer){
   return models
 }
 
-export function fieldMaterial(atlas:T.Texture,palette:T.DataTexture,flightDeck=false){
+export function fieldMaterial(atlas:T.Texture,palette:T.DataTexture,flightDeck=false,trackMotion=false){
   const mat=new T.MeshStandardNodeMaterial()
   mat.name='Service dress, blue steel and nacre'
   const actor=attribute('actor','vec4')
   mat.positionNode=Fn(()=>{
     const pair=attribute('joint','vec2')
     const row=ivec2(vec2(pair.x.mul(3),actor.x))
-    const a=textureLoad(palette,row).toVar()
-    const b=textureLoad(palette,row.add(ivec2(1,0))).toVar()
-    const c=textureLoad(palette,row.add(ivec2(2,0))).toVar()
-    // Shell, pack and gun metal need only the rigid transform. The
-    // elbow/knee folds cross-fade into the next bone in the bind pose.
-    If(pair.y.greaterThan(0),()=>{
-      a.assign(mix(a,textureLoad(palette,row.add(ivec2(3,0))),pair.y))
-      b.assign(mix(b,textureLoad(palette,row.add(ivec2(4,0))),pair.y))
-      c.assign(mix(c,textureLoad(palette,row.add(ivec2(5,0))),pair.y))
-    })
     const p=vec4(positionGeometry,1)
-    const v=vec3(dot(a,p),dot(b,p),dot(c,p)).toVar()
-    const n=normalGeometry
-    normalLocal.assign(vec3(dot(a.xyz,n),dot(b.xyz,n),dot(c.xyz,n)).normalize())
-    positionPrevious.assign(v)
+    const skin=(j:typeof row,normal:boolean)=>{
+      const a=textureLoad(palette,j).toVar()
+      const b=textureLoad(palette,j.add(ivec2(1,0))).toVar()
+      const c=textureLoad(palette,j.add(ivec2(2,0))).toVar()
+      // Shell, pack and gun metal need only the rigid transform. The
+      // elbow/knee folds cross-fade into the next bone in the bind pose.
+      If(pair.y.greaterThan(0),()=>{
+        a.assign(mix(a,textureLoad(palette,j.add(ivec2(3,0))),pair.y))
+        b.assign(mix(b,textureLoad(palette,j.add(ivec2(4,0))),pair.y))
+        c.assign(mix(c,textureLoad(palette,j.add(ivec2(5,0))),pair.y))
+      })
+      if(normal){
+        const n=normalGeometry
+        normalLocal.assign(vec3(dot(a.xyz,n),dot(b.xyz,n),dot(c.xyz,n)).normalize())
+      }
+      return vec3(dot(a,p),dot(b,p),dot(c,p)).toVar()
+    }
+    const v=skin(row,true)
+    positionPrevious.assign(trackMotion?
+      skin(ivec2(vec2(pair.x.mul(3),attribute('priorPose','float'))),false):v)
     return v
   })()
   const card=texture(atlas,uv()).rgb
@@ -120,7 +126,7 @@ export function fieldMaterial(atlas:T.Texture,palette:T.DataTexture,flightDeck=f
   return mat
 }
 
-type Batch={geo:T.InstancedBufferGeometry,mesh:T.Mesh,actors:T.InstancedBufferAttribute}
+type Batch={geo:T.InstancedBufferGeometry,mesh:T.Mesh,actors:T.InstancedBufferAttribute,prior?:T.InstancedBufferAttribute}
 type Squadron={shape:Anatomy,batches:Batch[]}
 type Floor=Pick<Island,'height'>
 const up=new T.Vector3(0,1,0)
@@ -165,13 +171,19 @@ class Contact{
   }
 }
 
+type History={x:number;y:number;z:number;frame:number;epoch:number;level:number;row:number;kind:BattleUnit['kind']}
+const stride=POSE_WIDTH*4
 export class Infantry{
   readonly group=new T.Group()
   private rigs=new Map<FootKind,Squadron>()
   private contacts:Contact
   private solver:FootRig
-  private rows=new Float32Array(POSE_WIDTH*4*capacity)
-  private bones=new T.DataTexture(this.rows,POSE_WIDTH,capacity,T.RGBAFormat,T.FloatType)
+  private rows:Float32Array
+  private bones:T.DataTexture
+  private seen=new WeakMap<BattleUnit,History>()
+  private frame=0
+  private lastTime=-1
+  private lastRows=0
   private material:T.MeshStandardNodeMaterial
   private view=new T.Frustum()
   private lens=new T.Matrix4()
@@ -188,19 +200,22 @@ export class Infantry{
   private bank=new T.Quaternion()
   private tumble=new T.Euler()
   private joint=new T.Vector3()
-  static async load(island:Island){
+  static async load(island:Island,trackMotion=true){
     const [parts,fabric]=await Promise.all([
       binary('./front/infantry.bin.gz').then(readFootModels),new T.TextureLoader().loadAsync('./front/gear.webp')
     ])
-    return new Infantry(island,parts,fabric)
+    return new Infantry(island,parts,fabric,trackMotion)
   }
-  constructor(private island:Floor,parts:Model[],private atlas:T.Texture){
+  constructor(private island:Floor,parts:Model[],private atlas:T.Texture,private trackMotion=true){
+    const height=trackMotion?capacity*2:capacity
+    this.rows=new Float32Array(stride*height)
+    this.bones=new T.DataTexture(this.rows,POSE_WIDTH,height,T.RGBAFormat,T.FloatType)
     atlas.flipY=false
     atlas.anisotropy=4
     atlas.colorSpace=T.SRGBColorSpace
     this.bones.name='Infantry joint transforms'
     this.bones.needsUpdate=true
-    this.material=fieldMaterial(atlas,this.bones)
+    this.material=fieldMaterial(atlas,this.bones,false,trackMotion)
     this.contacts=new Contact(island)
     this.solver=new FootRig(island)
     this.group.name='Island watch and walkers'
@@ -211,6 +226,9 @@ export class Infantry{
         const actors=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4)
           .setUsage(T.DynamicDrawUsage)
         geo.setAttribute('actor',actors)
+        const prior=trackMotion?new T.InstancedBufferAttribute(new Float32Array(capacity),1)
+          .setUsage(T.DynamicDrawUsage):undefined
+        if(prior)geo.setAttribute('priorPose',prior)
         const mesh=new T.Mesh(geo,this.material)
         mesh.name=shape.name+' • '+level
         mesh.frustumCulled=false
@@ -218,7 +236,7 @@ export class Infantry{
         mesh.receiveShadow=true
         mesh.castShadow=level<2
         this.group.add(mesh)
-        return {geo,mesh,actors}
+        return {geo,mesh,actors,prior}
       })
       this.rigs.set(shape.name,{shape,batches})
     }
@@ -307,9 +325,27 @@ export class Infantry{
     this.contacts.add(this.rows[j+3],this.rows[j+11],.89*age,1,plane)
     this.contacts.add(u.x+Math.sin(u.heading)*.68,u.z-Math.cos(u.heading)*.68,.78*age,1,plane)
   }
+  /** Motion belongs to a life and a pose, never an instance index. One
+   * contiguous copy preserves the last visible joints in the lower half
+   * of the same texture. Newcomers use the current pose for both samples. */
+  private previous(u:BattleUnit,row:number,level:number,dt:number){
+    let p=this.seen.get(u)
+    if(!p){
+      p={x:0,y:0,z:0,frame:-1,epoch:-1,kind:u.kind,level:-1,row:0}
+      this.seen.set(u,p)
+    }
+    const follow=p.frame===this.frame-1&&p.level===level&&p.kind===u.kind&&continuousPose(p,u,dt)
+    const prior=follow?capacity+p.row:row
+    p.x=u.x;p.y=u.y;p.z=u.z;p.frame=this.frame;p.epoch=u.epoch;p.kind=u.kind;p.level=level;p.row=row
+    return prior
+  }
   update(battle:Pick<BattleView,'time'|'units'>,camera:T.PerspectiveCamera,tier:number,deadPlayer?:Campaign){
     const t=battle.time,p=camera.position
-    this.clear()
+    const dt=t-this.lastTime
+    if(this.trackMotion&&dt>0&&dt<.157)this.rows.copyWithin(capacity*stride,0,this.lastRows*stride)
+    this.frame++
+    this.lastTime=t
+    this.reset()
     camera.updateMatrixWorld()
     this.view.setFromProjectionMatrix(this.lens.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),
       camera.coordinateSystem,camera.reversedDepth)
@@ -345,7 +381,8 @@ export class Infantry{
       const {shape,batches}=this.rigs.get(u.kind as FootKind)!
       const ds=u===player?0:this.distance[u.id],dead=u.state==='dead'||u.hp<=0
       const level=ds<near*near?0:ds<mid*mid?1:2
-      const {geo,actors}=batches[level]
+      const {geo,actors,prior}=batches[level]
+      if(prior)prior.setX(geo.instanceCount,this.previous(u,row,level,dt))
       const poseTime=u===player?Math.min(u.died+.9,t):t
       this.solver.pose(this.rows,row,u,shape,poseTime,this.tips[row],level===0&&u!==player)
       const pulse=u.hitAt<0?0:1-sat((t-u.hitAt)/.136)
@@ -364,17 +401,28 @@ export class Infantry{
       }
       row++
     }
+    this.lastRows=row
     if(row)this.bones.needsUpdate=true
-    for(const {batches} of this.rigs.values())for(const {geo,mesh,actors}of batches){
+    for(const {batches} of this.rigs.values())for(const {geo,mesh,actors,prior}of batches){
       if(!geo.instanceCount)continue
       mesh.visible=true
       actors.clearUpdateRanges()
       actors.addUpdateRange(0,geo.instanceCount*4)
       actors.needsUpdate=true
+      if(prior){
+        prior.clearUpdateRanges()
+        prior.addUpdateRange(0,geo.instanceCount)
+        prior.needsUpdate=true
+      }
     }
     this.contacts.flush()
   }
   clear(){
+    this.lastTime=-1
+    this.lastRows=0
+    this.reset()
+  }
+  private reset(){
     this.serial.clear()
     this.visible.length=0
     for(const {batches}of this.rigs.values())for(const {geo,mesh}of batches){

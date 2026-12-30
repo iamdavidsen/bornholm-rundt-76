@@ -69,6 +69,8 @@ export interface ArchitecturePlacement {
 
 export interface Architecture {
   group: THREE.Group
+  /** Draw the curtains at a single mapped address, including its far façade. */
+  shutter?(address: number, closed: boolean): void
   /** Fog fully obscures objects at the horizon, measured in metres. */
   update(camera: THREE.Camera, elapsedSeconds: number, distanceScale?: number, horizon?: number): void
   dispose(): void
@@ -107,6 +109,7 @@ interface Instance {
   wash: THREE.Color
   factor: number
   rooms: number
+  closed?: boolean
   phase: number
   near: boolean
   concealed?: number
@@ -177,11 +180,14 @@ async function atlas(): Promise<THREE.MeshStandardNodeMaterial> {
 
 function push(batch: Batch, item: Instance, matrix: THREE.Matrix4, moving: boolean) {
   const slot = batch.count++
-  const changed = batch.slots[slot] !== item.id
+  // -1 is the unused slot. A shutter change invalidates both detail
+  // caches, even if the same building returns to its former row.
+  const key = item.closed ? -2 - item.id : item.id
+  const changed = batch.slots[slot] !== key
   if (changed) {
-    batch.slots[slot] = item.id
+    batch.slots[slot] = key
     batch.mesh.setColorAt(slot, item.tint)
-    batch.limewash.setXYZW(slot,item.wash.r,item.wash.g,item.wash.b,item.rooms)
+    batch.limewash.setXYZW(slot,item.wash.r,item.wash.g,item.wash.b,item.closed ? 0 : item.rooms)
     batch.colours = true
   }
   if (changed || moving) {
@@ -301,6 +307,7 @@ export async function loadArchitecture(
   }
 
   // Keep the entire mapped settlement in cells. No per-frame allocations.
+  const addresses: Instance[] = []
   const cells = new Map<string, { bounds: THREE.Sphere; entries: Instance[]; reach: number }>()
   placements.forEach(({ name, frontage = name, wash = 0xffffff, x, y, z, yaw = 0, scale = 1, tint, passage }, id) => {
     const model = models.get(frontage)!
@@ -327,8 +334,10 @@ export async function loadArchitecture(
     // shift distinguishes the other two patterns without losing precision.
     const brightness = .82 + .43 * Math.cos(phase * 2.4)
     const rooms = variant===0 ? brightness : variant===1 ? -brightness : 4*brightness
-    cell.entries.push({ id, model, passage, frame, bounds, phase, tint: colour, rooms, wash:new THREE.Color(wash),
-      factor: Math.min(1.42, Math.max(.69, scale)), near: false })
+    const item = { id, model, passage, frame, bounds, phase, tint: colour, rooms, wash:new THREE.Color(wash),
+      factor: Math.min(1.42, Math.max(.69, scale)), near: false }
+    addresses.push(item)
+    cell.entries.push(item)
   })
   const bins = Array.from(cells.values())
   const eye = new THREE.Vector3()
@@ -442,6 +451,9 @@ export async function loadArchitecture(
     glass.dispose()
     material.dispose()
   }
-  return { group, update, dispose }
+  function shutter(address: number, closed: boolean) {
+    addresses[address].closed = closed
+  }
+  return { group, shutter, update, dispose }
 }
 

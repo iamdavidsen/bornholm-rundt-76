@@ -92,21 +92,27 @@ for(const seed of [76,77])test('campaign '+seed+' opens outside each flag with A
   }
 })
 
-test('a live squad foothold allows deployment on a hostile post, with safe fallback on loss',()=>{
+test('enemy flags stay closed even to an assault squad, neutral sectors need a live linked fireteam',()=>{
   for(const side of factions){
     const b=make(),q=b.points[6]
     const foe=side==='human'?'alien':'human'
-    const ally=b.units.find(u=>u.side===side&&alive(u)&&!u.vehicle&&b.squads[u.squad].point===q.id)!
+    const allies=b.units.filter(u=>u.side===side&&alive(u)&&!u.vehicle&&b.squads[u.squad].point===q.id).slice(0,2)
     const enemy=b.units.find(u=>u.side===foe&&alive(u)&&!u.vehicle)!
-    for(const u of b.units)if(u.side===side&&u!==ally)u.hp=0
+    for(const u of b.units)if(u.side===side&&!allies.includes(u))u.hp=0
     q.owner=foe
-    for(const u of [ally,enemy]){u.x=q.x;u.z=q.z;u.y=q.y}
-    const squad=ally.squad
+    for(const u of [...allies,enemy]){u.x=q.x;u.z=q.z;u.y=q.y}
+    const ally=allies[1],squad=ally.squad
     assert.ok(!b.canSpawn(side,-1)&&!b.canSpawn(side,999))
+    assert.ok(!b.canSpawn(side,q.id))
+    const fallback=b.spawn(side,q.id)
+    assert.equal(b.points[fallback.point].owner,side)
+    assert.ok(q.links.includes(fallback.point)&&b.points[fallback.point].supplied)
+    assert.ok(b.land.open(fallback.x,fallback.z,.63))
+    assert.ok(distSq(q,fallback)>600**2)
+    q.owner='neutral'
     assert.ok(b.canSpawn(side,q.id))
     const spawn=b.spawn(side,q.id)
     assert.equal(spawn.point,q.id)
-    assert.ok(b.land.open(spawn.x,spawn.z,.63))
     assert.ok(distSq(q,spawn)>(q.radius+4)**2)
     assert.ok(b.units.every(u=>u.side===side||!alive(u)||distSq(u,spawn)>25**2))
     ally.squad=-1
@@ -122,16 +128,13 @@ test('a live squad foothold allows deployment on a hostile post, with safe fallb
     assert.ok(b.canSpawn(side,q.id))
     ally.hp=0
     assert.ok(!b.canSpawn(side,q.id))
-    const remaining=b.points.find(p=>p.owner===side)!
-    for(const p of b.points)if(p!==remaining)p.owner=foe
-    assert.ok(b.canSpawn(side,remaining.id))
-    assert.equal(b.spawn(side,q.id).point,remaining.id)
-    remaining.owner=foe
-    assert.ok(!b.points.some(p=>b.canSpawn(side,p.id)))
+    const base=side==='human'?3:10
+    for(const p of b.points)p.owner=foe
+    assert.ok(b.canSpawn(side,base))
+    assert.equal(b.spawn(side,q.id).point,base)
     const backup=b.spawn(side)
+    assert.equal(backup.point,base)
     assert.ok(b.land.open(backup.x,backup.z,.63))
-    const ingress=b.points[backup.point]
-    assert.ok(distSq(backup,ingress)>(ingress.radius+4)**2)
     assert.ok(b.units.every(u=>u.side===side||!alive(u)||distSq(u,backup)>25**2))
   }
 })
@@ -536,6 +539,9 @@ test('a grounded player can claim a contested site on either team, flyovers cann
     assert.equal(centre.capture,0)
     p.airborne=false
     b.update(8.5,p)
+    assert.equal(centre.owner,'neutral')
+    assert.ok(Math.abs(centre.capture)>.68)
+    b.update(3.75,p)
     assert.equal(centre.owner,side)
     assert.ok(b.events.some(e=>e.kind==='capture'&&e.point===centre.id&&e.source===-1))
   }

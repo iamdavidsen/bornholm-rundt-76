@@ -208,16 +208,18 @@ export class FlightMix {
     if('power' in source)e.record(t,source)
     else e.record(t,{x:source.x,y:source.y,z:source.z,vx:source.vx,vy:source.vy,vz:source.vz,power:1})
   }
-  private strike(clip:Clip,at:number,volume:number,pitch:number,side:number,hz:number){
+  private strike(clip:Clip,at:number,volume:number,pitch:number,side:number,hz:number,sweep=0){
     if(!this.bank||volume<.006||this.sounded.length>=16)return
     pitch*=this.pitch
-    const level=gain(pan(this.bus,side),volume)
+    const head=pan(this.bus,side-sweep)
+    if(sweep)move(head.pan,clamp(side+sweep,-.95,.95),at+.016,clip==='wash'?.118:.036)
+    const level=gain(head,volume)
     const voice=play(filter(level,hz),this.bank,clip,at,pitch)
     this.sounded.push({node:voice,level,end:at+flightBank[clip][1]/flightHz/pitch})
     this.last.set(clip,at)
   }
-  private cross(at:number,e:Emitter,ear:CameraEar){
-    if(e.exhibition){
+  private cross(at:number,e:Emitter,ear:CameraEar,heading:number,battle:boolean){
+    if(e.exhibition||battle){
       // An orbiting camera can repeatedly cross the jet's broadside while
       // travelling at almost the same speed. Only a fast pass creates wash.
       const p=e.heard
@@ -226,13 +228,19 @@ export class FlightMix {
         return
       }
     }
-    const d=e.distance,rocket=e.kind==='rocket',limit=rocket?39:e.exhibition?154:83
+    const d=e.distance,rocket=e.kind==='rocket',limit=rocket?39:battle||e.exhibition?154:83
     const clip=rocket?'whip':'wash'
+    const gap=battle&&!rocket?(d<53?1.57:2.48+1.52*e.phase):.55
     if(e.lastVelocity<0&&e.radial>=0&&e.speed>87&&d<limit&&at>=e.nextPass&&
-      at-(this.last.get(clip)??-1)>.55){
+      at-(this.last.get(clip)??-Infinity)>gap){
       const strength=1-ease(d/limit)
-      this.strike(clip,at,(rocket?.16:e.exhibition?.36:.235)*strength*(1-.74*e.shade),
-        .872+.25*e.phase,e.side*.75,rocket?8610:2720)
+      // A low crossing is often almost dead centre at closest approach.
+      // Sweep its wake with the actual relative velocity in the camera axes.
+      const p=e.heard
+      const across=(p.vx-ear.vx)*Math.cos(heading)+(p.vz-ear.vz)*Math.sin(heading)
+      const sweep=battle?.66*clamp(across/133,-1,1)*(1-.57*Math.abs(e.side)):0
+      this.strike(clip,at,(rocket?.16:battle?.321:e.exhibition?.36:.235)*strength*(1-.74*e.shade),
+        .872+.25*e.phase,e.side*.75,rocket?8610:2720,sweep)
       e.nextPass=at+1.97
     }
     e.lastVelocity=e.radial
@@ -293,7 +301,7 @@ export class FlightMix {
     }
     this.pending.length=keep
   }
-  frame(at:number,air:FlightFrame,ear:CameraEar,heading:number,cockpit:boolean,trim=1,rate=1){
+  frame(at:number,air:FlightFrame,ear:CameraEar,heading:number,cockpit:boolean,trim=1,rate=1,battle=false){
     if(this.currentSpace!==air||this.currentMode!==air.mode||air.time<this.clock||
       (this.clock>=0&&air.time-this.clock>.72))this.clear(at)
     if(!air.mode)return
@@ -340,7 +348,7 @@ export class FlightMix {
     for(const e of this.audible){
       let v=this.voices.get(e)
       if(!v)this.voices.set(e,v=new Voice(this.bus,this.bank,at,e,this.pitch))
-      v.follow(at,this.pitch);this.cross(at,e,ear)
+      v.follow(at,this.pitch);this.cross(at,e,ear,heading,battle)
     }
   }
   clear(at:number){

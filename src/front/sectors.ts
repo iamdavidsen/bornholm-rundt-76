@@ -1,6 +1,7 @@
 import {angle,distSq,type XYZ,type XZ} from '../math'
 import {sample,type RouteSample} from '../race/line'
 import {airfield} from '../world/airfield'
+import {enclosed} from '../world/enclosures'
 import type {Network} from '../world/network'
 import type {Island} from '../world/terrain'
 import type {Obstacles} from '../world/obstacles'
@@ -115,17 +116,22 @@ export class Sectors {
    * the road. Search a small area on foot, only for an obstructed join.
    * Return the furthest reachable bend. Walking still checks every step
    * against moving units and scenery, including newly fallen trees. */
-  footDetour(p:XZ,to:XZ,r:number){
+  footDetour(p:XZ,to:XZ,r:number,blocked?:(x:number,z:number)=>boolean){
     const dx=to.x-p.x,dz=to.z-p.z
     const clear=(x:number,z:number)=>{
       const n=Math.ceil(Math.hypot(x,z)/.65)
       if(n>80)return false
-      for(let i=1;i<=n;i++)if(!this.open(p.x+x*i/n,p.z+z*i/n,r))return false
+      for(let i=1;i<=n;i++){
+        const a=p.x+x*i/n,b=p.z+z*i/n
+        if(!this.open(a,b,r)||blocked?.(a,b))return false
+      }
       return true
     }
     if(clear(dx,dz))return
     const {via,queue}=this
-    const width=gridWidth,c=width>>1,root=c*width+c
+    // Refine the same fixed grid beside a hull. A gap between tracks
+    // and masonry may be only one soldier wide, even on a broad road.
+    const width=gridWidth,c=width>>1,root=c*width+c,spacing=blocked?1.14:1.6
     via.fill(0);via[root]=root;queue[0]=root
     let tail=1,closest=dx*dx+dz*dz,choice=root
     for(let i=0;i<tail&&closest>1.3;i++){
@@ -134,15 +140,15 @@ export class Sectors {
       for(let k=0;k<4;k++){
         const id=cell+(k===0?1:k===1?-1:k===2?width:-width)
         if(via[id])continue
-        const a=(id%width-c)*1.6,b=(Math.floor(id/width)-c)*1.6
-        if(!this.open(p.x+a,p.z+b,r+.24)){via[id]=-1;continue}
+        const a=(id%width-c)*spacing,b=(Math.floor(id/width)-c)*spacing
+        if(!this.open(p.x+a,p.z+b,r+.24)||blocked?.(p.x+a,p.z+b)){via[id]=-1;continue}
         via[id]=cell;queue[tail++]=id
         const d=(a-dx)**2+(b-dz)**2
         if(d<closest){closest=d;choice=id}
       }
     }
     for(let id=choice;id!==root;id=via[id]){
-      const a=(id%width-c)*1.6,b=(Math.floor(id/width)-c)*1.6
+      const a=(id%width-c)*spacing,b=(Math.floor(id/width)-c)*spacing
       if(clear(a,b))return {x:p.x+a,z:p.z+b}
     }
   }
@@ -151,13 +157,14 @@ export class Sectors {
    * the desired distance. The repeated angles never require map sampling. */
   stand(p:XZ,r:number,bearing:number,radius:number,heading:number,kind?:UnitKind,offRoad=false):XYZ{
     const half=kind?kit[kind].length*.5:0
-    const {island}=this
+    const {island,obstacles}=this
     let best=Infinity,bx=p.x,bz=p.z
-    for(let i=0;i<64;i++){
+    const trapped=enclosed(obstacles,p.x,p.z)
+    for(let i=0;i<(trapped?80:64);i++){
       const a=bearing+((i%16+1)>>1)*(i%2?.392699:-.392699)
-      const d=i<16?r:i<32?r*.67:i<48?r+6:Math.max(2,r*.31)
+      const d=i<16?r:i<32?r*.67:i<48?r+6:i<64?Math.max(2,r*.31):32
       const x=p.x+d*Math.sin(a),z=p.z-d*Math.cos(a)
-      if(!this.open(x,z,radius,heading,half))continue
+      if(enclosed(obstacles,x,z)||!this.open(x,z,radius,heading,half))continue
       const slope=Math.abs(island.height(x+1.5,z)-island.height(x-1.5,z))+
         Math.abs(island.height(x,z+1.5)-island.height(x,z-1.5))
       const weight=slope*2+Math.abs(angle(a-bearing))+.14*Math.abs(d-r)+

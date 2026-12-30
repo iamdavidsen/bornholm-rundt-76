@@ -29,17 +29,28 @@ recovery. Each device keeps its own graphics and control settings.
 
 ISLAND WAR
 
-Press I on the title screen. Join the Island Guard or The Choir and press
-Enter. Pick a kit with K, a vehicle with V and a launch point with [ or ].
-Press Enter to deploy. The front line starts you close to the fighting.
+Press I on the title screen. Join the Island Guard or The Choir. Press L
+before starting to switch from Battle (4,500 points) to Campaign (18,000
+points or nine linked sectors for 90 seconds). Press Enter to open the
+map. Pick a kit with K, a vehicle with V and a launch point with [ or ].
+Front line selects a fight. Press Enter to deploy.
+
+A supplied flag scores one point per second. Keep an unbroken road to HQ.
+Only deploy at filled markers. Capture a junction to isolate enemy units.
+Hatched sectors stop scoring and lose deployment and resupply. Gold roads
+show the next attack. A diamond marks a road relay. Securing one lets
+your side bring reserves closer. Drive or fly to cross enemy territory.
 
 Move with WASD. Right click to aim, left click to fire. Switch weapons with
 1, 2 or 3. Use R to reload and G for a grenade. Hold objectives to earn
-points. M opens squad orders. Q spots targets or calls for support.
+points. M opens squad orders. Select the destination and press Enter.
+When a control timer appears in Campaign, press M then L to select the
+key junction. Q spots targets or calls for support.
 Press B on foot to order a vehicle drop and E to board or leave a vehicle.
 In an aircraft, G assists landing or hover. E ejects while airborne.
 
-F1 opens the field manual. P pauses and saves the battle. Redeploy to
+F1 opens the field manual. P pauses and saves the battle. H on the pause
+or results screen opens the history of the front line. Redeploy to
 change equipment or press T at deployment to change teams. Choose Return
 to racing to leave. The war and racing career have separate local saves.
 

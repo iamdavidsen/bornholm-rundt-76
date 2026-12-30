@@ -7,10 +7,38 @@ import type {Obstacles} from '../world/obstacles'
 import {flySail} from './glide'
 import type {Arsenal} from './arsenal'
 import {penetration} from '../world/footprint'
-import type {BattlePlayer,BattlePose,BattleView,Ride,Side} from './battleTypes'
-import {armour,floorRig,seatHealth,type Kit,type Orders} from './sides'
+import type {BattlePlayer,BattlePoint,BattlePose,BattleView,Ride,Side} from './battleTypes'
+import {armour,enemy,floorRig,seatHealth,type Kit,type Orders} from './sides'
+import {district,openTo} from './lines'
 
 const normal={x:0,z:0}
+
+/** Place the insertion behind the chosen foothold. A squad at a road
+ * junction can be looking along a boundary, so simply stepping backwards
+ * may start the player in a third, hostile sector. Rotate the offset
+ * around the destination once. Flight and glide stay free after launch. */
+export function alignEntry(front:XZ,at:XZ,side:Side,margin:number,war?:Pick<BattleView,'points'>){
+  if(!war)return false
+  const allowed=(q:BattlePoint)=>q.owner!==enemy(side)&&openTo(q,side)
+  const source=district(war.points.filter(allowed),front)
+  if(!source)return false
+  const closed=war.points.filter(q=>!allowed(q))
+  const dx=at.x-front.x,dz=at.z-front.z
+  // The difference of squared distances is linear along the route.
+  // Keeping the aircraft on our side of every hostile bisector also
+  // protects the approach, including a narrow wedge between two roads.
+  for(let i=0;i<128;i++){
+    if(i){
+      const a=((i+1)>>1)*(i%2?1:-1)*Math.PI/64,c=Math.cos(a),s=Math.sin(a)
+      at.x=front.x+dx*c-dz*s;at.z=front.z+dz*c+dx*s
+    }
+    const r=distSq(at,source)
+    if(closed.every(q=>distSq(at,q)-r>=2*margin*Math.sqrt(distSq(q,source))))return i!==0
+  }
+  // A full-radius circle around a very small pocket may not fit.
+  at.x=source.x;at.z=source.z
+  return true
+}
 
 export class Operator implements BattlePlayer {
   side:Side='human'
@@ -94,11 +122,12 @@ export class Operator implements BattlePlayer {
   }
   /** A drop is tied to an existing foothold. Neutral input glides onto
    * the approach. Steering or braking trades reach for placement. */
-  drop(island:Island,heading:number){
-    const dx=Math.sin(heading),dz=-Math.cos(heading)
-    this.x-=dx*119;this.z-=dz*119
-    this.y=Math.max(this.y,island.height(this.x,this.z),0)+136
-    this.vx=dx*9;this.vz=dz*9;this.vy=-4
+  drop(island:Island,heading:number,war?:Pick<BattleView,'points'>){
+    const at={x:this.x-Math.sin(heading)*119,z:this.z+Math.cos(heading)*119}
+    if(alignEntry(this,at,this.side,6,war))heading=Math.atan2(this.x-at.x,at.z-this.z)
+    this.x=at.x;this.z=at.z
+    this.y=Math.max(this.y,footHeight(island,this),island.waterline(this.x,this.z))+136
+    this.vx=Math.sin(heading)*9;this.vz=-Math.cos(heading)*9;this.vy=-4
     this.heading=this.aimHeading=heading;this.aimPitch=-.46
     this.glide=this.airborne=true
     this.grace=0

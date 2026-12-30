@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import {Afterglow} from './afterglow'
 import {Airlift} from './airlift'
 import type {Game} from '../game'
 import type {Campaign} from './gameplay'
@@ -18,6 +19,13 @@ import {flightPrint} from './flightPrint'
 import {BattleLens} from './lens'
 import {Crossfire} from './effects'
 import {Relays} from './relay'
+import {FieldPosts} from './standards'
+import {Recognition} from './recognition'
+import {Blackout} from './blackout'
+import {Cradle} from './cradle'
+import {coverFestoons} from '../render/festoons'
+import {ForwardRelays} from './forward'
+import {PlumeBatch,plumeSheet} from '../render/skyfire'
 import {GunRig} from './gunrig'
 import {ArmourArt} from './armour'
 import {finishField,finishMaterial} from './workshop'
@@ -26,6 +34,7 @@ import {armour,flying} from './sides'
 type Source=Pick<Game,'stage'|'island'|'airshow'|'fleet'|'effects'|'career'|'quality'>
 
 export class Theatre {
+  private readonly horizon=new Afterglow()
   readonly group=new T.Group()
   readonly lens:BattleLens
   readonly finish=finishField()
@@ -33,6 +42,13 @@ export class Theatre {
   readonly optics=new Periscopes(this.finish)
   readonly gun=new GunRig(this.finish)
   readonly relays:Relays
+  readonly posts:FieldPosts
+  readonly recognition:Recognition
+  readonly cradle:Cradle
+  private readonly blackout:Blackout
+  private uncover?:()=>void
+  readonly forward:ForwardRelays
+  private signals=new PlumeBatch(this.group,plumeSheet(),true)
   readonly airlift:Airlift
   readonly stands:FlightStands
   readonly fire:Crossfire
@@ -45,13 +61,20 @@ export class Theatre {
   private stamp=100000
   static async load(g:Source){
     g.airshow.preload(2)
-    const [wing,pool,squad,range]=await Promise.all([aircraft(),Defence.assets(),Infantry.load(g.island),Overlook.load(g.stage,g.island)])
+    const [wing,pool,squad,range]=await Promise.all([aircraft(),Defence.assets(),Infantry.load(g.island,g.stage.film.cinematic),Overlook.load(g.stage,g.island)])
     return new Theatre(g,wing,pool,squad,range)
   }
   private constructor(private g:Source,wing:Squad,pool:MotorPool,readonly squad:Infantry,readonly range:Overlook){
     const {stage}=g
     const material=finishMaterial(this.finish)
     this.relays=new Relays(material)
+    this.posts=new FieldPosts(material)
+    this.recognition=new Recognition(stage.roadside.survey,material)
+    this.cradle=new Cradle(material)
+    this.blackout=new Blackout(stage.architecture,stage.towns.placements)
+    this.group.add(this.recognition.group,this.cradle.mesh)
+    this.forward=new ForwardRelays(material)
+    this.group.add(this.posts.group,this.forward.group)
     this.airlift=new Airlift(material)
     this.stands=new FlightStands(wing)
     this.group.add(this.relays.group,this.airlift.group,this.stands.group,range.group)
@@ -73,6 +96,7 @@ export class Theatre {
   }
   enter(){
     const {fleet,effects,stage}=this.g
+    this.uncover??=coverFestoons(stage.scene)
     this.oldLights=fleet.lights
     fleet.clear()
     fleet.hero.setCockpit(false)
@@ -85,7 +109,12 @@ export class Theatre {
   }
   leave(){
     const {fleet,effects,stage}=this.g
+    this.blackout.clear()
+    this.cradle.clear()
+    this.uncover?.()
+    this.uncover=undefined
     this.group.visible=false
+    stage.film.fieldPrint.value=0
     this.take=undefined
     fleet.lights=this.oldLights
     fleet.hero.setCockpit(false)
@@ -154,6 +183,9 @@ export class Theatre {
     }
     if(!driver)fleet.hero.setCockpit(false)
     this.lens.update(c,fleet.hero,dt,motion)
+    this.horizon.update(war,camera.position,sky)
+    stage.sky.smoke(this.horizon,sky.night)
+    film.fieldPrint.value=.58+this.horizon.local*.42
     this.range.update()
     this.cockpits.update(c,camera,dt,tier)
     this.optics.update(c,camera,dt,tier)
@@ -172,6 +204,13 @@ export class Theatre {
     this.armoured.update(c.time,war.units,camera,this.lens.mountHidden?war.mounted?.id:undefined,dt?stage.wake:undefined,riding?p:undefined)
     this.squad.update(war,camera,tier,c.alive?undefined:c)
     this.relays.update(c,camera,sky.night)
+    this.blackout.update(war.points,c.time)
+    this.recognition.update(c,camera)
+    this.signals.clear()
+    this.cradle.update(c,camera,this.signals)
+    this.forward.update(c,camera,sky.night,this.signals)
+    this.posts.update(c,camera,tier,sky,this.signals)
+    this.signals.draw()
     this.airlift.update(c,camera,sky.night)
     this.stands.update(c.apron,camera,mako)
     this.gun.update(c,camera,dt,tier,motion)

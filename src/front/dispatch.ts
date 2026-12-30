@@ -1,8 +1,9 @@
 import type {GameAudio} from '../audio'
 import {dispatchBank,dispatchEnd,type DispatchCue} from '../audio/dispatchBank'
 import type {Campaign} from './gameplay'
-import type {BattleCommand,Side} from './battleTypes'
+import type {BattleCommand,BattleScore,Side} from './battleTypes'
 import {enemy,flying} from './sides'
+import {countdown} from './victory'
 import {distSq} from '../math'
 
 type Comms=Pick<GameAudio,'preloadSquad'|'squadCall'|'stopSquad'>
@@ -15,6 +16,35 @@ const cooldown:Record<DispatchCue,number>={
 const ack:Record<BattleCommand['mode'],DispatchCue>={advance:'move',guard:'hold',assist:'regroup'}
 const urgent=4
 
+function low(c:Campaign){
+  const primary=c.weapons.belt[0]
+  return c.onFoot&&primary.loaded+primary.reserve<=primary.profile.clip
+}
+function incoming(c:Campaign,lead:number){
+  const {p,war,time}=c
+  for(const d of war.drops)
+    if(d.side!==p.side&&d.eta-time<7&&d.eta-time>lead&&distSq(p,d.destination)<290**2)return true
+  return false
+}
+function defending(c:Campaign){
+  const q=c.objective??c.order,{p}=c
+  return !!q&&q.owner===p.side&&q[enemy(p.side)]>0&&distSq(q,p)<450**2
+}
+
+/** A call can wait behind another transmission. A refill, intercept or
+ * lost squad can change the situation before the radio is free. */
+function relevant(c:Campaign,cue:DispatchCue){
+  const {command,score}=c.war,side=c.p.side
+  switch(cue){
+    case 'move':case 'hold':case 'regroup':return command?.side===side&&ack[command.mode]===cue
+    case 'incoming':return incoming(c,0)
+    case 'defend':return defending(c)
+    case 'low':return low(c)
+    case 'lead':return score[side]>score[enemy(side)]
+    default:return true
+  }
+}
+
 /** The map freezes the simulation clock. Calls expire on that clock
  * and only advance in live play. A long pause discards any phrase in
  * progress. Playback and captions share the exact same selected take. */
@@ -26,6 +56,7 @@ export class Dispatch {
   private last=0
   private event=-1
   private command?:BattleCommand
+  private control?:BattleScore['control']
   private ahead=false
   private late=false
   private check=0
@@ -39,11 +70,15 @@ export class Dispatch {
   prepare(mode:number){
     if(mode<2)void this.audio.preloadSquad(dispatchEnd)
   }
-  clear(){
+  private silence(){
     this.audio.stopSquad()
     this.until=this.end=0
     this.subtitle=''
-    this.pending=this.active=undefined
+    this.active=undefined
+  }
+  clear(){
+    this.silence()
+    this.pending=undefined
   }
   get text(){return this.subtitle}
 
@@ -59,6 +94,7 @@ export class Dispatch {
     const s=war.score
     this.event=war.events.at(-1)?.id??-1
     this.command=war.command
+    this.control=s.control
     this.ahead=s[side]>=s[enemy(side)]
     this.late=Math.max(s.human,s.alien)>=s.limit*.91
     this.dry=false
@@ -76,24 +112,23 @@ export class Dispatch {
     if(!s.winner){
       const margin=s[side]-s[other]
       if(margin< -8)this.ahead=false
-      if(margin>8&&!this.ahead){this.ahead=true;this.queue('lead',1,time)}
+      if(margin>8&&!this.ahead){
+        this.ahead=true
+        if(!s.control)this.queue('lead',1,time)
+      }
       if(!this.late&&Math.max(s.human,s.alien)>=s.limit*.91){
-        this.late=true;this.queue('push',2,time,3.8)
+        this.late=true
+        if(!s.control)this.queue('push',2,time,3.8)
       }
+      // Both sides have a last push. Leave room for an urgent live
+      // warning, then retry while the countdown still applies.
+      if(s.control&&countdown(s,time)<=18)this.queue('push',2,time)
     }
-    const primary=c.weapons.belt[0]
-    const dry=primary.loaded+primary.reserve<=primary.profile.clip
-    if(c.onFoot&&dry&&!this.dry)this.queue('low',2,time,3)
-    this.dry=dry&&c.onFoot
-    for(const d of war.drops){
-      if(d.side===other&&d.eta-time<7&&d.eta-time>3&&distSq(p,d.destination)<290**2){
-        this.queue('incoming',3,time,.8)
-        break
-      }
-    }
-    const point=c.objective??c.order
-    if(point&&point.owner===side&&point[other]>0&&distSq(point,p)<450**2)
-      this.queue('defend',2,time,2)
+    const dry=low(c)
+    if(dry&&!this.dry)this.queue('low',2,time,3)
+    this.dry=dry
+    if(incoming(c,3))this.queue('incoming',3,time,.8)
+    if(defending(c))this.queue('defend',2,time,2)
   }
 
   private say(c:Campaign,mode:number,cue:DispatchCue,interrupt:boolean){
@@ -119,6 +154,14 @@ export class Dispatch {
     const {time,war,p}=c
     if(time>=this.end)this.subtitle=''
     if(this.pending&&time>this.pending.until)this.pending=undefined
+    // A hold keeps its identity as the vulnerable junction moves. A
+    // broken hold or a new leader invalidates only the score reports.
+    if(this.control!==war.score.control){
+      this.control=war.score.control
+      if(this.control)this.next.delete('push')
+      if(this.pending?.cue==='lead'||this.pending?.cue==='push')this.pending=undefined
+      if((this.active==='lead'||this.active==='push')&&(time<this.end||time<this.until))this.silence()
+    }
     const events=war.events
     let i=events.length
     while(i&&events[i-1].id>this.event)i--
@@ -127,7 +170,8 @@ export class Dispatch {
       this.event=e.id
       if(e.kind==='capture'&&e.side===p.side&&(e.source===-1||e.point===c.order?.id||distSq(e,p)<390**2))
         this.queue('secured',e.source===-1?3:2,time,3)
-      if(e.kind==='neutral'&&e.side!==p.side&&(e.point===c.order?.id||distSq(e,p)<540**2))
+      if(e.kind==='neutral'&&e.side!==p.side&&
+        (e.point===c.order?.id||distSq(e,p)<540**2||e.point===war.priority(p.side)?.id))
         this.queue('lost',2,time)
     }
     if(this.command!==war.command){
@@ -147,6 +191,7 @@ export class Dispatch {
     const critical=call.priority===urgent
     if(!critical&&(time<this.until||time-this.last<(call.priority===3?2.45:5.7)))return
     if(critical&&this.active==='danger'&&time<this.until)return
+    if(!relevant(c,call.cue)){this.pending=undefined;return}
     this.say(c,mode,call.cue,critical)
   }
 }
